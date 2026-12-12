@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ti" data-theme="light" data-leon-app="ai">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="description" content="LEON Sports & LEON General — Tigrigna sports news analyst, broadcast translator, and bilingual assistant built by LEON." />
+  <meta property="og:site_name" content="LEON Software" />
+  <meta property="og:title" content="LEON AI — LEON Sports & Tigrigna Assistant" />
+  <meta property="og:description" content="Translate sports articles (EN → TI), build 3-bullet Tigrigna match/race briefs, and ask grounded questions with LEON Sports." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://tigrigna-heritage-hub.web.app/ai" />
+  <meta property="og:image" content="https://tigrigna-heritage-hub.web.app/ai/og-card.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="LEON AI — LEON Sports & Tigrigna Assistant" />
+  <meta name="twitter:description" content="Translate sports articles (EN → TI), build 3-bullet Tigrigna match/race briefs, and ask grounded questions with LEON Sports." />
+  <meta name="twitter:image" content="https://tigrigna-heritage-hub.web.app/ai/og-card.jpg" />
+  <title>LEON AI — LEON Sports & Tigrigna Assistant</title>
+  <link rel="stylesheet" href="./leon-theme.css?v=1.2.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.2.0" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="logo-box">L</div>
+      <div class="brand-text">
+        <span class="brand-title">LEON AI</span>
+        <span class="brand-sub" id="domainSubtitle">🚴 LEON Sports · Cycling, Football &amp; Athletics</span>
+      </div>
+    </div>
+    <div class="hdr-actions">
+      <button class="icon-btn" id="btnShareAiApp" title="ኣፕ ኣካፍል">📤</button>
+      <button class="icon-btn" id="btnNewChat" title="ሓድሽ ዕላል">＋</button>
+      <button class="icon-btn" id="btnGatewayCfg" title="Gateway Settings">⚙</button>
+      <button class="icon-btn" id="btnTheme" title="Theme">☾</button>
+    </div>
+  </header>
+
+  <!-- Domain Switcher: LEON Sports (Featured) | LEON General -->
+  <div class="domain-bar" role="tablist" aria-label="LEON AI Domains">
+    <button class="dom-pill active" data-domain="leon_sports" type="button">🚴 LEON Sports</button>
+    <button class="dom-pill" data-domain="leon_general" type="button">✨ LEON General</button>
+  </div>
+
+  <!-- Sports Analyst Task Mode Bar (visible in LEON Sports) -->
+  <div id="sportsModeBar" class="sports-mode-bar" role="group" aria-label="LEON Sports Task Modes">
+    <button class="mode-chip active" data-mode="chat" type="button">💬 ዕላል (Chat)</button>
+    <button class="mode-chip" data-mode="translate_news" type="button">📰 ዜና ተርጕም (EN→TI)</button>
+    <button class="mode-chip" data-mode="brief_3bullets" type="button">⚡ 3-ነጥቢ ጸብጻብ</button>
+    <button class="mode-chip" data-mode="grounded_qa" type="button">🎯 ካብ ጽሑፍ ሕተት</button>
+  </div>
+
+  <!-- Language Bar -->
+  <div class="lang-bar">
+    <span class="lang-lbl">ቋንቋ መልሲ:</span>
+    <div class="lang-pills">
+      <button class="mini-pill active" data-lang="ti" type="button">ትግርኛ</button>
+      <button class="mini-pill" data-lang="bi" type="button">ትግርኛ + EN</button>
+      <button class="mini-pill" data-lang="en" type="button">English</button>
+    </div>
+  </div>
+
+  <!-- Optional Article Context Drawer (shown for Translate / 3-Bullet Brief / Article Q&A) -->
+  <div id="articleCtxWrap" class="article-ctx-wrap hidden">
+    <div class="article-ctx-head">
+      <label for="articleContextInput" id="articleCtxLabel">📰 ናይ ስፖርት ዜና ጽሑፍ ኣብዚ ለጥፍ (Article Context)</label>
+      <button type="button" id="btnClearArticleCtx" class="clear-ctx-btn">ኣጽሪ</button>
+    </div>
+    <textarea id="articleContextInput" rows="3" maxlength="6000" placeholder="Paste an English, Arabic, or Tigrigna sports report here…"></textarea>
+  </div>
+
+  <main id="chatScroll" class="chat-scroll">
+    <div id="welcomeCard" class="welcome-card">
+      <div class="welcome-ico" id="welcomeIco">🚴</div>
+      <h2 id="welcomeTitle">LEON Sports</h2>
+      <p id="welcomeDesc">ዜናታት ቅድድም ብሽክለታ፡ ኵዕሶ እግርን ኣትለቲክስን ብጽሩይ ትግርኛ ተርጕም፡ ብ3 ነጥቢ ጸምቊ፡ ወይ ካብ ጽሑፍ ሕተት — Powered by Tigrigna Gemma-4 v3.</p>
+      <div id="starterChips" class="starter-chips"></div>
+      <div style="margin-top:12px">
+        <button id="btnWelcomeShareAi" class="leon-share-pill" type="button">📤 ኣፕን ዌብ ሊንክን ኣካፍል</button>
+      </div>
+      <div class="leon-web-link-box">🌐 ኣብ ዌብ ክፈት ፡ <a href="https://tigrigna-heritage-hub.web.app/ai" target="_blank" rel="noopener">tigrigna-heritage-hub.web.app/ai</a></div>
+      <div class="leon-parent-badge"><span class="leon-mark">L</span> Built by LEON · LEON Software</div>
+    </div>
+    <div id="messagesList" class="messages-list"></div>
+  </main>
+
+  <form id="chatForm" class="composer-bar">
+    <textarea id="promptInput" rows="1" maxlength="4000" placeholder="ብዛዕባ ብሽክለታ፡ ኵዕሶ እግሪ፡ ኣትለቲክስ ሕተት ወይ ዜና ለጥፍ…"></textarea>
+    <button id="btnSend" class="send-btn" type="submit" aria-label="Send">➤</button>
+  </form>
+
+  <!-- Gateway URL Settings Modal -->
+  <div id="cfgModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>⚙ LEON AI Gateway</h3>
+      <p>Cloud Function URL (`leonAiChat`) — leave blank to use default `tigrigna-heritage-hub` gateway.</p>
+      <input id="gatewayUrlInput" class="cfg-input" type="url" placeholder="https://europe-west1-tigrigna-heritage-hub.cloudfunctions.net/leonAiChat" />
+      <div class="modal-actions">
+        <button id="btnCfgCancel" class="ctrl-btn" type="button">Cancel</button>
+        <button id="btnCfgSave" class="send-btn" style="width:auto;padding:0 16px" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./leon-config.js?v=1.3.0"></script>
+  <script src="./app.js?v=1.2.0"></script>
+</body>
+</html>

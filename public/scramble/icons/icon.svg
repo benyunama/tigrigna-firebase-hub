@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tAmber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="tEmerald" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="tViolet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <!-- Pure floating playful 3-tile scrambled Ge'ez Fidel blocks (transparent background) -->
+  <g filter="url(#sh)">
+    <g transform="rotate(-14 148 188)">
+      <rect x="66" y="106" width="164" height="164" rx="34" fill="url(#tViolet)"/>
+      <text x="148" y="218" text-anchor="middle" font-family="Noto Sans Ethiopic, sans-serif" font-weight="800" font-size="104" fill="#FFFFFF">ፊ</text>
+    </g>
+    <g transform="rotate(14 364 196)">
+      <rect x="282" y="114" width="164" height="164" rx="34" fill="url(#tAmber)"/>
+      <text x="364" y="226" text-anchor="middle" font-family="Noto Sans Ethiopic, sans-serif" font-weight="800" font-size="104" fill="#FFFFFF">ደ</text>
+    </g>
+    <g transform="rotate(-3 256 328)">
+      <rect x="166" y="238" width="180" height="180" rx="38" fill="url(#tEmerald)"/>
+      <rect x="178" y="250" width="156" height="156" rx="28" fill="none" stroke="#D1FAE5" stroke-opacity="0.55" stroke-width="6"/>
+      <text x="256" y="362" text-anchor="middle" font-family="Noto Sans Ethiopic, sans-serif" font-weight="800" font-size="116" fill="#FFFFFF">ል</text>
+    </g>
+  </g>
+</svg>

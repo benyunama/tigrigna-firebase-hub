@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import worker from './src/worker.js';
+import { DEFAULT_UPSTREAM_TIMEOUT_MS, resolveRuntimeConfig } from './src/gateway-core.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function makeUpstreamResponse(content, model = 'full100_sft_v3', status = 200) {
+  return new Response(
+    JSON.stringify({
+      model,
+      choices: [{ message: { role: 'assistant', content } }],
+    }),
+    { status, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+async function main() {
+  // 1. OPTIONS CORS preflight
+  const optRes = await worker.fetch(new Request('https://leon-ai-gateway.workers.dev/leonAiChat', { method: 'OPTIONS' }), {});
+  assert.equal(optRes.status, 204);
+  assert.equal(optRes.headers.get('Access-Control-Allow-Origin'), '*');
+
+  // 2. GET /status (configured vs unconfigured)
+  const stUnconf = await worker.fetch(new Request('https://leon-ai-gateway.workers.dev/status'), {
+    LLM_MODEL_TAG: 'full100_sft_v3',
+  });
+  assert.equal(stUnconf.status, 200);
+  const stUnconfBody = await stUnconf.json();
+  assert.deepEqual(stUnconfBody, {
+    status: 'ok',
+    runtime: 'cloudflare-worker',
+    model: 'full100_sft_v3',
+    configured: false,
+  });
+
+  const stConf = await worker.fetch(new Request('https://leon-ai-gateway.workers.dev/status'), {
+    LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com/status',
+    LLM_MODEL_TAG: 'full100_sft_v3',
+  });
+  assert.equal((await stConf.json()).configured, true);
+  assert.equal(DEFAULT_UPSTREAM_TIMEOUT_MS, 95000);
+  assert.equal(resolveRuntimeConfig({}).timeoutMs, 95000);
+  assert.equal(resolveRuntimeConfig({ LLM_TIMEOUT_MS: '95000' }).timeoutMs, 95000);
+  assert.equal(resolveRuntimeConfig({ LLM_TIMEOUT_MS: '110000' }).timeoutMs, 110000);
+
+  // 3. Unknown domain rejected with 400 invalid_domain
+  const badDomRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/leonAiChat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain: 'unknown_mode', prompt: 'hello' }),
+    }),
+    {}
+  );
+  assert.equal(badDomRes.status, 400);
+  const badDomJson = await badDomRes.json();
+  assert.equal(badDomJson.status, 'invalid_domain');
+  assert.ok(badDomJson.error.includes('leon_sports'));
+
+  // 4. POST / leon_sports translate_news (sentence-split + /status URL normalization + mojibake strip)
+  const transUrls = [];
+  let transIdx = 0;
+  const transRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domain: 'leon_sports',
+        taskMode: 'translate_news',
+        articleContext:
+          'Biniam Girmay won the 184 km Stage 3 sprint in Turin. He finished ahead of Jasper Philipsen.',
+        prompt: 'Translate to Tigrigna.',
+      }),
+    }),
+    {
+      LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com/status',
+      LLM_API_KEY: 'secret-tok',
+      LLM_MODEL_TAG: 'full100_sft_v3',
+      __fetchImpl: async (url, init) => {
+        transUrls.push(url);
+        assert.equal(init.headers.Authorization, 'Bearer secret-tok');
+        transIdx++;
+        return transIdx === 1
+          ? makeUpstreamResponse('ðŸŽ‰ ቢንያም ግርማይ ኣብ ቱሪን 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱâ€”።')
+          : makeUpstreamResponse('ንጃስፐር ፊሊፕሰን ቀዲሙ ቀዳማይ ወጺኡÃ©።\ufffd');
+      },
+    }
+  );
+  assert.equal(transRes.status, 200);
+  const transJson = await transRes.json();
+  assert.equal(transUrls.length, 2);
+  assert.equal(transUrls[0], 'https://demo.trycloudflare.com/v1/chat/completions');
+  assert.equal(transJson.meta.preserved, true);
+  assert.equal(transJson.reply.includes('ðŸ'), false);
+  assert.equal(transJson.reply.includes('184'), true);
+
+  // 5. POST /leonAiChat leon_sports brief_3bullets (deterministic sentence-split + Ge'ez headline guard)
+  let briefCall = 0;
+  const briefRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/leonAiChat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domain: 'leon_sports',
+        taskMode: 'brief_3bullets',
+        title: 'Arsenal beat Bayern Munich 2-1 - BBC Sport',
+        articleContext:
+          "Arsenal defeated Bayern Munich 2-1 in London. Bukayo Saka scored at 34'. Gabriel Martinelli scored at 78'.",
+        prompt: 'Brief this match.',
+      }),
+    }),
+    {
+      LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com',
+      LLM_API_KEY: 'secret-tok',
+      __fetchImpl: async () => {
+        briefCall++;
+        const replies = [
+          'ኣርሰናል ንባየርን ሙኒክ 2-1 ስዒራታ።',
+          'ኣርሰናል ኣብ ለንደን ንባየርን ሙኒክ 2-1 ስዒራታ።',
+          'ቡካዮ ሳካ ኣብ 34 ደቒቕ ሽቶ ኣመዝጊቡ።',
+          'ጋብሪኤል ማርቲነሊ ኣብ 78 ደቒቕ ዓወት ኣረጋጊጹ።',
+        ];
+        return makeUpstreamResponse(replies[briefCall - 1]);
+      },
+    }
+  );
+  assert.equal(briefRes.status, 200);
+  const briefJson = await briefRes.json();
+  assert.equal(briefCall, 4);
+  assert.equal(briefJson.brief.mode, 'sentence_split_deterministic');
+  assert.equal(briefJson.brief.bullets.length, 3);
+  assert.equal(briefJson.meta.preserved, true);
+
+  // 6. POST /leonAiChat leon_sports grounded_qa (tightened directive + articleContext)
+  let capturedQaBody = null;
+  const qaRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/leonAiChat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domain: 'leon_sports',
+        taskMode: 'grounded_qa',
+        language: 'ti',
+        articleContext: 'ኣብ ከተማ ቫለንስያ፡ ኣሮን ክፍለ ብ59 ደቒቕን 14 ካልኢትን ተዓዊቱ።',
+        prompt: 'ኣሮን ክፍለ ኣብ ኣየነይቲ ከተማን ብኸመይ ግዜን ተዓዊቱ፧',
+      }),
+    }),
+    {
+      LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com',
+      __fetchImpl: async (_, init) => {
+        capturedQaBody = JSON.parse(init.body);
+        return makeUpstreamResponse('ኣሮን ክፍለ ኣብ ከተማ ቫለንስያ ብ59 ደቒቕን 14 ካልኢትን ተዓዊቱ።');
+      },
+    }
+  );
+  assert.equal(qaRes.status, 200);
+  assert.equal(capturedQaBody.temperature, 0.0);
+  assert.ok(capturedQaBody.messages[0].content.includes('EVERY part'));
+  assert.ok(capturedQaBody.messages[1].content.includes('ቫለንስያ'));
+
+  // 7. Sleeping GPU (503 upstream) returns clean bilingual 503 gpu_sleeping
+  const sleepRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/leonAiChat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain: 'leon_sports', prompt: 'ሰላም', language: 'ti' }),
+    }),
+    {
+      LLM_ENDPOINT_URL: 'https://sleeping.trycloudflare.com',
+      __fetchImpl: async () => new Response('Tunnel offline', { status: 530 }),
+    }
+  );
+  assert.equal(sleepRes.status, 503);
+  const sleepJson = await sleepRes.json();
+  assert.equal(sleepJson.status, 'gpu_sleeping');
+  assert.ok(sleepJson.error.includes('ደቂሱ'));
+
+  // 8. Zero-purge check across cloudflare-worker files
+  const blockedTerms = [
+    [112, 104, 97, 114, 109, 97, 99, 121],
+    [112, 104, 97, 114, 109, 97, 99, 105, 115, 116],
+    [104, 101, 97, 108, 116, 104],
+    [109, 101, 100, 105, 99, 97, 108],
+    [99, 108, 105, 110, 105, 99, 97, 108],
+    [100, 111, 115, 97, 103, 101],
+    [109, 101, 100, 105, 99, 97, 116, 105, 111, 110],
+  ].map((codes) => String.fromCharCode(...codes));
+  const forbidden = new RegExp(`(?:${blockedTerms.join('|')})`, 'i');
+  for (const rel of ['src/gateway-core.js', 'src/worker.js', 'wrangler.toml', 'package.json', 'test-worker.js']) {
+    const txt = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+    assert.equal(forbidden.test(txt), false, `Forbidden token found in ${rel}`);
+  }
+
+  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (8/8).');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

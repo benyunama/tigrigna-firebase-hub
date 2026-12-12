@@ -1,0 +1,27 @@
+{
+  "name": "ጥንታዊ ምስላታት — Tigrigna Proverbs",
+  "short_name": "ምስላታት",
+  "description": "Learn, play, and preserve 2,300+ traditional Tigrigna proverbs in Ge'ez script — 100% offline-first with optional community crowdsourcing.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAF7F0",
+  "theme_color": "#132640",
+  "lang": "ti",
+  "categories": ["education", "books", "games"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ti" data-theme="light" data-font="md" data-leon-app="riddles">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ሕንቅልሕንቅሊተይ — 155 Tigrigna Riddles | LEON</title>
+  <meta name="description" content="Solve today's shared Daily Riddle and 155 traditional Tigrigna riddles (ሰናብ ሰናቢተይ) right in your browser — Built by LEON." />
+  <meta name="theme-color" content="#9B2C20" />
+  <meta property="og:site_name" content="LEON Software" />
+  <meta property="og:title" content="ሕንቅልሕንቅሊተይ — 155 Tigrigna Riddles | LEON" />
+  <meta property="og:description" content="Solve today's shared Daily Riddle and 155 traditional Tigrigna riddles (ሰናብ ሰናቢተይ) right in your browser." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://tigrigna-heritage-hub.web.app/riddles" />
+  <meta property="og:image" content="https://tigrigna-heritage-hub.web.app/riddles/og-card.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ሕንቅልሕንቅሊተይ — 155 Tigrigna Riddles | LEON" />
+  <meta name="twitter:description" content="Solve today's shared Daily Riddle and 155 traditional Tigrigna riddles (ሰናብ ሰናቢተይ) right in your browser." />
+  <meta name="twitter:image" content="https://tigrigna-heritage-hub.web.app/riddles/og-card.jpg" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./leon-theme.css?v=1.2.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.1.1" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Cultural Ribbon & Header -->
+    <div class="tilfi-bar" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="" class="brand-logo" />
+        <div class="brand-text">
+          <div class="brand-title">ሕንቅልሕንቅሊተይ</div>
+          <div class="brand-sub">ሰናብ ሰናቢተይ · 155 ሕንቅልሕንቅሊተይ</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnShareAppTop" class="icon-btn" title="ኣፕ ኣካፍል" aria-label="Share App">📤</button>
+        <button id="soundToggle" class="icon-btn" title="Sound On/Off" aria-label="Toggle Sound">🔊</button>
+        <div class="font-controls" role="group" aria-label="Font size">
+          <button id="fontDown" class="icon-btn" title="Smaller text">ሀ-</button>
+          <button id="fontUp" class="icon-btn" title="Larger text">ሀ+</button>
+        </div>
+        <button id="themeToggle" class="icon-btn" title="Dark Mode" aria-label="Toggle Dark Mode">☾</button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Arena -->
+    <main class="main-content" id="mainContent">
+      <!-- TAB 1: QUIZ GAME -->
+      <section id="tab-quiz" class="tab-panel active">
+        <div class="screen-wrap">
+          <div class="quiz-hud">
+            <div class="hud-pill">
+              <span class="hud-label">ነጥቢ</span>
+              <strong id="hudScore">0</strong>
+            </div>
+            <div class="hud-pill hud-streak">
+              <span class="hud-label">🔥 ተኸታታሊ</span>
+              <strong id="hudStreak">0</strong>
+            </div>
+            <div class="hud-pill">
+              <span class="hud-label">ዙር</span>
+              <strong id="hudRound">1 / 10</strong>
+            </div>
+            <button id="modeSwitchBtn" class="mode-pill" title="Switch 10-round or endless">10 ሕቶታት</button>
+          </div>
+
+          <div class="progress-track">
+            <div id="quizProgressBar" class="progress-fill" style="width: 10%"></div>
+          </div>
+
+          <!-- Active Quiz Card -->
+          <div id="quizCardArea">
+            <article class="riddle-card">
+              <div class="riddle-call">
+                <span class="call-badge">ሕንቅልሕንቅሊተይ?</span>
+                <span class="call-reply">ሰናብ ሰናቢተይ!</span>
+                <span id="quizRiddleNum" class="riddle-num">#1</span>
+              </div>
+              <p id="quizQuestion" class="riddle-question">ይጽዓን ኣሎ...</p>
+              <div id="quizHintBox" class="hint-box hidden"></div>
+            </article>
+
+            <div id="quizOptions" class="options-grid"></div>
+
+            <div id="quizFeedback" class="feedback-banner hidden"></div>
+
+            <div class="action-row">
+              <button id="btnQuizHint" class="btn-secondary">💡 ሓበሬታ (50/50)</button>
+              <button id="btnQuizAi" class="btn-secondary">✨ LEON AI</button>
+              <button id="btnQuizShare" class="btn-secondary">📤 ንዓርክኻ ሕተት</button>
+              <button id="btnQuizFav" class="btn-secondary" aria-label="Favorite">☆</button>
+            </div>
+
+            <div id="quizAiBar" class="leon-ai-bar hidden">
+              <div class="leon-ai-head">
+                <span>✨ LEON Riddles AI</span>
+                <button id="btnCloseQuizAi" class="btn-mini" type="button">✕</button>
+              </div>
+              <div id="quizAiReply" class="leon-ai-reply"></div>
+            </div>
+
+            <button id="btnQuizNext" class="btn-primary btn-full hidden">ቀጻሊ ሕንቅልሕንቅሊተይ →</button>
+          </div>
+
+          <!-- Round Complete Celebration -->
+          <div id="quizSummaryArea" class="summary-card hidden">
+            <div id="summaryMedal" class="summary-medal">🏆</div>
+            <h2 id="summaryTitle">ጽቡቕ ፈተነ!</h2>
+            <p id="summarySub" class="summary-sub"></p>
+            <div class="summary-stats">
+              <div class="stat-tile"><div id="sumCorrect" class="stat-val">0/10</div><div class="stat-lbl">ቅኑዕ መልሲ</div></div>
+              <div class="stat-tile"><div id="sumBestStreak" class="stat-val">0</div><div class="stat-lbl">ዝለዓለ ተኸታታሊ</div></div>
+              <div class="stat-tile"><div id="sumTotalSolved" class="stat-val">0/155</div><div class="stat-lbl">ጠቕላላ ዝተፈትሑ</div></div>
+            </div>
+            <div class="summary-actions">
+              <button id="btnPlayAgain" class="btn-primary">🔄 ሓድሽ ዙር ጀምር</button>
+              <button id="btnShareScore" class="btn-secondary">📤 ውጽኢትካ ኣካፍል</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CLASSIC STORY CARDS + DAILY -->
+      <section id="tab-cards" class="tab-panel">
+        <div class="screen-wrap">
+          <!-- Daily Riddle Spotlight -->
+          <div class="daily-banner" id="dailyBanner">
+            <div class="daily-head">
+              <span class="daily-tag">🌟 ሕንቅልሕንቅሊተይ ናይ ሎሚ</span>
+              <span id="dailyDateLabel" class="daily-date"></span>
+            </div>
+            <p id="dailyQuestion" class="daily-q"></p>
+            <div id="dailyAnswerWrap" class="daily-answer hidden"></div>
+            <div class="daily-actions">
+              <button id="btnDailyReveal" class="btn-mini">መልሲ ርአ</button>
+              <button id="btnDailyShare" class="btn-mini">📤 ኣካፍል</button>
+            </div>
+          </div>
+
+          <!-- Interactive Classic Flashcard -->
+          <div class="deck-header">
+            <span id="deckCounter" class="deck-counter">1 / 155</span>
+            <div class="deck-controls">
+              <button id="btnDeckShuffle" class="btn-mini">🔀 ሓውስ</button>
+              <button id="btnDeckUnsolved" class="btn-mini">ዘይተፈትሑ ጥራይ</button>
+            </div>
+          </div>
+
+          <article class="riddle-card flashcard">
+            <div class="riddle-call">
+              <span class="call-badge">ሕንቅልሕንቅሊተይ?</span>
+              <span id="cardSolvedBadge" class="solved-pill hidden">✓ ተፈቲሑ</span>
+              <span id="cardNum" class="riddle-num">#1</span>
+            </div>
+            <p id="cardQuestion" class="riddle-question"></p>
+            <div id="cardHintBox" class="hint-box hidden"></div>
+            <div id="cardAnswerBox" class="answer-reveal hidden">
+              <div class="answer-label">መልሲ</div>
+              <div id="cardAnswerText" class="answer-text"></div>
+            </div>
+          </article>
+
+          <div class="card-btn-grid">
+            <button id="btnCardHint" class="btn-secondary">💡 ሓበሬታ</button>
+            <button id="btnCardReveal" class="btn-primary">👁 መልሲ ርአ</button>
+          </div>
+
+          <div class="action-row">
+            <button id="btnCardPrev" class="btn-secondary">← ቅድሚኡ</button>
+            <button id="btnCardSolved" class="btn-secondary">✓ ፈሊጠዮ</button>
+            <button id="btnCardFav" class="btn-secondary">☆</button>
+            <button id="btnCardShare" class="btn-secondary">📤</button>
+            <button id="btnCardNext" class="btn-secondary">ቀጻሊ →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: BROWSE & SEARCH ALL 155 -->
+      <section id="tab-browse" class="tab-panel">
+        <div class="screen-wrap">
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input type="search" id="browseSearch" placeholder="ሕንቅልሕንቅሊተይ ወይ መልሲ ድለ..." autocomplete="off" />
+          </div>
+
+          <div class="filter-chips" id="browseFilters">
+            <button class="chip active" data-bfilter="all">ኩሉ <span id="bCountAll">155</span></button>
+            <button class="chip" data-bfilter="unsolved">ዘይተፈትሑ <span id="bCountUnsolved">155</span></button>
+            <button class="chip" data-bfilter="solved">✓ ዝተፈትሑ <span id="bCountSolved">0</span></button>
+            <button class="chip" data-bfilter="fav">★ ዝተዓቀቡ <span id="bCountFav">0</span></button>
+          </div>
+
+          <div id="browseList" class="browse-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: PROGRESS, BADGES & ABOUT -->
+      <section id="tab-stats" class="tab-panel">
+        <div class="screen-wrap">
+          <section class="panel-card">
+            <h2 class="panel-title">🏆 ደረጃን ገስጋስን</h2>
+            <div class="rank-banner">
+              <div id="rankIcon" class="rank-icon">🌱</div>
+              <div>
+                <div id="rankTitle" class="rank-name">ጀማሪ ሕንቅልሕንቅሊተይ</div>
+                <div id="rankDesc" class="rank-desc">ካብ 155 ሕንቅልሕንቅሊተይ 0 ፈቲሕካ ኣለኻ</div>
+              </div>
+            </div>
+            <div class="progress-track" style="margin: 0.85rem 0;">
+              <div id="overallProgressBar" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="summary-stats">
+              <div class="stat-tile"><div id="stSolved" class="stat-val">0 / 155</div><div class="stat-lbl">ዝተፈትሑ</div></div>
+              <div class="stat-tile"><div id="stBestStreak" class="stat-val">0</div><div class="stat-lbl">ዝለዓለ ተኸታታሊ</div></div>
+              <div class="stat-tile"><div id="stAccuracy" class="stat-val">—</div><div class="stat-lbl">ቅንዕና ጸወታ</div></div>
+            </div>
+          </section>
+
+          <section class="panel-card">
+            <h2 class="panel-title">🎖 ማዕርጋት (Badges)</h2>
+            <div id="badgesGrid" class="badges-grid"></div>
+          </section>
+
+          <section class="panel-card">
+            <h2 class="panel-title">📜 ብዛዕባ እዛ ጸወታ</h2>
+            <p class="about-text"><strong>ሕንቅልሕንቅሊተይ ሰናብ ሰናቢተይ</strong> — ባህላዊ ናይ ትግርኛ ሕንቅልሕንቅሊተይ ንምዕቃብን ንምዝንጋዕን ዝተዳለወ 100% ኦፍላይን ጸወታ እዩ።</p>
+            <p id="aboutAuthor" class="about-meta"></p>
+            <p id="aboutSource" class="about-meta"></p>
+            <div style="margin-top:0.8rem">
+              <button id="btnAboutShareRiddles" class="leon-share-pill" type="button">📤 ኣፕን ዌብ ሊንክን ኣካፍል</button>
+            </div>
+            <div class="leon-web-link-box">🌐 ኣብ ዌብ ተጻወት ፡ <a href="https://tigrigna-heritage-hub.web.app/riddles" target="_blank" rel="noopener">tigrigna-heritage-hub.web.app/riddles</a></div>
+            <div class="leon-parent-badge"><span class="leon-mark">L</span> Built by LEON · LEON Software</div>
+            <div><button id="btnResetProgress" class="btn-danger-ghost">🗑 ኩሉ ገስጋስ ደምስስ (Reset Progress)</button></div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <!-- Always-Visible Bottom Navigation Bar -->
+    <nav class="mobile-nav" aria-label="Game Navigation">
+      <button class="mnav-btn active" data-tab="quiz">
+        <span class="mnav-icon">🎮</span>
+        <span>ጸወታ</span>
+      </button>
+      <button class="mnav-btn" data-tab="cards">
+        <span class="mnav-icon">🃏</span>
+        <span>ካርድታት</span>
+      </button>
+      <button class="mnav-btn" data-tab="browse">
+        <span class="mnav-icon">📚</span>
+        <span>ዝርዝር</span>
+      </button>
+      <button class="mnav-btn" data-tab="stats">
+        <span class="mnav-icon">🏆</span>
+        <span>ደረጃ</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./leon-config.js?v=1.2.0"></script>
+  <script type="module" src="./app.js?v=2.1.1"></script>
+</body>
+</html>

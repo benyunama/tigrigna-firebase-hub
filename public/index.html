@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="ti" data-theme="light" data-font="md" data-leon-app="proverbs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#132640" />
+  <meta name="description" content="Play today's 5 Tigrigna proverbs, explore 2,300+ traditional sayings in Ge'ez script, and share your daily streak — Built by LEON." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ምስላታት" />
+  <meta property="og:site_name" content="LEON Software" />
+  <meta property="og:title" content="ጥንታዊ ምስላታት — Tigrigna Proverbs | LEON" />
+  <meta property="og:description" content="Play today's 5 Tigrigna proverbs, explore 2,300+ traditional sayings in Ge'ez script, and share your daily streak." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://tigrigna-heritage-hub.web.app/" />
+  <meta property="og:image" content="https://tigrigna-heritage-hub.web.app/og-card.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ጥንታዊ ምስላታት — Tigrigna Proverbs | LEON" />
+  <meta name="twitter:description" content="Play today's 5 Tigrigna proverbs, explore 2,300+ traditional sayings in Ge'ez script, and share your daily streak." />
+  <meta name="twitter:image" content="https://tigrigna-heritage-hub.web.app/og-card.jpg" />
+  <title>ጥንታዊ ምስላታት — Tigrigna Proverbs | LEON</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css?v=5.8.1" />
+  <link rel="stylesheet" href="./leon-theme.css?v=1.2.0" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand" id="brandHome" role="button" tabindex="0">
+        <img src="./icons/icon.svg" alt="ጥንታዊ ምስላታት" class="brand-logo" />
+        <div class="brand-text">
+          <span class="brand-title">ጥንታዊ ምስላታት</span>
+          <span class="brand-sub" id="hdrSub">0 / 2,301 (0.0%) · v5.6.1</span>
+        </div>
+      </div>
+
+      <nav class="desktop-nav" role="navigation" aria-label="Main navigation">
+        <button class="nav-btn dnav-btn active" data-tab="train"><span>🎯</span><small>ልምምድ</small></button>
+        <button class="nav-btn dnav-btn" data-tab="exam"><span>🎭</span><small>ጥበብ</small></button>
+        <button class="nav-btn dnav-btn" data-tab="library"><span>📜</span><small>ምስላታት</small></button>
+        <button class="nav-btn dnav-btn" data-tab="atlas"><span>🗺️</span><small>ዕቤተይ</small></button>
+      </nav>
+
+      <div class="header-actions">
+        <button class="hdr-add-btn" id="btnHdrAddProverb" title="ሓድሽ ምስላ ኣበርክት">➕ ምስላ ኣበርክት</button>
+        <button class="icon-btn" id="btnShareProverbsApp" title="ኣፕ ኣካፍል (Share App & Web URL)">📤</button>
+        <button class="icon-btn" id="fontDown" title="ንእሽቶ">A−</button>
+        <button class="icon-btn" id="fontUp" title="ዓቢ">A+</button>
+        <button class="icon-btn" id="soundToggle" title="ድምጺ">🔊</button>
+        <button class="icon-btn" id="themeToggle" title="ብርሃን/ጸልማት">☾</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="mainContent" class="main-content">
+    <!-- ==================== TAB 1: ACTIVE TRAINING (4 RECALL TIERS) ==================== -->
+    <section id="tab-train" class="tab-panel active">
+      <!-- Recommendation & Completion Strip -->
+      <div class="coach-strip" id="coachStrip">
+        <div class="coach-left">
+          <div class="coach-kicker" id="coachKicker">🧪 ደረጃኻ ገና ኣይተፈተነን</div>
+          <div class="coach-msg" id="coachMsg">ናይ 12 ሕቶታት ፈተና ደረጃ ወሲድካ ብልክዕ ዝሰማምዓካ ልምምድ ጀምር!</div>
+        </div>
+        <button class="coach-cta" id="btnCoachAction">🧪 ፈትን</button>
+      </div>
+
+      <!-- Daily Goal + Streak Rank -->
+      <div class="retention-bar">
+        <div class="daily-goal-box">
+          <div class="dg-top">
+            <span id="dgLabel">🎯 ዕላማ ሎሚ: 0 / 5</span>
+            <span id="dayStreakBadge" class="day-streak">🔥 1 መዓልቲ</span>
+          </div>
+          <div class="dg-track"><div id="dgFill" class="dg-fill"></div></div>
+        </div>
+        <div id="streakRankPill" class="streak-rank-pill tier-0">✨ ጀማሪ</div>
+      </div>
+
+      <!-- Daily 3 for Real Speech (Collapsible Pocket Pack) -->
+      <div class="pocket-card">
+        <button class="pocket-head" id="btnTogglePocket">
+          <span>🗣️ <strong>ናይ ሎሚ 3 ምስላታት</strong> — ኣብ ዘረባኻ ተጠቐመሎም (<span id="pocketDoneCnt">0</span>/3)</span>
+          <span id="pocketArrow">▾</span>
+        </button>
+        <div id="pocketBody" class="pocket-body hidden"></div>
+      </div>
+
+      <!-- 4 Escalating Recall Tiers -->
+      <div class="tier-tabs" role="tablist">
+        <button class="tier-btn active" data-tmode="blank">🧩 ምስላ መልእ</button>
+        <button class="tier-btn" data-tmode="match">🔗 መን ናብ መን</button>
+        <button class="tier-btn" data-tmode="recall">🗣️ ቀጽሎ!</button>
+        <button class="tier-btn" data-tmode="srs">🧠 SRS <small id="srsTabCnt">(0)</small></button>
+      </div>
+
+      <!-- Theme & Difficulty Filter Row -->
+      <div class="filter-bar" id="trainFilters">
+        <select id="trainThemeSel" class="sel-pill" aria-label="Theme"></select>
+        <select id="trainDiffSel" class="sel-pill" aria-label="Difficulty">
+          <option value="0">ኩሉ ደረጃ</option>
+          <option value="1">⭐ ቀሊል</option>
+          <option value="2">⭐⭐ ማእከላይ</option>
+          <option value="3">⭐⭐⭐ ከቢድ</option>
+        </select>
+      </div>
+
+      <!-- TIER 1: RHYMING FILL-IN-THE-BLANK -->
+      <div id="modeBlank">
+        <div id="blankStage" class="proverb-stage">
+          <div class="stage-meta">
+            <span id="bThemePill" class="meta-pill">⚖️ ሓቅን ሓሶትን</span>
+            <span id="bDiffPill" class="meta-pill diff">⭐⭐ ማእከላይ</span>
+            <span id="bNumPill" class="meta-pill subtle">#1</span>
+          </div>
+          <div id="bQuestion" class="proverb-text">...</div>
+          <div id="bHintLine" class="hint-line hidden"></div>
+        </div>
+        <div id="bOptions" class="options-col"></div>
+        <div class="stage-tools" id="bTools">
+          <button id="bBtnHint" class="tool-btn">💡 ፍንጪ</button>
+          <button id="bBtnSkip" class="tool-btn">⏭️ ሕለፍ</button>
+        </div>
+        <div id="bFeedback" class="feedback-box hidden">
+          <div id="bFbHead" class="fb-head">✓ ቅኑዕ!</div>
+          <div id="bFbFull" class="fb-full"></div>
+          <div id="bFbUserNote" class="p-note-box hidden"></div>
+          <div class="fb-row">
+            <button id="bBtnSpoken" class="fb-mini">🗣️ ኣብ ዘረባ</button>
+            <button id="bBtnNote" class="fb-mini">✍️</button>
+            <button id="bBtnPoster" class="fb-mini tilfi-btn">🖼️ ስእሊ</button>
+            <button id="bBtnSave" class="fb-mini">☆ ዓቅብ</button>
+            <button id="bBtnNext" class="fb-next">ቀጻሊ →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TIER 2: 4x4 COUPLET MATCH -->
+      <div id="modeMatch" class="hidden">
+        <div class="mode-explain">🔗 <strong>መን ናብ መን?</strong> ካብ ጸጋም 1ይ ክፋል ምስላ ምረጽ፡ ድሕሪኡ ካብ የማን ቅኑዕ 2ይ ክፋሉ ኣራኽቦ!</div>
+        <div class="match-hud">
+          <span>ዝተራኸቡ: <strong id="mMatched">0 / 4</strong></span>
+          <span>ጌጋታት: <strong id="mErrors">0</strong></span>
+        </div>
+        <div class="match-board">
+          <div id="matchLeft" class="match-col"></div>
+          <div id="matchRight" class="match-col"></div>
+        </div>
+        <div id="matchDoneBar" class="feedback-box ok hidden">
+          <div class="fb-head">🎉 4/4 ብልክዕ ኣራኺብካዮም!</div>
+          <button id="btnNextMatch" class="fb-next" style="width:100%;margin-top:8px">ቀጻሊ 4 ምስላታት →</button>
+        </div>
+      </div>
+
+      <!-- TIER 3 & 4: ZERO-CHOICE ACTIVE RECALL (ቀጽሎ! / SRS) -->
+      <div id="modeRecall" class="hidden">
+        <div class="mode-explain" id="recallExplain">🗣️ <strong>ብዘይ ምርጫ ቀጽሎ!</strong> ነቲ 2ይ ክፋል ብቃልካ በሎ፡ ድሕሪኡ «መልሲ ርአ» ጠዊቕካ ብሓቂ ገምግም!</div>
+        <div id="recallEmpty" class="empty-box hidden">
+          🎉 ሎሚ ዝኽለስ SRS ምስላ የለን! ሓደስቲ ምስላታት ተለማመድ ወይ «ቀጽሎ!» ፈትን።
+        </div>
+        <div id="recallCardWrap">
+          <div class="proverb-stage" id="recallStage">
+            <div class="stage-meta">
+              <span id="rThemePill" class="meta-pill">🧠 ጥበብ</span>
+              <span id="rDiffPill" class="meta-pill diff">⭐⭐ ማእከላይ</span>
+              <span id="rSrsPill" class="meta-pill subtle">ሓድሽ</span>
+            </div>
+            <div class="recall-prompt-lbl">1ይ ክፋል ምስላ (2ይ ክፋሉ ዘክር!):</div>
+            <div id="rFirstHalf" class="proverb-text">...</div>
+            <div id="rAnswerBox" class="recall-answer hidden">
+              <div class="recall-ans-lbl">ምሉእ ምስላ:</div>
+              <div id="rFullText" class="recall-full"></div>
+              <div id="rNotePreview" class="recall-note hidden"></div>
+            </div>
+          </div>
+
+          <button id="btnRevealRecall" class="primary-cta">👁️ መልሲ ርአ</button>
+
+          <div id="recallGradeBar" class="grade-bar hidden">
+            <button class="grade-btn bad" data-grade="0">❌ ረሲዐዮ<small>ሎሚ ደጊሙ</small></button>
+            <button class="grade-btn mid" data-grade="1">🟡 ብኸፊል<small>ድሕሪ 1 መዓልቲ</small></button>
+            <button class="grade-btn good" data-grade="2">✅ ብልክዕ!<small id="gNextInt">ድሕሪ 3 መዓልቲ</small></button>
+          </div>
+          <div id="recallPostRow" class="fb-row hidden" style="margin-top:8px">
+            <button id="rBtnSpoken" class="fb-mini">🗣️ ኣብ ዘረባ</button>
+            <button id="rBtnPoster" class="fb-mini tilfi-btn">🖼️ ስእሊ</button>
+            <button id="rBtnSave" class="fb-mini">☆ ዓቅብ</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: WISDOM ARENA (DILEMMAS + CLASHES + ADAPTIVE EXAM) ==================== -->
+    <section id="tab-exam" class="tab-panel">
+      <div id="examHub">
+        <!-- NEW v5.0 FEATURED CREATIVE MODES (#2 & #4) -->
+        <div class="v5-feature-grid">
+          <div class="v5-card dilemma-card" id="btnStartDilemma" role="button" tabindex="0">
+            <div class="v5-badge">🆕 v2 ህያው ዛንታታት · <span id="hubDilemmaProg">0 / 15</span></div>
+            <div class="v5-ico">🎭</div>
+            <h3>ኣብዚ ኩነት እንታይ ምበልካ?</h3>
+            <p>ህያው ዕላላት፡ ተኸታታሊ ዛንታታትን «ኣቃልዖ!» ውድድርን — ቅኑዕ ምስላ ኣብ ዒላማኡ ኣውዕል!</p>
+            <span class="v5-cta">▶ ኩነታት v2 ጀምር</span>
+          </div>
+          <div class="v5-card clash-card" id="btnStartClash" role="button" tabindex="0">
+            <div class="v5-badge">🆕 ሓድሽ · <span id="hubClashProg">0 / 18</span></div>
+            <div class="v5-ico">⚔️</div>
+            <h3>ውድድር ጥበብ</h3>
+            <p>ክልተ ዝጋጨዉ ምስላታት ኣወዳድር፡ ንህይወትካ ዝሰማማዕ ምረጽ!</p>
+            <span class="v5-cta">▶ ውድድር ርአ</span>
+          </div>
+        </div>
+
+        <div class="exam-hero">
+          <div class="eh-kicker">🧪 መርመራ ዓቕሚ ምስላታት</div>
+          <h2>ፈተና ደረጃ (Adaptive Level Test)</h2>
+          <p>ብ12 ዝዓብዩ ሕቶታት (ቀሊል → ማእከላይ → ከቢድ + <strong>ብዘይ ምርጫ «ቀጽሎ!»</strong>) ሓቀኛ ደረጃኻ ይፈትን፣ ዝሰማምዓካ መደብ ድማ ይመክረካ።</p>
+          <div id="lastEvalBox" class="last-eval hidden"></div>
+          <button id="btnStartPlacement" class="primary-cta">🧪 ፈተና ደረጃ ጀምር (12 ሕቶ)</button>
+        </div>
+
+        <div class="exam-cards">
+          <div class="exam-card">
+            <div>
+              <strong>📅 ናይ ሎሚ 10 ፈተና</strong>
+              <small>10 ዕለታዊ ምስላታት + ዝካፈል ውጽኢት</small>
+            </div>
+            <button id="btnStartDaily10" class="secondary-btn">ጀምር</button>
+          </div>
+          <div class="exam-card">
+            <div>
+              <strong>❤️ 3-ህይወት ውድድር (Survival)</strong>
+              <small>ዝለዓለ ተኸታታሊ ዓወትካ ፈትን · ዝለዓለ: <span id="survBestLbl">0</span></small>
+            </div>
+            <button id="btnStartSurvival" class="secondary-btn">ጀምር</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== #2 SCENARIOS v2 (LIVE SCENES + MINI-EPISODES + EXPOSE HYPOCRITE + CLASSIC) ===== -->
+      <div id="dilemmaArena" class="hidden">
+        <div class="exam-hud">
+          <button id="btnQuitDilemma" class="exit-pill">✕ ውጻእ</button>
+          <strong id="dilProg">ኩነት 1 / 8</strong>
+          <span id="dilCtxPill" class="meta-pill diff">🎯 ቀዳማይ ፈተነ: 0%</span>
+        </div>
+
+        <!-- Scenarios v2 Sub-Tabs (Live Scenes | Mini-Episodes | Expose Hypocrite | Classic) -->
+        <div class="v2-subtabs" id="v2SubTabs" role="tablist">
+          <button class="v2-tab active" data-v2tab="live">🎭 ህያው ኣጋጣሚታት</button>
+          <button class="v2-tab" data-v2tab="chains">🎬 ተኸታታሊ ዛንታ</button>
+          <button class="v2-tab" data-v2tab="hypocrite">🔥 ኣቃልዖ!</button>
+          <button class="v2-tab classic-tab" data-v2tab="classic">📜 ቀደም</button>
+        </div>
+
+        <!-- === SCENARIOS V2 ENGINE VIEW === -->
+        <div id="v2View">
+          <!-- Mini-Episode Picker (shown on Chains tab before choosing an episode) -->
+          <div id="v2ChainPicker" class="hidden">
+            <div class="v2-picker-intro">
+              <strong>🎬 ተኸታታሊ ዛንታ (Mini-Episodes)</strong>
+              <p>ነፍሲ ወከፍ ዛንታ 3 ተኸታተልቲ ኣጋጣሚታት ኣለዎ — ካብ ፈለማ ክሳብ መወዳእታ ብጥበብ ምስላታት ሓልፎ!</p>
+            </div>
+            <div id="v2ChainList" class="v2-chain-list"></div>
+          </div>
+
+          <!-- Active v2 Card Stage (Live Scenes, Active Chain Step, or Expose Hypocrite) -->
+          <div id="v2CardWrap">
+            <!-- Chain Step Progress Bar (1/3 -> 2/3 -> 3/3) -->
+            <div id="v2ChainHeader" class="v2-chain-bar hidden">
+              <button id="btnV2BackToChains" class="v2-back-mini">← ዛንታታት</button>
+              <div class="v2-chain-title-wrap">
+                <strong id="v2ChainTitle">ካፌ ወዲ ሓወ’ቦኻ</strong>
+                <div id="v2ChainSteps" class="v2-step-pills"></div>
+              </div>
+            </div>
+
+            <div class="dg-track" style="margin-bottom:10px"><div id="v2BarFill" class="dg-fill"></div></div>
+
+            <!-- Live Scene Stage (No spoilers!) -->
+            <div class="dilemma-stage v2-stage" id="v2StageBox">
+              <div class="v2-stage-top">
+                <span class="dilemma-kicker" id="v2Kicker">🎭 ህያው ኣጋጣሚ</span>
+                <span class="v2-accuracy-tag hidden" id="v2FirstTryBadge">✓ ኣብ 1ይ ፈተነ</span>
+              </div>
+              <div id="v2SceneText" class="v2-scene-text">...</div>
+
+              <!-- Villain Misused Proverb Callout (Expose the Hypocrite mode ONLY) -->
+              <div id="v2HypocriteBox" class="v2-hypocrite-callout hidden">
+                <div class="v2-hyp-lbl">🗣️ እቲ ገጸ-ባህሪ ዝጠቐሶ ዝተጠምዘዘ ምስላ:</div>
+                <div id="v2HypocriteQuote" class="v2-hyp-quote">...</div>
+              </div>
+
+              <div id="v2PromptText" class="v2-prompt-line">...</div>
+            </div>
+
+            <!-- 4 Shuffled Engineered Choices (A / B / C / D) -->
+            <div id="v2Options" class="options-col"></div>
+
+            <!-- Per-Choice Room Reaction Card -->
+            <div id="v2ReactionCard" class="v2-reaction-card hidden">
+              <div class="v2-react-top">
+                <span id="v2RolePill" class="v2-role-pill role-bullseye">🎯 ልክዕ ኣብ ዒላማኡ!</span>
+                <span id="v2ReactKicker" class="v2-react-kicker">ኣብቲ ክፍሊ ዝስዕብ</span>
+              </div>
+              <div id="v2ReactionText" class="v2-reaction-text">...</div>
+              <div id="v2BullseyeReveal" class="v2-bullseye-box hidden">
+                <div class="v2-bull-lbl">🎯 ቅኑዕ ምስላ ነዚ ኣጋጣሚ:</div>
+                <div id="v2BullseyeProverb" class="v2-bull-text"></div>
+              </div>
+              <div id="v2TrapActions" class="v2-trap-actions hidden">
+                <span class="v2-try-hint">💡 ካልእ ምስላ ፈትን ወይ ቅኑዕ መልሲ ርአ:</span>
+                <button id="btnV2ShowBullseye" class="secondary-btn">👁️ ልክዕ መልሲ ርአ</button>
+              </div>
+              <div id="v2DoneActions" class="fb-row hidden" style="margin-top:9px">
+                <button id="v2BtnSpoken" class="fb-mini">🗣️ ኣብ ዘረባ</button>
+                <button id="v2BtnPoster" class="fb-mini tilfi-btn">🖼️ ስእሊ</button>
+                <button id="v2BtnNext" class="fb-next">ቀጻሊ ኣጋጣሚ →</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- End-of-Episode Chain Score Summary -->
+          <div id="v2ChainSummary" class="v2-chain-summary hidden">
+            <div class="v2-sum-ico" id="v2SumIco">🎬</div>
+            <div class="v2-sum-kicker">ዛንታ ተዛዚሙ!</div>
+            <h2 id="v2SumTitle">ካፌ ወዲ ሓወ’ቦኻ</h2>
+            <div class="res-stats">
+              <div><span>1ይ ፈተነ ዒላማ</span><strong id="v2SumFirst">0 / 3</strong></div>
+              <div><span>ዝተፈተኑ መጻወድያታት</span><strong id="v2SumTraps">0</strong></div>
+              <div><span>ደረጃ</span><strong id="v2SumRank">🌟</strong></div>
+            </div>
+            <div id="v2SumProverbs" class="v2-sum-proverbs"></div>
+            <div class="res-actions" style="margin-top:11px">
+              <button id="btnV2ReplayChain" class="secondary-btn" style="width:100%">🔄 ነዚ ዛንታ ድገሞ</button>
+              <button id="btnV2MoreChains" class="primary-cta">🎬 ናብ ካልእ ዛንታታት →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- === LEGACY CLASSIC SCENARIOS VIEW (Backward-Compatible, #64 & #83 suppressed) === -->
+        <div id="v1ClassicView" class="hidden">
+          <div class="chip-strip" id="dilCatStrip"></div>
+          <div class="dg-track" style="margin-bottom:10px"><div id="dilBarFill" class="dg-fill"></div></div>
+
+          <div class="dilemma-stage">
+            <div class="dilemma-kicker" id="dilKicker">🎭 ናይ ሓቂ ኩነት — ኣብዚ ኣጋጣሚ ኣየናይ ምስላ ምበልካ?</div>
+            <div id="dilSituation" class="dilemma-text">...</div>
+          </div>
+
+          <div id="dilOptions" class="options-col"></div>
+
+          <div id="dilFeedback" class="feedback-box hidden">
+            <div id="dilFbHead" class="fb-head">✓ ብልክዕ ኣብ ቦታኡ ኣውዒልካዮ!</div>
+            <div id="dilFbProverb" class="fb-full" style="font-weight:700;color:var(--primary)"></div>
+            <div id="dilFbWhy" class="dil-why"></div>
+            <div class="fb-row">
+              <button id="dilBtnSpoken" class="fb-mini">🗣️ ኣብ ዘረባ</button>
+              <button id="dilBtnPoster" class="fb-mini tilfi-btn">🖼️ ስእሊ</button>
+              <button id="dilBtnNext" class="fb-next">ቀጻሊ ኩነት →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== #4 PROVERB VS COUNTER-PROVERB PHILOSOPHICAL CLASH ARENA ===== -->
+      <div id="clashArena" class="hidden">
+        <div class="exam-hud">
+          <button id="btnQuitClash" class="exit-pill">✕ ውጻእ</button>
+          <strong id="clashCounter">ውድድር 1 / 18</strong>
+          <button id="btnClashPoster" class="fb-mini tilfi-btn">🖼️ ስእሊ</button>
+        </div>
+
+        <div class="clash-header-card">
+          <div class="clash-kicker" id="clashSub">Urgency vs. Patience</div>
+          <h2 id="clashTitle">⏳ ህጹጽነት vs. ትዕግስቲ</h2>
+          <p id="clashPrompt" class="clash-prompt">...</p>
+        </div>
+
+        <div class="clash-pair">
+          <div class="clash-side side-a" id="clashCardA">
+            <div class="clash-side-top">
+              <span class="side-tag a">🅰️ 1ይ ሓቂ</span>
+              <span id="clashLabelA" class="side-stance"></span>
+            </div>
+            <div id="clashTextA" class="clash-proverb">...</div>
+            <div class="clash-card-foot">
+              <button class="fb-mini" id="clashPosterA">🖼️ ስእሊ</button>
+              <button class="vote-btn a" id="btnVoteA">👍 እዚ ይስማዕኒ</button>
+            </div>
+          </div>
+
+          <div class="vs-divider"><span>VS</span></div>
+
+          <div class="clash-side side-b" id="clashCardB">
+            <div class="clash-side-top">
+              <span class="side-tag b">🅱️ 2ይ ሓቂ</span>
+              <span id="clashLabelB" class="side-stance"></span>
+            </div>
+            <div id="clashTextB" class="clash-proverb">...</div>
+            <div class="clash-card-foot">
+              <button class="fb-mini" id="clashPosterB">🖼️ ስእሊ</button>
+              <button class="vote-btn b" id="btnVoteB">👍 እዚ ይስማዕኒ</button>
+            </div>
+          </div>
+        </div>
+
+        <button class="vote-both-btn" id="btnVoteBoth">⚖️ ክልቲኡ ብእዋኑ ቅኑዕ እዩ</button>
+
+        <div class="clash-reflect-box">
+          <label for="clashNoteInput">✍️ ናይ ባዕልኻ ፍልስፍናዊ ርእይቶ (ኣብዚ ዓቅብ):</label>
+          <textarea id="clashNoteInput" rows="2" placeholder="ሎሚ ኣብ ህይወትካ ኣየናይ ዝያዳ ይጠቕመካ? ንምንታይ?"></textarea>
+          <button id="btnSaveClashNote" class="secondary-btn" style="width:100%;margin-top:6px">💾 ርእይቶይ ዓቅብ</button>
+        </div>
+
+        <div class="clash-nav-row">
+          <button id="btnClashPrev" class="tool-btn">← ዝሓለፈ</button>
+          <button id="btnClashNext" class="fb-next">ቀጻሊ ውድድር →</button>
+        </div>
+      </div>
+
+      <!-- Active Exam Arena -->
+      <div id="examArena" class="hidden">
+        <div class="exam-hud">
+          <button id="btnQuitExam" class="exit-pill">✕ ውጻእ</button>
+          <strong id="exProgress">ሕቶ 1 / 12</strong>
+          <span id="exRightStat" class="meta-pill diff">⭐ ማእከላይ</span>
+        </div>
+        <div class="dg-track" style="margin-bottom:10px"><div id="exBarFill" class="dg-fill"></div></div>
+
+        <div class="proverb-stage">
+          <div class="stage-meta">
+            <span id="exThemePill" class="meta-pill">⚖️ ሓቂ</span>
+            <span id="exKindPill" class="meta-pill subtle">ምስላ መልእ</span>
+          </div>
+          <div id="exPrompt" class="proverb-text">...</div>
+          <div id="exRecallReveal" class="recall-answer hidden">
+            <div class="recall-ans-lbl">ቅኑዕ ምሉእ ምስላ:</div>
+            <div id="exRecallFull" class="recall-full"></div>
+          </div>
+        </div>
+
+        <div id="exOptions" class="options-col"></div>
+        <button id="exBtnReveal" class="primary-cta hidden">👁️ መልሲ ርአ</button>
+        <div id="exSelfGrade" class="grade-bar hidden">
+          <button class="grade-btn bad" data-eg="0">❌ ኣይፈለጥኩዎን</button>
+          <button class="grade-btn mid" data-eg="1">🟡 ብኸፊል</button>
+          <button class="grade-btn good" data-eg="2">✅ ብልክዕ ፈሊጠዮ!</button>
+        </div>
+      </div>
+
+      <!-- Exam Result & Personalized Prescription -->
+      <div id="examResult" class="hidden">
+        <div class="result-card">
+          <div class="res-ico" id="resIco">🏆</div>
+          <div class="res-kicker" id="resKicker">ደረጃኻ ተፈሊጡ!</div>
+          <h2 id="resLevelTitle">ተዛራቢ ምስላ</h2>
+          <div class="res-stats">
+            <div><span>ውጽኢት</span><strong id="resScore">0/12</strong></div>
+            <div><span>ፍጥነት</span><strong id="resSpeed">0s</strong></div>
+            <div><span>ደረጃ</span><strong id="resTierNum">3/5</strong></div>
+          </div>
+          <div id="resBreakdown" class="res-breakdown"></div>
+          <div id="resAdvice" class="res-advice"></div>
+          <div class="res-actions">
+            <button id="btnFollowRec" class="primary-cta">▶ ዝተመኽረ ልምምድ ጀምር</button>
+            <button id="btnShareExam" class="secondary-btn" style="width:100%">📤 ውጽኢት ኣካፍል</button>
+            <button id="btnExamBack" class="ghost-btn">ናብ ገጽ ጥበብ ተመለስ</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: SITUATIONAL & FIDEL LIBRARY + NOTES ==================== -->
+    <section id="tab-library" class="tab-panel">
+      <div class="lib-search-row">
+        <input type="search" id="libSearch" placeholder="ካብ 2,302+ ምስላታት ድለ..." />
+        <button id="btnOpenAddProverb" class="add-prov-btn">➕ ወስኽ</button>
+      </div>
+      <div class="lib-filter-subrow">
+        <select id="libStatusSel" class="sel-pill" style="flex:1">
+          <option value="all">ኩሉ ምስላታት</option>
+          <option value="mine">✨ ናተይ ዝወሰኽኩዎም</option>
+          <option value="community">🌍 ናይ ሕብረተሰብ ምስላታት</option>
+          <option value="unseen">ዘይተራእየ</option>
+          <option value="srs">ኣብ SRS</option>
+          <option value="mastered">ዝተመልኸ</option>
+          <option value="spoken">🗣️ ኣብ ዘረባ</option>
+          <option value="saved">★ ዝተዓቀበ</option>
+          <option value="noted">✍️ መዘኻኸሪ</option>
+        </select>
+        <select id="libDiffSel" class="sel-pill" style="max-width:130px">
+          <option value="0">ኩሉ ደረጃ</option>
+          <option value="1">⭐ ቀሊል</option>
+          <option value="2">⭐⭐ ማእከላይ</option>
+          <option value="3">⭐⭐⭐ ከቢድ</option>
+        </select>
+      </div>
+
+      <!-- Theme Filter Strip -->
+      <div class="chip-strip" id="libThemeStrip"></div>
+      <!-- Fidel Jump Strip -->
+      <div class="chip-strip fidel-strip" id="libFidelStrip"></div>
+
+      <!-- Optional Community Heritage Sync Card (100% Offline-First, Opt-In) -->
+      <div id="communityBanner" class="comm-banner">
+        <div class="comm-head">
+          <div class="comm-title">🌍 ናይ ሓባር ቅርሲ ትግርኛ <span id="commStatusPill" class="comm-pill">ኦፍላይን</span></div>
+          <button id="btnCommLeave" class="comm-link-btn hidden" type="button">📴 ኦፍላይን ጥራይ</button>
+        </div>
+        <p id="commDesc" class="comm-desc">እዚ ኣፕ 100% ብዘይ ኢንተርነት ይሰርሕ። እንተ ደሊኻ፡ ካልኦት ተዛረብቲ ትግርኛ ዘበርከቱዎም ምስላታት ኣውሪድካ ብዘይ ኢንተርነት ክትጻወተሎም ትኽእል ኢኻ።</p>
+        <div class="comm-actions">
+          <button id="btnCommSync" class="comm-btn primary" type="button">✨ ሕብረተሰብ ተጸንበር / ኣሐድስ</button>
+          <button id="btnCommAdd" class="comm-btn" type="button">➕ ምስላ ኣበርክት</button>
+        </div>
+        <div id="commOutboxNote" class="comm-outbox hidden"></div>
+      </div>
+
+      <div class="lib-count-bar">
+        <span id="libCountLbl">2,302 ምስላታት</span>
+        <button id="btnExportMine" class="mini-sel" style="cursor:pointer">📦 ናተይ ኣካፍል</button>
+      </div>
+
+      <div id="libList" class="lib-list"></div>
+      <button id="btnLoadMore" class="ghost-btn hidden" style="margin-top:8px">ተወሳኺ ኣርኢ (+60)</button>
+    </section>
+
+    <!-- ==================== TAB 4: FULL 2,302 COMPLETION ATLAS ==================== -->
+    <section id="tab-atlas" class="tab-panel">
+      <div class="atlas-hero">
+        <div class="ah-top">
+          <div>
+            <div class="ah-kicker">🗺️ ካርታ ምሉእነት 2,302 ምስላታት</div>
+            <h2 id="atlasPctTitle">0.0% ተመሊኹ</h2>
+          </div>
+          <div class="ah-rank" id="atlasRankBadge">🌱 ጀማሪ</div>
+        </div>
+        <div class="multi-bar">
+          <div id="mbMastered" class="mb-seg mastered" style="width:0%"></div>
+          <div id="mbLearning" class="mb-seg learning" style="width:0%"></div>
+        </div>
+        <div class="mb-legend">
+          <span><i class="dot mastered"></i>ዝተመልኸ: <strong id="atMastered">0</strong></span>
+          <span><i class="dot learning"></i>ኣብ SRS: <strong id="atLearning">0</strong></span>
+          <span><i class="dot unseen"></i>ዝተረፈ: <strong id="atUnseen">2,302</strong></span>
+        </div>
+        <div class="atlas-kpis">
+          <div><span>🗣️ ኣብ ዘረባ</span><strong id="atSpoken">0</strong></div>
+          <div><span>🎭 ኩነታት</span><strong id="atDilemmas">0/160</strong></div>
+          <div><span>⚔️ ውድድር</span><strong id="atClashes">0/18</strong></div>
+          <div><span>🖼️ ጥልፊ</span><strong id="atPosters">0</strong></div>
+        </div>
+        <div class="atlas-sub-kpis">
+          <span>ቅኑዕ መልሲ: <strong id="atAcc">0%</strong></span>
+          <span>ዝለዓለ ተኸታታሊ: <strong id="atBestStrk">0</strong></span>
+          <span>✍️ መዘኻኸሪ: <strong id="atNoted">0</strong></span>
+        </div>
+      </div>
+
+      <!-- Difficulty Completion -->
+      <div class="atlas-section">
+        <div class="as-title">📊 ብደረጃ ጽንኩርነት</div>
+        <div id="diffProgressList" class="prog-list"></div>
+      </div>
+
+      <!-- 12 Living Life Themes Completion -->
+      <div class="atlas-section">
+        <div class="as-title">🌍 ብ12 ዓውድታት ህይወት <small>(ንምልምማድ ጠውቕ)</small></div>
+        <div id="themeProgressList" class="prog-list"></div>
+      </div>
+
+      <!-- 23 Fidel Houses Heatmap -->
+      <div class="atlas-section">
+        <div class="as-title">🔤 ብ23 ቤት ፊደላት (ሀ–ፈ)</div>
+        <div id="fidelHeatGrid" class="fidel-heat-grid"></div>
+      </div>
+
+      <!-- 12 Medals -->
+      <div class="atlas-section">
+        <div class="as-title">🏅 ኒሻናት (<span id="medalsCount">0</span> / 12)</div>
+        <div id="medalsGrid" class="medals-grid"></div>
+      </div>
+
+      <div class="about-card">
+        <strong>ጥንታዊ ምስላታት v5.8.0 — 100% Offline-First · Optional Community · Zero Ads</strong>
+        <p>ዕላማ: ምዕቃብ ቋንቋን ቅርስን ምስላታት ትግርኛ (To Preserve Tigrigna Proverbs)</p>
+        <div class="fb-row" style="justify-content:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button id="btnAtlasAdd" class="fb-mini tilfi-btn">➕ ሓድሽ ምስላ ኣበርክት</button>
+          <button id="btnAboutShareProverbs" class="leon-share-pill" type="button">📤 ኣፕን ዌብ ሊንክን ኣካፍል</button>
+        </div>
+        <div class="leon-web-link-box">🌐 ኣብ ዌብ ተጻወት: <a href="https://tigrigna-heritage-hub.web.app/" target="_blank" rel="noopener">tigrigna-heritage-hub.web.app</a></div>
+        <div class="leon-parent-badge"><span class="leon-mark">L</span> Built by LEON · LEON Software</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Personal Meaning / Speech Note Modal (+ Ask Elder & Contribute to Archive!) -->
+  <div id="noteModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong>✍️ ትርጕም ወይ ናይ ዘረባ መዘኻኸሪ</strong>
+        <button id="btnCloseNote" class="exit-pill">✕</button>
+      </div>
+      <div id="noteProverbText" class="modal-proverb"></div>
+      <textarea id="noteTextarea" rows="4" placeholder="ትርጕሙ፡ ዛንታኡ ወይ ኣበይ ኣጋጣሚ ከም እትጥቀመሉ ኣብዚ ጸሓፍ..."></textarea>
+      <div class="fb-row" style="margin-top:9px">
+        <button id="btnAskElder" class="fb-mini">👵 ንዓቢ ሕተት</button>
+        <button id="btnAskLeonAiProverb" class="fb-mini">✨ LEON AI</button>
+        <button id="btnSubmitNote" class="fb-mini tilfi-btn">🌍 ናብ ቅርሲ ስደድ</button>
+      </div>
+      <div id="leonProverbAiReply" class="leon-ai-reply hidden"></div>
+      <div class="fb-row" style="margin-top:7px">
+        <button id="btnDeleteNote" class="fb-mini">🗑️ ደምስስ</button>
+        <button id="btnSaveNote" class="fb-next">💾 ዓቅብ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD MY OWN PROVERB MODAL (100% Offline-First + Optional Community Crowdsourcing) -->
+  <div id="addProverbModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong>➕ ሓድሽ ምስላ ወስኽ (Add Proverb)</strong>
+        <button id="btnCloseAddProv" class="exit-pill">✕</button>
+      </div>
+      <p class="add-sub">ምስላኻ ብፊደል ግእዝ ጸሓፍ — ኣብ ኣፕካ ብዘይ ኢንተርነት ብቐጥታ ተጻወተሉ፡ እንተ ደሊኻ ድማ ናብ ናይ ሓባር ቅርሲ ቋንቋ ትግርኛ ኣበርክቶ!</p>
+
+      <label class="field-lbl" for="apFull">ምሉእ ምስላ ብፊደል ግእዝ (Ge'ez Proverb) *</label>
+      <textarea id="apFull" rows="3" maxlength="280" placeholder="ንኣብነት: ዝጸንሐ ዝበልዕ፡ ዝተሃወኸ ዝጠምይ"></textarea>
+      <div id="apValBar" class="val-bar neutral">
+        <span id="apValMsg">✍️ ብፊደል ግእዝ ጸሓፍ (10–280 ፊደላት)</span>
+        <span id="apCharCount" class="val-count">0 / 280</span>
+      </div>
+
+      <label class="field-lbl" for="apNote">ትርጕም ወይ ኣጋጣሚ (Meaning — ኣማራጺ)</label>
+      <input type="text" id="apNote" class="field-in" maxlength="400" placeholder="ንኣብነት: ዓቕሊ ዘለዎ ሰብ ይዕወት..." />
+
+      <div class="field-grid-2">
+        <div>
+          <label class="field-lbl" for="apName">ስምካ (Name — ኣማራጺ)</label>
+          <input type="text" id="apName" class="field-in" maxlength="40" placeholder="ባዶ = ዘይተሰምየ" />
+        </div>
+        <div>
+          <label class="field-lbl" for="apTheme">ዓውዲ (Theme)</label>
+          <select id="apTheme" class="sel-pill" style="width:100%"></select>
+        </div>
+      </div>
+
+      <details class="adv-quiz-details" id="apAdvDetails">
+        <summary>⚙️ ተወሳኺ ምርጫ ጸወታ (ኣማራጺ / Optional Quiz Words)</summary>
+        <div class="adv-quiz-body">
+          <label class="field-lbl" for="apAnswer">ዝጐድል ቃል (Blank Word)</label>
+          <input type="text" id="apAnswer" class="field-in" placeholder="ባዕሉ ክመርጽ ሕደጎ" />
+          <div class="field-grid-2">
+            <div>
+              <label class="field-lbl" for="apWrong1">ጌጋ ምርጫ 1</label>
+              <input type="text" id="apWrong1" class="field-in" placeholder="ተመሳሳሊ ቃል 1" />
+            </div>
+            <div>
+              <label class="field-lbl" for="apWrong2">ጌጋ ምርጫ 2</label>
+              <input type="text" id="apWrong2" class="field-in" placeholder="ተመሳሳሊ ቃል 2" />
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div id="apConnHint" class="conn-hint"></div>
+
+      <div class="fb-row" style="margin-top:10px">
+        <button id="btnSaveLocalProv" class="fb-next" type="button">💾 ኣብ ኣፕ ጥራይ</button>
+        <button id="btnSaveAndSubmitProv" class="primary-cta" type="button" style="width:auto;flex:1.25;padding:9px 12px;font-size:13px">🌍 ዓቅብን ኣበርክትን</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- #7 ONE-TAP «ጥልፊ» CALLIGRAPHY POSTER STUDIO MODAL -->
+  <div id="posterModal" class="modal-backdrop hidden">
+    <div class="modal-box poster-modal-box">
+      <div class="modal-head">
+        <strong>🖼️ «ጥልፊ» ናይ ምስላ ስእሊ</strong>
+        <button id="btnClosePoster" class="exit-pill">✕</button>
+      </div>
+
+      <div class="poster-preview-wrap">
+        <canvas id="posterCanvas" width="1080" height="1350"></canvas>
+      </div>
+
+      <div class="palette-row" id="posterPalettes">
+        <button class="pal-btn active" data-pal="indigo"><i style="background:linear-gradient(135deg,#10223A,#D97706)"></i>ሰማያዊ</button>
+        <button class="pal-btn" data-pal="emerald"><i style="background:linear-gradient(135deg,#0B2E26,#EAB308)"></i>ሓምላይ</button>
+        <button class="pal-btn" data-pal="parchment"><i style="background:linear-gradient(135deg,#F7F0DC,#991B1B)"></i>ብራና</button>
+        <button class="pal-btn" data-pal="obsidian"><i style="background:linear-gradient(135deg,#0D0F14,#F59E0B)"></i>ጸሊም</button>
+      </div>
+
+      <label class="poster-opt-row" id="posterNoteToggleWrap">
+        <input type="checkbox" id="posterIncludeNote" checked />
+        <span>✍️ ናይ ባዕለይ መዘኻኸሪ/ርእይቶ ኣብ ስእሊ ኣእቱ</span>
+      </label>
+
+      <div class="fb-row" style="margin-top:8px">
+        <button id="btnSharePosterText" class="fb-mini">📝 ብጽሑፍ</button>
+        <button id="btnSharePosterImg" class="primary-cta" style="flex:1;padding:10px">📤 ብስእሊ ኣካፍል (WhatsApp / Telegram)</button>
+      </div>
+    </div>
+  </div>
+
+  <nav class="bottom-nav" role="navigation">
+    <button class="nav-btn active" data-tab="train"><span>🎯</span><small>ልምምድ</small></button>
+    <button class="nav-btn" data-tab="exam"><span>🎭</span><small>ጥበብ</small></button>
+    <button class="nav-btn" data-tab="library"><span>📜</span><small>ምስላታት</small></button>
+    <button class="nav-btn" data-tab="atlas"><span>🗺️</span><small>ዕቤተይ</small></button>
+  </nav>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="./leon-config.js?v=1.2.0"></script>
+  <script src="./community-sync.js?v=5.8.0"></script>
+  <script src="./app.js?v=5.8.1"></script>
+  <script>
+    if ('serviceWorker' in navigator && location.hostname !== 'appassets.androidplatform.net') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

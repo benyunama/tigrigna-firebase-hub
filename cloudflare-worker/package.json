@@ -1,0 +1,12 @@
+{
+  "name": "leon-ai-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Free Cloudflare Worker gateway for LEON Sports & Tigrigna Gemma-4 v3",
+  "scripts": {
+    "test": "node test-worker.js",
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  }
+}

@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="ti" data-theme="light" data-leon-app="scramble">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#1E1B4B" />
+  <meta name="description" content="Unscramble Ge'ez letters across 500 levels and play today's shared Daily Tigrigna Word Challenge — Built by LEON." />
+  <meta property="og:site_name" content="LEON Software" />
+  <meta property="og:title" content="ቃል ህነጽ — Daily Tigrigna Word Scramble | LEON" />
+  <meta property="og:description" content="Unscramble Ge'ez letters across 500 levels and play today's shared Daily Tigrigna Word Challenge." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://tigrigna-heritage-hub.web.app/scramble" />
+  <meta property="og:image" content="https://tigrigna-heritage-hub.web.app/scramble/og-card.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ቃል ህነጽ — Daily Tigrigna Word Scramble | LEON" />
+  <meta name="twitter:description" content="Unscramble Ge'ez letters across 500 levels and play today's shared Daily Tigrigna Word Challenge." />
+  <meta name="twitter:image" content="https://tigrigna-heritage-hub.web.app/scramble/og-card.jpg" />
+  <title>ቃል ህነጽ — Daily Tigrigna Word Scramble | LEON</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css?v=4.2.1" />
+  <link rel="stylesheet" href="./leon-theme.css?v=1.2.0" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand" id="brandHome" role="button" tabindex="0">
+      <img src="./icons/icon.svg" alt="ቃል ህነጽ" class="brand-logo" />
+      <div class="brand-text">
+        <span class="brand-title">ቃል ህነጽ</span>
+        <span class="brand-sub" id="hdrSub">🔑 ደረጃ 1</span>
+      </div>
+    </div>
+    <div class="hdr-actions">
+      <span class="streak-pill hidden" id="hdrStreak" title="ዕለታዊ ተኸታታሊ">🔥 0</span>
+      <button class="icon-btn" id="btnShareScrambleApp" title="ኣፕ ኣካፍል">📤</button>
+      <button class="icon-btn" id="notifQuickBtn" title="መዘኻኸሪ (Notifications)">🔔</button>
+      <button class="icon-btn" id="decoyToggle" title="ተወሳኺ ፊደላት (Decoys)">🎯</button>
+      <button class="icon-btn" id="soundToggle" title="ድምጺ">🔊</button>
+      <button class="icon-btn" id="themeToggle" title="ብርሃን/ጸልማት">☾</button>
+    </div>
+  </header>
+
+  <main id="mainContent" class="main-content">
+    <!-- TAB 1: LEVELS MAP & FIDEL SCRAMBLE PLAYGROUND -->
+    <section id="tab-play" class="tab-panel active">
+      <!-- Mode Switcher: Levels Map | Daily | By Letters | By Categories -->
+      <div class="len-tabs tier-mode-tabs mode-tabs-4" id="tierModeTabs">
+        <button class="len-tab active" data-tmode="levels">🗺️ ደረጃታት</button>
+        <button class="len-tab" data-tmode="daily">📅 ዕለታዊ</button>
+        <button class="len-tab" data-tmode="letters">🔤 ፊደል</button>
+        <button class="len-tab" data-tmode="categories">📂 ምድብ</button>
+      </div>
+
+      <!-- LOCKED-KEYS 500-LEVEL PROGRESS MAP -->
+      <div id="levelsMapView">
+        <div class="journey-hero">
+          <div class="journey-stats">
+            <div class="j-stat">
+              <strong id="jLevelVal">1</strong>
+              <span>ዝተኸፍተ ደረጃ</span>
+            </div>
+            <div class="j-stat">
+              <strong id="jStarsVal">0</strong>
+              <span>⭐ ኮዋኽብቲ</span>
+            </div>
+            <div class="j-stat">
+              <strong id="jXpVal">0</strong>
+              <span>⚡ ነጥቢ XP</span>
+            </div>
+          </div>
+          <div class="journey-actions">
+            <button id="btnPlayCurrentLevel" class="btn-primary flex1 pulse-glow" type="button">🔑 ደረጃ 1 ጀምር</button>
+            <button id="btnPlayWotd" class="ctrl-btn" type="button" title="ናይ ሎሚ ቃል">✨ ናይ ሎሚ</button>
+          </div>
+        </div>
+
+        <div id="worldsContainer" class="worlds-container"></div>
+      </div>
+
+      <!-- ACTIVE QUIZ CONTAINER (hidden while browsing Levels Map) -->
+      <div id="activeQuizWrap" class="hidden">
+        <!-- Level Header Bar (visible when playing a numbered Level or Word of the Day) -->
+        <div class="level-play-bar hidden" id="levelPlayBar">
+          <button id="btnBackToMap" class="ctrl-btn" type="button">← ናብ ደረጃታት</button>
+          <span class="level-play-title" id="levelPlayTitle">🔑 ደረጃ 1</span>
+        </div>
+
+        <!-- Daily Banner (visible in Daily Challenge mode) -->
+        <div class="daily-banner hidden" id="dailyBanner">
+          <span id="dailyDateLbl">📅 ዕለታዊ ጸወታ</span>
+          <span class="daily-streak-lbl" id="dailyStreakLbl">🔥 0 መዓልቲ</span>
+        </div>
+
+        <!-- Mode 1: By Number of Fidel (3 / 4 / 5 / 6 / 7+) -->
+        <div class="chip-strip hidden" id="letterStrip">
+          <button class="f-chip active" data-len="0">🌟 ኩሉ</button>
+          <button class="f-chip" data-len="3">3 ፊደል</button>
+          <button class="f-chip" data-len="4">4 ፊደል</button>
+          <button class="f-chip" data-len="5">5 ፊደል</button>
+          <button class="f-chip" data-len="6">6 ፊደል</button>
+          <button class="f-chip" data-len="7">7+ ፊደል</button>
+        </div>
+
+        <!-- Mode 2: By 13 Exclusive General-Knowledge & Loanword Categories -->
+        <div class="chip-strip hidden" id="categoryStrip"></div>
+
+        <!-- Difficulty Tiers + Pure Tigrigna Mode Bar -->
+        <div class="mode-opts-bar hidden" id="modeOptsBar">
+          <div class="diff-pills" id="diffPills">
+            <button class="mini-pill active" data-diff="0">ኩሉ</button>
+            <button class="mini-pill" data-diff="1">ቀሊል</button>
+            <button class="mini-pill" data-diff="2">ማእከላይ</button>
+            <button class="mini-pill" data-diff="3">ከቢድ</button>
+          </div>
+          <button class="mini-pill ti-only-pill" id="tiOnlyToggle" type="button" title="ብትርጉም ትግርኛ ጥራይ ጸወታ">ትግርኛ ጥራይ</button>
+        </div>
+
+        <!-- 5-Word Round Progress Row (5 Red/Green Columns + Round Score) -->
+        <div class="round-progress-card">
+          <div class="round-progress-head">
+            <span class="round-step-lbl" id="roundStepLbl">ቃል 1 ካብ 5</span>
+            <span class="round-score-lbl" id="roundScoreLbl">ነጥቢ: 0 / 5</span>
+          </div>
+          <div class="progress-5col" id="progress5Col" aria-label="5-word round progress">
+            <div class="pcol active">1</div>
+            <div class="pcol">2</div>
+            <div class="pcol">3</div>
+            <div class="pcol">4</div>
+            <div class="pcol">5</div>
+          </div>
+        </div>
+
+        <!-- Active Game Board -->
+        <div id="gameBoardWrap">
+          <div class="stage-card" id="stageCard">
+            <div class="stage-top">
+              <span class="deck-badge" id="pBadge">🦁 እንስሳታት</span>
+              <span class="review-pill hidden" id="pReviewBadge">🔁 ክለሳ (0/2)</span>
+              <span class="decoy-pill" id="pDecoyState">4 ፊደል</span>
+            </div>
+            <div class="prompt-label" id="pPromptLabel">ነዚ ቃል ብትግርኛ ህነጾ</div>
+            <div class="prompt-text" id="pPromptText">—</div>
+
+            <div id="answerSlots" class="slots-row"></div>
+            <div id="autoHintNote" class="auto-hint-note hidden">💡 2 ፍንጪ ፊደላት ብሃንደበት ተዋሂቦም</div>
+            <div id="inlineDefBox" class="inline-def-box hidden"></div>
+            <div id="statusLine" class="status-line hidden"></div>
+          </div>
+
+          <!-- Scrambled Ge'ez Fidel Tile Tray -->
+          <div id="tileTray" class="tile-tray"></div>
+
+          <!-- Controls -->
+          <div id="playControls" class="controls-stack">
+            <div class="controls-row controls-2" id="helpRow">
+              <button class="ctrl-btn" id="btnHint">💡 ፍንጪ (1)</button>
+              <button class="ctrl-btn" id="btnDefHelp">📖 ትርጉም</button>
+            </div>
+            <div class="controls-row controls-3">
+              <button class="ctrl-btn" id="btnShuffle">🔀 ሓውስ (1)</button>
+              <button class="ctrl-btn" id="btnClear">↺ ኣጽሪ</button>
+              <button class="ctrl-btn" id="btnSkip">⏭ ሕለፍ (1)</button>
+            </div>
+          </div>
+
+          <!-- Post-Answer Compact Card -->
+          <div id="revealCard" class="reveal-card hidden">
+            <div class="rev-pair">
+              <span class="rev-en" id="revEn"></span>
+              <span class="rev-sep">↔</span>
+              <span class="rev-word" id="revWord"></span>
+            </div>
+            <div class="rev-actions">
+              <button class="ctrl-btn" id="btnDefWord">📖 ትርጉም</button>
+              <button class="ctrl-btn" id="btnSaveWord">☆ ዓቅብ</button>
+              <button class="ctrl-btn" id="btnShareWord">📤 ኣካፍል</button>
+              <button class="btn-primary flex1" id="btnNextWord">ቀጻሊ ቃል →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5-Word Round / Level Complete Summary -->
+        <div id="roundSummaryCard" class="summary-card hidden">
+          <div class="summary-trophy hidden" id="summaryTrophy">🏆</div>
+          <div class="summary-kicker" id="summaryKicker">ዙር ተዛዚሙ · Round Complete</div>
+          <div class="summary-score" id="summaryScore">0 / 5</div>
+          <div class="summary-stars hidden" id="summaryStars"></div>
+          <div class="summary-unlock hidden" id="summaryUnlockBanner">🔓 ቀጻሊ ደረጃ ተኸፊቱ!</div>
+          <div class="summary-grid hidden" id="summaryEmojiGrid"></div>
+          <div class="summary-msg" id="summaryMsg"></div>
+          <div class="summary-list" id="summaryList"></div>
+          <div class="summary-actions">
+            <button class="ctrl-btn hidden" id="btnSummaryMap">🗺️ ደረጃታት</button>
+            <button class="ctrl-btn hidden" id="btnShareDaily">📤 ኣካፍል</button>
+            <button class="btn-primary flex1" id="btnPlayNextRound">▶ ቀጻሊ 5 ቃላት</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: GLOBAL LEADERBOARD & COMMUNITY TESTIMONY WALL -->
+    <section id="tab-social" class="tab-panel">
+      <!-- Quick Google Sign-In / Profile Card -->
+      <div class="social-profile-card" id="socialProfileCard">
+        <div class="sp-row">
+          <div class="sp-info">
+            <strong id="spName">ተጻዋታይ (Guest)</strong>
+            <small id="spSub">🔑 ደረጃ 1 · ⚡ 0 XP</small>
+          </div>
+          <button id="btnSocialGoogle" class="btn-google" type="button">G ብ Google እቶ</button>
+        </div>
+        <div class="sp-alias-row">
+          <input id="playerAliasInput" class="auth-input" style="margin:0;flex:1" type="text" maxlength="28" placeholder="ኣብ ዓለማዊ ዝርዝር ዝረአ ሽምካ..." />
+          <button id="btnSaveAlias" class="ctrl-btn" type="button">✓ ዓቅብ</button>
+        </div>
+      </div>
+
+      <div class="len-tabs" style="margin-bottom:10px">
+        <button class="len-tab active" data-ssub="board">🏆 ዓለማዊ ደረጃ</button>
+        <button class="len-tab" data-ssub="wall">💬 መድረኽ ሓሳባት</button>
+      </div>
+
+      <!-- Sub 1: Global User Levels Leaderboard -->
+      <div id="sBoardView">
+        <div class="social-bar">
+          <span class="def-sec-title" style="margin:0">ዝለዓለ ደረጃ ዝበጽሑ ተጻወትቲ</span>
+          <button id="btnRefreshBoard" class="mini-pill" type="button">🔄 ሓድስ</button>
+        </div>
+        <div id="leaderboardList" class="word-list"></div>
+      </div>
+
+      <!-- Sub 2: Global Community Wall / Testimony Board (1-Hour Lockout!) -->
+      <div id="sWallView" class="hidden">
+        <div class="wall-composer" id="wallComposer">
+          <div class="wall-comp-head">
+            <strong>💬 ምስክርነት ወይ ርእይቶ ኣካፍል</strong>
+            <span class="pos-pill" id="wallLockPill">ድሉው</span>
+          </div>
+          <div id="wallCooldownBanner" class="wall-lock-banner hidden">
+            🔒 ኣብ 1 ሰዓት ሓንሳብ ጥራይ ክትጽሕፍ ትኽእል — ድሕሪ <span id="wallLockMins">60</span> ደቒቕ ዳግማይ ይኽፈት።
+          </div>
+          <div class="wall-cats" id="wallCatPills">
+            <button class="mini-pill active" data-wcat="testimony" type="button">🌟 ምስክርነት</button>
+            <button class="mini-pill" data-wcat="feedback" type="button">💡 ርእይቶ</button>
+            <button class="mini-pill" data-wcat="suggestion" type="button">✨ ሓሳብ</button>
+            <button class="mini-pill" data-wcat="greeting" type="button">👋 ሰላምታ</button>
+          </div>
+          <textarea id="wallMsgInput" class="restore-textarea" rows="3" maxlength="400" placeholder="ምስክርነትካ፡ ርእይቶኻ ወይ መልእኽትኻ ንኹሎም ተጻወትቲ ጽሓፍ..."></textarea>
+          <div class="backup-actions">
+            <button id="btnRefreshWall" class="ctrl-btn" type="button">🔄 ሓድስ</button>
+            <button id="btnSendWallPost" class="btn-primary flex1" type="button">📨 ናብ መድረኽ ስደድ</button>
+          </div>
+        </div>
+
+        <div id="wallPostsList" class="word-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: DEFINITION & TEKIE TESFAY LOOKUP -->
+    <section id="tab-def" class="tab-panel">
+      <div id="defFocusCard" class="def-card"></div>
+
+      <div id="defRoundBox" class="def-section hidden">
+        <div class="def-sec-title">ኣብዚ ዙር ዝተፈተኑ ቃላት</div>
+        <div id="defRoundChips" class="def-chip-row"></div>
+      </div>
+
+      <div class="def-section">
+        <div class="def-sec-title">🔍 ትርጉም ቃል ድለ (Tekie Tesfay AETD)</div>
+        <div class="def-search-wrap">
+          <input id="defSearchInput" class="def-search-input" type="search" placeholder="ብእንግሊዝ ወይ ብትግርኛ ድለ..." autocomplete="off" />
+          <button id="defSearchClear" class="ctrl-btn hidden" type="button">✕</button>
+        </div>
+        <div id="defSearchResults" class="word-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: MY WORDS, REVISION, CATEGORIES, NOTIFICATIONS & CLOUD/ABOUT -->
+    <section id="tab-vault" class="tab-panel">
+      <div class="vault-stats-grid">
+        <div class="vstat-box">
+          <strong id="statGoneThrough">0</strong>
+          <span>ዝተፈተኑ</span>
+          <small>Seen</small>
+        </div>
+        <div class="vstat-box mastered">
+          <strong id="statMastered">0</strong>
+          <span>ዝተማህሩ</span>
+          <small>Mastered</small>
+        </div>
+        <div class="vstat-box score">
+          <strong id="statTotalCorrect">0</strong>
+          <span>ጠቕላላ ቅኑዕ</span>
+          <small>Correct Score</small>
+        </div>
+      </div>
+
+      <div class="chip-strip vault-sub-strip">
+        <button class="f-chip active" data-vsub="missed">🔁 ክለሳ (<span id="missedCnt">0</span>)</button>
+        <button class="f-chip" data-vsub="mastered">🏆 ዝተማህሩ (<span id="masteredCnt">0</span>)</button>
+        <button class="f-chip" data-vsub="cats">📊 ምድባት</button>
+        <button class="f-chip" data-vsub="saved">⭐ ዕቁብ (<span id="savedCnt">0</span>)</button>
+        <button class="f-chip" data-vsub="notif">🔔 መዘኻኸሪ</button>
+        <button class="f-chip" data-vsub="about">ℹ️ ብዛዕባ</button>
+      </div>
+
+      <div id="vMissedView">
+        <button id="btnDrillMissed" class="btn-primary full-width hidden" style="margin-bottom:10px">🔁 5 ቃላት ክለሳ ፈትን</button>
+        <div id="missedList" class="word-list"></div>
+      </div>
+
+      <div id="vMasteredView" class="hidden">
+        <div id="masteredList" class="word-list"></div>
+      </div>
+
+      <div id="vCatsView" class="hidden">
+        <div id="catProgressList" class="word-list"></div>
+      </div>
+
+      <div id="vSavedView" class="hidden">
+        <div id="savedList" class="word-list"></div>
+      </div>
+
+      <!-- Word of the Day Notification Settings -->
+      <div id="vNotifView" class="hidden">
+        <div class="about-card" style="text-align:left">
+          <h3 class="backup-title">🔔 ናይ ሎሚ ቃል መዘኻኸሪ (Word of the Day Quiz)</h3>
+          <p class="backup-desc">መዓስን ክንደይ ግዜን ናይ ሎሚ ቃል ፈተና መዘኻኸሪ ክመጻካ ከም እትደሊ ምረጽ — ወይ ፈጺሙ ከይመጻካ ዕጸዎ።</p>
+
+          <label class="notif-label" for="notifFreqSelect">ክንደይ ግዜ (Frequency)</label>
+          <select id="notifFreqSelect" class="auth-input">
+            <option value="never">🔕 ፈጺሙ ኣይትስደደለይ (Never)</option>
+            <option value="daily">📅 መዓልታዊ (Every Day)</option>
+            <option value="twice_daily">☀️🌙 2× ኣብ መዓልቲ (Twice Daily)</option>
+            <option value="every_2_days">📆 ኣብ 2 መዓልቲ ሓንሳብ (Every 2 Days)</option>
+            <option value="weekly">🗓️ ሰሙናዊ (Weekly)</option>
+          </select>
+
+          <div id="notifTimeWrap">
+            <label class="notif-label" for="notifTimeInput">ሰዓት መዘኻኸሪ (Time)</label>
+            <input id="notifTimeInput" class="auth-input" type="time" value="09:00" />
+          </div>
+
+          <div id="notifStatusNote" class="def-src-note" style="margin-bottom:10px"></div>
+
+          <div class="backup-actions" style="margin-bottom:8px">
+            <button id="btnSaveNotif" class="btn-primary flex1" type="button">✓ መዘኻኸሪ ዓቅብ</button>
+            <button id="btnTestNotif" class="ctrl-btn" type="button">🔔 ሕጂ ፈትን</button>
+          </div>
+          <button id="btnNotifPlayWotd" class="ctrl-btn full-width" type="button">🧩 ናይ ሎሚ ቃል ፈተና ሕጂ ጀምር</button>
+        </div>
+      </div>
+
+      <div id="vAboutView" class="hidden">
+        <div class="about-card">
+          <img src="./icons/icon.svg" alt="ቃል ህነጽ" class="about-logo" />
+          <h2>ቃል ህነጽ</h2>
+          <p>ብምትሕውዋስ ፊደላት ግእዝ ቃላት ትግርኛ ብምህናጽ ቋንቋኻ እተዕብየሉን ዝተጋገኻዮም ቃላት ብተደጋጋሚ ክለሳ እትመልኸሉን 100% ኦፍላይን ጸወታ።</p>
+          <div class="divider"></div>
+          <p class="credit-line"><strong>ምንጪ ቃላት (Source) ፡</strong><br />«Advanced English-Tigrinya Dictionary» — Tekie Tesfay (Hdri Publishers, 2012) · Android Edition by Fitsum Gaim</p>
+          <div style="margin-top:10px">
+            <button id="btnAboutShareScramble" class="leon-share-pill" type="button">📤 ኣፕን ዌብ ሊንክን ኣካፍል</button>
+          </div>
+          <div class="leon-web-link-box">🌐 ኣብ ዌብ ተጻወት ፡ <a href="https://tigrigna-heritage-hub.web.app/scramble" target="_blank" rel="noopener">tigrigna-heritage-hub.web.app/scramble</a></div>
+          <div class="leon-parent-badge"><span class="leon-mark">L</span> Built by LEON · LEON Software</div>
+        </div>
+
+        <div class="about-card backup-card" id="cloudSyncCard">
+          <h3 class="backup-title">☁️ ክላውድ ዕቀባ (Firebase Sync)</h3>
+          <div id="cloudStatusPill" class="cloud-status-pill">☁️ ኦፍላይን</div>
+          <p id="cloudAccountDesc" class="backup-desc">ውጽኢትካ ብኣውቶማቲክ ኣብ ክላውድ ይዕቀብ። ብ Google ወይ ብኢመይል ምስ ኣተኻ ኣብ ዓለማዊ ደረጃ ትረአን ኣብ ካልእ ቴሌፎን ትቕጽልን።</p>
+          <div class="backup-actions" id="cloudGuestActions" style="flex-direction:column">
+            <button id="btnCloudGoogle" class="btn-google full-width" type="button">G ብ Google ተመዝገብ / እቶ</button>
+            <div class="backup-actions">
+              <button id="btnCloudSyncNow" class="ctrl-btn flex1" type="button">🔄 ሕጂ ዓቅብ</button>
+              <button id="btnCloudOpenAuth" class="ctrl-btn flex1" type="button">✉️ ብኢመይል እቶ</button>
+            </div>
+          </div>
+          <div class="backup-actions hidden" id="cloudSignedActions">
+            <button id="btnCloudSyncNow2" class="ctrl-btn flex1" type="button">🔄 ሕጂ ዓቅብ</button>
+            <button id="btnCloudSignOut" class="ctrl-btn flex1" type="button">🚪 ውጻእ</button>
+          </div>
+        </div>
+
+        <div class="about-card backup-card">
+          <h3 class="backup-title">💾 ዕቀባን ምምላስን ኮድ (Offline)</h3>
+          <p class="backup-desc">ብዘይ ኢንተርነት ውጽኢትካ ንምዕቃብ ኮድ ቅዳሕ ወይ ምለስ።</p>
+          <div class="backup-actions">
+            <button id="btnExportBackup" class="ctrl-btn flex1" type="button">📤 ኮድ ዓቅብ</button>
+            <button id="btnOpenRestore" class="btn-primary flex1" type="button">📥 ኮድ ምለስ</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="mobile-nav nav-4" aria-label="Navigation">
+    <button class="nav-btn active" data-tab="play">
+      <span class="nav-ico">🗺️</span>
+      <span class="nav-lbl">ደረጃታት</span>
+    </button>
+    <button class="nav-btn" data-tab="social">
+      <span class="nav-ico">🏆</span>
+      <span class="nav-lbl">ዓለም</span>
+    </button>
+    <button class="nav-btn" data-tab="def">
+      <span class="nav-ico">📖</span>
+      <span class="nav-lbl">ትርጉም</span>
+    </button>
+    <button class="nav-btn" data-tab="vault">
+      <span class="nav-ico">📚</span>
+      <span class="nav-lbl">ቃላተይ</span>
+    </button>
+  </nav>
+
+  <!-- Leave-Quiz Confirmation Modal -->
+  <div id="leaveModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="leaveModalTitle">
+    <div class="modal-card">
+      <h3 id="leaveModalTitle" class="modal-title">⚠️ ካብ ጸወታ ክትወጽእ ርግጸኛ ዲኻ?</h3>
+      <p class="modal-desc">ሕጂ እንተወጺእካ ወይ ምድብ እንተቐዪርካ፡ ናይዚ ዘይተዛዘመ ዙር ኩሉ ውጽኢትካ ክጠፍእ እዩ።</p>
+      <div class="modal-actions">
+        <button id="btnLeaveCancel" class="ctrl-btn flex1" type="button">ኣይፋል · ቀጽል</button>
+        <button id="btnLeaveConfirm" class="btn-danger flex1" type="button">እወ · ውጻእ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offline Backup Restore Modal -->
+  <div id="restoreModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="restoreModalTitle">
+    <div class="modal-card">
+      <h3 id="restoreModalTitle" class="modal-title">📥 ውጽኢት ምምላስ (Restore)</h3>
+      <p class="modal-desc">ቅድም ዝዓቀብካዮ ኮድ (QH3:...) ኣብ ታሕቲ ለጥፍ።</p>
+      <textarea id="restoreCodeInput" class="restore-textarea" rows="4" placeholder="QH3:..."></textarea>
+      <div class="modal-actions">
+        <button id="btnRestoreCancel" class="ctrl-btn flex1" type="button">ኣቋርጽ</button>
+        <button id="btnRestoreApply" class="btn-primary flex1" type="button">ምለስ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase Email Sign-In / Link Account Modal -->
+  <div id="cloudAuthModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cloudAuthTitle">
+    <div class="modal-card">
+      <h3 id="cloudAuthTitle" class="modal-title">☁️ ብኢመይል ክላውድ ዕቀባ</h3>
+      <p class="modal-desc">ኣብ ካልእ ቴሌፎን ውጽኢትካ ንምምላስ ሓድሽ ኣካውንት ፍጠር ወይ ብዝነበረካ ኢመይል እቶ።</p>
+      <div class="len-tabs" style="margin-bottom:10px">
+        <button id="tabAuthSignUp" class="len-tab active" type="button">ኣካውንት ፍጠር</button>
+        <button id="tabAuthSignIn" class="len-tab" type="button">እቶ (Sign In)</button>
+      </div>
+      <input id="cloudEmailInput" class="auth-input" type="email" placeholder="ኢመይል (Email)" autocomplete="email" />
+      <input id="cloudPassInput" class="auth-input" type="password" placeholder="መሕለፊ ቃል (6+ ፊደል)" autocomplete="current-password" />
+      <div id="cloudAuthErr" class="auth-err hidden"></div>
+      <div class="modal-actions">
+        <button id="btnCloudAuthCancel" class="ctrl-btn flex1" type="button">ኣቋርጽ</button>
+        <button id="btnCloudAuthSubmit" class="btn-primary flex1" type="button">ኣካውንት ፍጠር</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Celebrations Overlays (Evaporating Points, Floating Balloons, Confetti) -->
+  <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
+  <div id="confettiLayer" class="confetti-layer hidden" aria-hidden="true"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="./leon-config.js?v=1.2.0"></script>
+  <script src="./web-engine.js?v=4.2.1"></script>
+  <script src="./app.js?v=4.2.1"></script>
+</body>
+</html>

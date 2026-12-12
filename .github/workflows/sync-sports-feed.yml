@@ -1,0 +1,48 @@
+name: Sync LEON Sports RSS Feed
+
+on:
+  schedule:
+    # Runs every 4 hours (comfortably within GitHub Actions free tier + low Modal L4 GPU spend)
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      max_articles:
+        description: 'Maximum new/pending articles to sync per run (1-25)'
+        required: false
+        default: '9'
+        type: string
+      override_llm_url:
+        description: 'Optional temporary Colab cloudflared HTTPS URL (overrides LLM_ENDPOINT_URL secret)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: leon-sports-rss-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install functions dependencies
+        run: npm --prefix functions ci --no-audit --no-fund
+
+      - name: Run LEON Sports RSS sync (Spark Firestore direct)
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          LLM_ENDPOINT_URL: ${{ inputs.override_llm_url != '' && inputs.override_llm_url || secrets.LLM_ENDPOINT_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL_TAG: ${{ secrets.LLM_MODEL_TAG || 'full100_sft_v3' }}
+        run: node scripts/sync-sports-cli.js --max=${{ inputs.max_articles || '9' }}

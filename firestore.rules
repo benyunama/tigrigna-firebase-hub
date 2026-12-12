@@ -1,0 +1,720 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Reusable, multi-app, offline-first LEON & Tigrigna heritage backend.
+// Supports unified LEON app namespaces ('proverbs', 'scramble', 'riddles', 'ai', 'sports')
+// alongside legacy slugs ('tigrigna-proverbs', 'fidel-scramble', 'tigrigna-riddles',
+// 'awdi-qalat', 'liqe-qalat', etc.).
+// Public crowdsourcing collections use moderation-first publishing (Admin SDK /
+// Firebase Console only for approval), while private user progress, cooldown
+// records, and LEON AI conversation threads enforce strict authentication and
+// owner-only privacy.
+//
+// Collection: apps/{appId}/submissions/{submissionId}
+//   Path Constraints:
+//     - appId: string matching ^[a-z][a-z0-9-]{1,31}$ (e.g., proverbs,
+//       tigrigna-proverbs, tigrigna-riddles, tigrigna-plants, awdi-qalat,
+//       liqe-qalat)
+//     - submissionId: string (1..128 chars, auto-ID or client-generated ID)
+//   Fields (all 8 required; exact allowlist; immutable once created by clients):
+//     - text: string (required, 10..280 chars, trimmed >= 10 chars, Ge'ez script
+//       required [U+1200..U+135A], only Ge'ez block [U+1200..U+137C], digits,
+//       whitespace, and safe standard punctuation; zero Latin [A-Za-z] or <>)
+//     - meaning: string (required, 0..400 chars, no URLs or HTML tags)
+//     - theme: string (required, 1..40 chars, ^[a-z0-9_-]{1,40}$)
+//     - contributorName: string (required, 0..40 chars, "" for anonymous;
+//       public display alias only — MUST NOT contain PII; no URLs or HTML tags)
+//     - status: string (required, must be 'pending' on client create; only
+//       moderators via Admin SDK / Console transition to 'approved' / 'rejected')
+//     - clientId: string (required, 8..64 chars, ^[A-Za-z0-9_-]{8,64}$;
+//       random anonymous device/install identifier — MUST NOT contain PII)
+//     - appVersion: string (required, 1..24 chars, ^[0-9A-Za-z._-]{1,24}$)
+//     - createdAt: timestamp (required, must equal request.time via server
+//       timestamp / REST REQUEST_TIME transform)
+//   Access Pattern:
+//     - get: public ONLY when resource.data.status == 'approved'
+//     - list: public ONLY when query filters status == 'approved' AND sets
+//       a bounded limit (1 <= request.query.limit <= 100)
+//     - create: public ONLY when every schema, script, anti-spam, and
+//       moderation-first ('pending') invariant passes
+//     - update / delete: strictly denied for all clients
+//
+// Collection: apps/{appId}/meta/{docId}
+//   Path Constraints:
+//     - appId: string matching ^[a-z][a-z0-9-]{1,31}$
+//   Fields:
+//     - Public read-only app configuration/metadata managed exclusively via
+//       Firebase Console / Admin SDK (MUST NOT contain PII or secrets).
+//   Access Pattern:
+//     - get: public for valid appId
+//     - list / create / update / delete: strictly denied for all clients
+//
+// Collection: apps/{appId}/feedback/{feedbackId}
+//   Path Constraints:
+//     - appId: string matching ^[a-z][a-z0-9-]{1,31}$ (e.g., proverbs,
+//       tigrigna-proverbs, scramble, fidel-scramble, riddles, tigrigna-riddles, ai)
+//     - feedbackId: string (1..128 chars, auto-ID or client-generated ID)
+//   Fields (all 7 required; exact allowlist; write-only from clients):
+//     - message: string (required, 10..500 chars, trimmed >= 10 chars,
+//       at least one Ge'ez [U+1200..U+135A] or Latin [A-Za-z] letter,
+//       allows Ge'ez block [U+1200..U+137C], Latin, digits, whitespace, and
+//       safe standard punctuation; rejects URLs, common TLD domains, @, and <>)
+//     - category: string (required, one of 'feedback', 'bug', 'correction',
+//       'other')
+//     - senderName: string (required, 0..40 chars, "" for anonymous; display
+//       alias only — no URLs, common TLD domains, @, or <>)
+//     - clientId: string (required, 8..64 chars, ^[A-Za-z0-9_-]{8,64}$;
+//       random anonymous device/install identifier — MUST NOT contain PII)
+//     - appVersion: string (required, 1..24 chars, ^[0-9A-Za-z._-]{1,24}$)
+//     - status: string (required, must be 'new' on client create)
+//     - createdAt: timestamp (required, must equal request.time via server
+//       timestamp / REST REQUEST_TIME transform)
+//   Access Pattern:
+//     - create: public ONLY when every schema, content, anti-spam, and
+//       timestamp invariant passes
+//     - get / list / update / delete: strictly denied for all clients
+//       (moderators triage exclusively via Firebase Console / Admin SDK)
+//
+// Collection: apps/{appId}/users/{uid}
+//   Path Constraints:
+//     - appId: string matching ^[a-z][a-z0-9-]{1,31}$ (e.g., scramble,
+//       fidel-scramble, awdi-qalat, liqe-qalat, proverbs, tigrigna-proverbs)
+//     - uid: string (1..128 chars; must equal authenticated request.auth.uid;
+//       supports both Anonymous and Email/Password Firebase Auth users)
+//   Fields (all 10 required; exact allowlist; private per-user cloud sync):
+//     - schemaVersion: int (required, must equal 3)
+//     - totalCorrect: int (required, 0..1000000)
+//     - masteredCount: int (required, 0..50000)
+//     - seenCount: int (required, 0..50000)
+//     - dailyStreak: int (required, 0..10000)
+//     - bestStreak: int (required, 0..10000)
+//     - lastDailyDate: string (required, 0..16 chars, matching
+//       ^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$)
+//     - payloadJson: string (required, 2..400000 chars; compact JSON blob of
+//       word progress, saved words, and daily history)
+//     - appVersion: string (required, 1..24 chars, ^[0-9A-Za-z._-]{1,24}$)
+//     - updatedAt: timestamp (required, must equal request.time via server
+//       timestamp)
+//   Access Pattern:
+//     - get: authenticated owner ONLY (request.auth.uid == uid) with valid appId
+//     - list: strictly denied (forbids enumerating other users)
+//     - create / update: authenticated owner ONLY with valid appId and strict
+//       isValidUserProgress() schema validation on both create and update
+//     - delete: authenticated owner ONLY with valid appId
+//
+// Collection: apps/{appId}/leaderboard/{uid}
+//   Path Constraints:
+//     - appId: string matching ^[a-z][a-z0-9-]{1,31}$
+//     - uid: string (1..128 chars; Firebase Auth UID — public non-PII profile)
+//   Fields (all 9 required; exact allowlist; public leaderboard profile — NO PII):
+//     - displayName: string (required, 1..32 chars, trimmed >= 1 char,
+//       no URLs, common TLD domains, @, or <>)
+//     - avatarEmoji: string (required, 1..12 chars, no URLs, common TLD
+//       domains, @, or <>)
+//     - unlockedLevel: int (required, 1..1000)
+//     - xp: int (required, 0..5000000)
+//     - masteredCount: int (required, 0..50000)
+//     - dailyStreak: int (required, 0..10000)
+//     - provider: string (required, one of 'google', 'email', 'anonymous')
+//     - appVersion: string (required, 1..24 chars, ^[0-9A-Za-z._-]{1,24}$)
+//     - updatedAt: timestamp (required, must equal request.time via server
+//       timestamp)
+//   Access Pattern:
+//     - get: public for valid appId and valid uid
+//     - list: public for valid appId with bounded limit (1 <= limit <= 50)
+//     - create / update: authenticated owner ONLY (request.auth.uid == uid)
+//       with valid appId and strict isValidLeaderboardEntry() validation
+//     - delete: authenticated owner ONLY with valid appId
+//
+// Collection: apps/{appId}/wall_cooldowns/{uid}
+//   Path Constraints:
+//     - appId: string matching ^[a-z][a-z0-9-]{1,31}$
+//     - uid: string (1..128 chars; must equal authenticated request.auth.uid)
+//   Fields (exact 1-field allowlist; server-enforced 1-hour posting lockout):
+//     - lastPostedAt: timestamp (required, must equal request.time via server
+//       timestamp; updates require request.time >= previous lastPostedAt + 1h)
+//   Access Pattern:
+//     - get: authenticated owner ONLY with valid appId
+//     - list: strictly denied
+//     - create: authenticated owner ONLY with valid appId and lastPostedAt ==
+//       request.time
+//     - update: authenticated owner ONLY with valid appId, lastPostedAt ==
+//       request.time, and >= 1 hour elapsed since resource.data.lastPostedAt
+//     - delete: strictly denied (prevents deleting cooldown to bypass 1h lock)
+//
+// Collection: apps/{appId}/wall/{postId}
+//   Path Constraints:
+//     - appId: string matching ^[a-z][a-z0-9-]{1,31}$
+//     - postId: string (1..128 chars, auto-ID or client-generated ID)
+//   Fields (all 6 required; exact allowlist; immutable once created):
+//     - authorUid: string (required, must equal request.auth.uid)
+//     - authorName: string (required, 1..32 chars, trimmed >= 1 char,
+//       no URLs, common TLD domains, @, or <>)
+//     - authorLevel: int (required, 1..1000)
+//     - message: string (required, 5..400 chars, trimmed >= 5 chars, must
+//       contain at least one Ge'ez [U+1200..U+135A] or Latin [A-Za-z] letter,
+//       no URLs, common TLD domains, @, or <>)
+//     - category: string (required, one of 'testimony', 'feedback',
+//       'suggestion', 'greeting')
+//     - createdAt: timestamp (required, must equal request.time via server
+//       timestamp)
+//   Access Pattern:
+//     - get: public for valid appId
+//     - list: public for valid appId with bounded limit (1 <= limit <= 60)
+//     - create: authenticated user ONLY with valid appId, valid postId, strict
+//       isValidWallPost() validation, and atomic 1-hour cooldown enforcement
+//       against apps/{appId}/wall_cooldowns/{request.auth.uid} via exists/get
+//       and getAfter
+//     - update: strictly denied (posts are immutable)
+//     - delete: authenticated author ONLY (resource.data.authorUid ==
+//       request.auth.uid) with valid appId
+//
+// Collection: apps/ai/users/{uid}/threads/{threadId}
+//   Path Constraints:
+//     - uid: string (1..128 chars; must equal authenticated request.auth.uid)
+//     - threadId: string (1..128 chars, auto-ID or client-generated ID)
+//   Fields (all 5 required; exact allowlist; private LEON AI chat history):
+//     - domain: string (required, one of 'leon_sports', 'leon_general',
+//       'leon_proverbs', 'leon_riddles')
+//     - title: string (required, 1..120 chars, trimmed >= 1 char)
+//     - messagesJson: string (required, 2..200000 chars; serialized chat turns)
+//     - language: string (required, one of 'ti', 'en', 'bi')
+//     - updatedAt: timestamp (required, must equal request.time via server timestamp)
+//   Access Pattern:
+//     - get: authenticated owner ONLY (request.auth.uid == uid)
+//     - list: authenticated owner ONLY with bounded limit (1 <= limit <= 50)
+//     - create / update: authenticated owner ONLY with strict
+//       isValidAiThread() validation on both create and update
+//     - delete: authenticated owner ONLY
+//
+// Collection: apps/sports/articles/{articleId}
+//   Path Constraints:
+//     - articleId: string (deterministic hash ID managed by Admin SDK / Cloud Functions)
+//   Fields (public cached LEON Sports RSS feed — NO PII; Admin SDK writes only):
+//     - articleId, category, isEritreaSpotlight, sourceName, sourceUrl,
+//       publishedAt, enTitle, enSnippet, tiTitle, tiBrief, tiTranslation,
+//       translationStatus, modelTag, translatedAt, createdAt
+//   Access Pattern:
+//     - read (get / list): public read-only so web clients can read cached
+//       sports articles directly
+//     - write (create / update / delete): strictly denied for all clients
+//       (populated and updated exclusively via Admin SDK / Cloud Functions)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Validate multi-app namespace identifier (2..32 chars, lowercase slug)
+    // Supports unified LEON namespaces ('proverbs', 'scramble', 'riddles', 'ai')
+    // and legacy slugs ('tigrigna-proverbs', 'fidel-scramble', 'tigrigna-riddles', etc.)
+    function isValidAppId(appId) {
+      return appId is string &&
+             appId.matches('^[a-z][a-z0-9-]{1,31}$');
+    }
+
+    // Validate generic document ID length bounds (1..128 chars)
+    function isValidDocId(docId) {
+      return docId is string &&
+             docId.size() >= 1 &&
+             docId.size() <= 128;
+    }
+
+    // Validate submission document ID length bounds
+    function isValidSubmissionId(submissionId) {
+      return submissionId is string &&
+             submissionId.size() >= 1 &&
+             submissionId.size() <= 128;
+    }
+
+    // Enforce exact field set (prevents both extraneous fields and missing required fields)
+    function hasExactFields(data, fields) {
+      return data.keys().hasOnly(fields) &&
+             data.keys().hasAll(fields);
+    }
+
+    // Validate a string's type and character length bounds
+    function isStringWithLength(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    // Reject URLs (http://, https://, www.) and HTML angle brackets (<, >)
+    // Uses RE2 (?is) for case-insensitive matching across newlines
+    function hasNoLinksOrHtml(value) {
+      return value is string &&
+             !value.matches("(?is).*(https?://|www\\.|<|>).*");
+    }
+
+    // Validate Ge'ez script text:
+    //   - 10..280 characters (and >= 10 non-whitespace-padded characters)
+    //   - Must contain at least one Ge'ez syllable (U+1200..U+135A: ሀ-ፚ)
+    //   - Allows only Ethiopic block (U+1200..U+137C: ሀ-፼, covering syllables,
+    //     combining marks, Ethiopic punctuation, and Ethiopic numerals),
+    //     ASCII digits, whitespace, and standard punctuation
+    //   - Strictly forbids Latin letters [A-Za-z] and HTML angle brackets < >
+    function isValidGeezText(text) {
+      return isStringWithLength(text, 10, 280) &&
+             text.trim().size() >= 10 &&
+             text.matches("(?s).*[ሀ-ፚ].*") &&
+             text.matches('^[ሀ-፼0-9\\s.,?!:;\\x22\\x27\\x{2018}\\x{2019}\\x{201C}\\x{201D}\\x{00AB}\\x{00BB}()/\\x{2013}\\x{2014}\\x{2026}-]+$') &&
+             !text.matches("(?s).*[A-Za-z<>].*");
+    }
+
+    // Reject URLs (http://, https://, www.), HTML angle brackets (<, >),
+    // email/handle symbols (@), and common TLD spam links while allowing
+    // normal prose and punctuation (e.g., "500pts", "Hello.Thank you")
+    function hasNoSpamLinksOrContacts(value) {
+      return value is string &&
+             !value.matches('(?is).*(https?://|www\\.|<|>|@|\\.(com|net|org|io|xyz|ru|cn|info|biz|co|me)\\b).*');
+    }
+
+    // Validate bilingual Ge'ez/Latin feedback message:
+    //   - 10..500 characters (and >= 10 non-whitespace-padded characters)
+    //   - Must contain at least one Ge'ez syllable (ሀ-ፚ) or Latin letter (A-Za-z)
+    //   - Allows Ge'ez block (ሀ-፼), Latin letters, digits, whitespace, and
+    //     safe standard punctuation (RE2-safe single-quoted hex escapes)
+    //   - Rejects URLs, common TLD domains, @, and HTML angle brackets < >
+    function isValidFeedbackMessage(message) {
+      return isStringWithLength(message, 10, 500) &&
+             message.trim().size() >= 10 &&
+             message.matches('(?s).*[ሀ-ፚA-Za-z].*') &&
+             message.matches('^[ሀ-፼A-Za-z0-9\\s.,?!:;+%&#_\\x22\\x27\\x{2018}\\x{2019}\\x{201C}\\x{201D}\\x{00AB}\\x{00BB}()/\\x{2013}\\x{2014}\\x{2026}-]+$') &&
+             hasNoSpamLinksOrContacts(message);
+    }
+
+    // Enforce bounded list queries to prevent bulk scraping / resource exhaustion
+    function isBoundedQuery(maxLimit) {
+      return request.query.limit != null &&
+             request.query.limit > 0 &&
+             request.query.limit <= maxLimit;
+    }
+
+    // Check if the caller is authenticated (Anonymous or Email/Password Auth)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Validate Firebase Auth UID length bounds
+    function isValidUid(uid) {
+      return uid is string &&
+             uid.size() >= 1 &&
+             uid.size() <= 128;
+    }
+
+    // Verify authenticated ownership of a user-scoped document path
+    function isOwner(uid) {
+      return isAuthenticated() &&
+             isValidUid(uid) &&
+             request.auth.uid == uid;
+    }
+
+    // Validate strict integer type and inclusive numeric range
+    function isValidIntInRange(value, minVal, maxVal) {
+      return value is int &&
+             value >= minVal &&
+             value <= maxVal;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidSubmission(data) {
+      return hasExactFields(data, [
+               'text',
+               'meaning',
+               'theme',
+               'contributorName',
+               'status',
+               'clientId',
+               'appVersion',
+               'createdAt'
+             ]) &&
+             // Moderation-first: clients may ONLY submit as 'pending'
+             data.status is string &&
+             data.status == 'pending' &&
+             // Ge'ez script content validation
+             isValidGeezText(data.text) &&
+             // Optional explanation/translation (0..400 chars, no links/HTML)
+             isStringWithLength(data.meaning, 0, 400) &&
+             hasNoLinksOrHtml(data.meaning) &&
+             // Normalized theme slug
+             isStringWithLength(data.theme, 1, 40) &&
+             data.theme.matches('^[a-z0-9_-]{1,40}$') &&
+             // Optional public display alias ("" for anonymous, no links/HTML)
+             isStringWithLength(data.contributorName, 0, 40) &&
+             hasNoLinksOrHtml(data.contributorName) &&
+             // Anonymous client/device identifier
+             isStringWithLength(data.clientId, 8, 64) &&
+             data.clientId.matches('^[A-Za-z0-9_-]{8,64}$') &&
+             // Client application version identifier
+             isStringWithLength(data.appVersion, 1, 24) &&
+             data.appVersion.matches('^[0-9A-Za-z._-]{1,24}$') &&
+             // Server-enforced creation timestamp (prevents clock spoofing)
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    function isValidFeedback(data) {
+      return hasExactFields(data, [
+               'message',
+               'category',
+               'senderName',
+               'clientId',
+               'appVersion',
+               'status',
+               'createdAt'
+             ]) &&
+             // Initial triage state: clients may ONLY submit as 'new'
+             data.status is string &&
+             data.status == 'new' &&
+             // Strict feedback category allowlist
+             data.category is string &&
+             data.category in ['feedback', 'bug', 'correction', 'other'] &&
+             // Bilingual Ge'ez/Latin message with anti-spam validation
+             isValidFeedbackMessage(data.message) &&
+             // Optional display alias ("" for anonymous, no URLs/domains/@/HTML)
+             isStringWithLength(data.senderName, 0, 40) &&
+             hasNoSpamLinksOrContacts(data.senderName) &&
+             // Anonymous client/device identifier
+             isStringWithLength(data.clientId, 8, 64) &&
+             data.clientId.matches('^[A-Za-z0-9_-]{8,64}$') &&
+             // Client application version identifier
+             isStringWithLength(data.appVersion, 1, 24) &&
+             data.appVersion.matches('^[0-9A-Za-z._-]{1,24}$') &&
+             // Server-enforced creation timestamp (prevents clock spoofing)
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    function isValidUserProgress(data) {
+      return hasExactFields(data, [
+               'schemaVersion',
+               'totalCorrect',
+               'masteredCount',
+               'seenCount',
+               'dailyStreak',
+               'bestStreak',
+               'lastDailyDate',
+               'payloadJson',
+               'appVersion',
+               'updatedAt'
+             ]) &&
+             // Strict schema version pin
+             data.schemaVersion is int &&
+             data.schemaVersion == 3 &&
+             // Bounded non-negative integer progress counters
+             isValidIntInRange(data.totalCorrect, 0, 1000000) &&
+             isValidIntInRange(data.masteredCount, 0, 50000) &&
+             isValidIntInRange(data.seenCount, 0, 50000) &&
+             isValidIntInRange(data.dailyStreak, 0, 10000) &&
+             isValidIntInRange(data.bestStreak, 0, 10000) &&
+             // Empty string or YYYY-MM-DD calendar date string
+             isStringWithLength(data.lastDailyDate, 0, 16) &&
+             data.lastDailyDate.matches('^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             // Compact serialized progress JSON blob (bounded against DoS)
+             isStringWithLength(data.payloadJson, 2, 400000) &&
+             // Client application version identifier
+             isStringWithLength(data.appVersion, 1, 24) &&
+             data.appVersion.matches('^[0-9A-Za-z._-]{1,24}$') &&
+             // Server-enforced sync timestamp (prevents clock spoofing)
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return hasExactFields(data, [
+               'displayName',
+               'avatarEmoji',
+               'unlockedLevel',
+               'xp',
+               'masteredCount',
+               'dailyStreak',
+               'provider',
+               'appVersion',
+               'updatedAt'
+             ]) &&
+             // Public display alias (1..32 chars, non-blank, no spam/links/@/HTML)
+             isStringWithLength(data.displayName, 1, 32) &&
+             data.displayName.trim().size() >= 1 &&
+             hasNoSpamLinksOrContacts(data.displayName) &&
+             // Avatar emoji / short glyph token (1..12 chars, no spam/links/@/HTML)
+             isStringWithLength(data.avatarEmoji, 1, 12) &&
+             hasNoSpamLinksOrContacts(data.avatarEmoji) &&
+             // Bounded integer progression metrics
+             isValidIntInRange(data.unlockedLevel, 1, 1000) &&
+             isValidIntInRange(data.xp, 0, 5000000) &&
+             isValidIntInRange(data.masteredCount, 0, 50000) &&
+             isValidIntInRange(data.dailyStreak, 0, 10000) &&
+             // Strict auth provider badge allowlist
+             data.provider is string &&
+             data.provider in ['google', 'email', 'anonymous'] &&
+             // Client application version identifier
+             isStringWithLength(data.appVersion, 1, 24) &&
+             data.appVersion.matches('^[0-9A-Za-z._-]{1,24}$') &&
+             // Server-enforced update timestamp (prevents clock spoofing)
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidWallCooldown(data) {
+      return hasExactFields(data, ['lastPostedAt']) &&
+             data.lastPostedAt is timestamp &&
+             data.lastPostedAt == request.time;
+    }
+
+    function isValidWallPost(data) {
+      return hasExactFields(data, [
+               'authorUid',
+               'authorName',
+               'authorLevel',
+               'message',
+               'category',
+               'createdAt'
+             ]) &&
+             // Author UID must match the authenticated caller
+             data.authorUid is string &&
+             data.authorUid == request.auth.uid &&
+             // Public display alias (1..32 chars, non-blank, no spam/links/@/HTML)
+             isStringWithLength(data.authorName, 1, 32) &&
+             data.authorName.trim().size() >= 1 &&
+             hasNoSpamLinksOrContacts(data.authorName) &&
+             // Bounded integer author level
+             isValidIntInRange(data.authorLevel, 1, 1000) &&
+             // Bilingual Ge'ez/Latin community wall message with anti-spam validation
+             isStringWithLength(data.message, 5, 400) &&
+             data.message.trim().size() >= 5 &&
+             data.message.matches('(?s).*[ሀ-ፚA-Za-z].*') &&
+             hasNoSpamLinksOrContacts(data.message) &&
+             // Strict community wall category allowlist
+             data.category is string &&
+             data.category in ['testimony', 'feedback', 'suggestion', 'greeting'] &&
+             // Server-enforced creation timestamp (prevents clock spoofing)
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    // Enforce atomic server-side 1-hour posting cooldown via wall_cooldowns/{uid}
+    function satisfiesWallCooldown(appId) {
+      let cooldownPath = /databases/$(database)/documents/apps/$(appId)/wall_cooldowns/$(request.auth.uid);
+      return (
+               !exists(cooldownPath) ||
+               (
+                 get(cooldownPath).data.lastPostedAt is timestamp &&
+                 request.time >= get(cooldownPath).data.lastPostedAt + duration.value(1, 'h')
+               )
+             ) &&
+             existsAfter(cooldownPath) &&
+             getAfter(cooldownPath).data.lastPostedAt is timestamp &&
+             getAfter(cooldownPath).data.lastPostedAt == request.time;
+    }
+
+    function isValidAiThread(data) {
+      return hasExactFields(data, [
+               'domain',
+               'title',
+               'messagesJson',
+               'language',
+               'updatedAt'
+             ]) &&
+             // Strict LEON AI domain allowlist
+             data.domain is string &&
+             data.domain in [
+               'leon_sports',
+               'leon_general',
+               'leon_proverbs',
+               'leon_riddles'
+             ] &&
+             // Conversation title (1..120 chars, non-blank)
+             isStringWithLength(data.title, 1, 120) &&
+             data.title.trim().size() >= 1 &&
+             // Serialized conversation turns (2..200000 chars; bounded against DoS)
+             isStringWithLength(data.messagesJson, 2, 200000) &&
+             // Strict LEON AI language allowlist
+             data.language is string &&
+             data.language in ['ti', 'en', 'bi'] &&
+             // Server-enforced timestamp (prevents clock spoofing)
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /apps/{appId}/submissions/{submissionId} {
+      // Publicly readable ONLY when moderated and approved
+      allow get: if isValidAppId(appId) &&
+                    resource != null &&
+                    resource.data.status == 'approved';
+
+      // Publicly listable ONLY with status == 'approved' filter and limit <= 100
+      allow list: if isValidAppId(appId) &&
+                     resource.data.status == 'approved' &&
+                     isBoundedQuery(100);
+
+      // Publicly creatable ONLY if all schema, Ge'ez script, anti-spam,
+      // timestamp, and moderation-first ('pending') checks pass
+      allow create: if isValidAppId(appId) &&
+                       isValidSubmissionId(submissionId) &&
+                       isValidSubmission(request.resource.data);
+
+      // Moderation and deletion are strictly Admin SDK / Firebase Console only
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /apps/{appId}/meta/{docId} {
+      // Public single-document metadata read (no collection listing, no client writes)
+      allow get: if isValidAppId(appId);
+      allow list: if false;
+      allow write: if false;
+    }
+
+    match /apps/{appId}/feedback/{feedbackId} {
+      // Strictly write-only from clients (only Console / Admin SDK can read or manage)
+      allow get: if false;
+      allow list: if false;
+      allow create: if isValidAppId(appId) &&
+                       isValidSubmissionId(feedbackId) &&
+                       isValidFeedback(request.resource.data);
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /apps/{appId}/users/{uid} {
+      // Strictly owner-only single-document read (Anonymous & Email/Password Auth)
+      allow get: if isValidAppId(appId) &&
+                    isOwner(uid);
+
+      // Strictly forbid listing user documents
+      allow list: if false;
+
+      // Strictly owner-only create & update with identical full schema validation
+      allow create: if isValidAppId(appId) &&
+                       isOwner(uid) &&
+                       isValidUserProgress(request.resource.data);
+      allow update: if isValidAppId(appId) &&
+                       isOwner(uid) &&
+                       isValidUserProgress(request.resource.data);
+
+      // Strictly owner-only delete
+      allow delete: if isValidAppId(appId) &&
+                       isOwner(uid);
+    }
+
+    match /apps/{appId}/leaderboard/{uid} {
+      // Public single-entry read for valid appId and valid uid (no PII stored)
+      allow get: if isValidAppId(appId) &&
+                    isValidUid(uid);
+
+      // Public bounded leaderboard listing (limit <= 50)
+      allow list: if isValidAppId(appId) &&
+                     isBoundedQuery(50);
+
+      // Strictly owner-only create & update with identical full schema validation
+      allow create: if isValidAppId(appId) &&
+                       isOwner(uid) &&
+                       isValidLeaderboardEntry(request.resource.data);
+      allow update: if isValidAppId(appId) &&
+                       isOwner(uid) &&
+                       isValidLeaderboardEntry(request.resource.data);
+
+      // Strictly owner-only delete
+      allow delete: if isValidAppId(appId) &&
+                       isOwner(uid);
+    }
+
+    match /apps/{appId}/wall_cooldowns/{uid} {
+      // Strictly owner-only cooldown check (no listing)
+      allow get: if isValidAppId(appId) &&
+                    isOwner(uid);
+      allow list: if false;
+
+      // Initial cooldown record must stamp lastPostedAt == request.time
+      allow create: if isValidAppId(appId) &&
+                       isOwner(uid) &&
+                       isValidWallCooldown(request.resource.data);
+
+      // Cooldown updates require >= 1 hour elapsed since prior lastPostedAt
+      allow update: if isValidAppId(appId) &&
+                       isOwner(uid) &&
+                       isValidWallCooldown(request.resource.data) &&
+                       'lastPostedAt' in resource.data &&
+                       resource.data.lastPostedAt is timestamp &&
+                       request.time >= resource.data.lastPostedAt + duration.value(1, 'h');
+
+      // Strictly forbid deleting cooldown doc to prevent bypassing the 1-hour lock
+      allow delete: if false;
+    }
+
+    match /apps/{appId}/wall/{postId} {
+      // Public community wall reads (bounded list <= 60)
+      allow get: if isValidAppId(appId);
+      allow list: if isValidAppId(appId) &&
+                     isBoundedQuery(60);
+
+      // Authenticated create with strict schema validation and atomic 1-hour cooldown
+      allow create: if isValidAppId(appId) &&
+                       isValidSubmissionId(postId) &&
+                       isAuthenticated() &&
+                       isValidWallPost(request.resource.data) &&
+                       satisfiesWallCooldown(appId);
+
+      // Wall posts are immutable once created
+      allow update: if false;
+
+      // Authors may delete only their own wall posts
+      allow delete: if isValidAppId(appId) &&
+                       isAuthenticated() &&
+                       resource != null &&
+                       resource.data.authorUid == request.auth.uid;
+    }
+
+    match /apps/ai/users/{uid}/threads/{threadId} {
+      // Strictly owner-only private LEON AI conversation threads (zero cross-user access)
+      allow get: if isOwner(uid) &&
+                    isValidDocId(threadId);
+
+      // Owner-only bounded listing (limit <= 50)
+      allow list: if isOwner(uid) &&
+                     isBoundedQuery(50);
+
+      // Owner-only create & update with identical strict schema validation
+      allow create: if isOwner(uid) &&
+                       isValidDocId(threadId) &&
+                       isValidAiThread(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       isValidDocId(threadId) &&
+                       isValidAiThread(request.resource.data);
+
+      // Owner-only delete
+      allow delete: if isOwner(uid) &&
+                       isValidDocId(threadId);
+    }
+
+    match /apps/sports/articles/{articleId} {
+      // Public read-only cached LEON Sports RSS articles (no PII)
+      allow read: if true;
+      // Writes are strictly Admin SDK / Cloud Functions only
+      allow write: if false;
+    }
+
+    // ===============================================================
+    // Explicit Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

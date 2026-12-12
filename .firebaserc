@@ -1,0 +1,26 @@
+{
+  "projects": {
+    "default": "tigrigna-heritage-hub"
+  },
+  "targets": {
+    "tigrigna-heritage-hub": {
+      "hosting": {
+        "proverbs": [
+          "tigrigna-heritage-hub"
+        ],
+        "scramble": [
+          "leon-scramble"
+        ],
+        "riddles": [
+          "leon-riddles"
+        ],
+        "ai": [
+          "leon-ai"
+        ],
+        "sports": [
+          "leon-sports"
+        ]
+      }
+    }
+  }
+}
