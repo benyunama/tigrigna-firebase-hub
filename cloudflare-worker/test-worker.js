@@ -7,7 +7,7 @@ import { DEFAULT_UPSTREAM_TIMEOUT_MS, resolveRuntimeConfig } from './src/gateway
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function makeUpstreamResponse(content, model = 'full100_sft_v3', status = 200) {
+function makeUpstreamResponse(content, model = 'full100_sft_v4', status = 200) {
   return new Response(
     JSON.stringify({
       model,
@@ -25,20 +25,20 @@ async function main() {
 
   // 2. GET /status (configured vs unconfigured)
   const stUnconf = await worker.fetch(new Request('https://leon-ai-gateway.workers.dev/status'), {
-    LLM_MODEL_TAG: 'full100_sft_v3',
+    LLM_MODEL_TAG: 'full100_sft_v4',
   });
   assert.equal(stUnconf.status, 200);
   const stUnconfBody = await stUnconf.json();
   assert.deepEqual(stUnconfBody, {
     status: 'ok',
     runtime: 'cloudflare-worker',
-    model: 'full100_sft_v3',
+    model: 'full100_sft_v4',
     configured: false,
   });
 
   const stConf = await worker.fetch(new Request('https://leon-ai-gateway.workers.dev/status'), {
     LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com/status',
-    LLM_MODEL_TAG: 'full100_sft_v3',
+    LLM_MODEL_TAG: 'full100_sft_v4',
   });
   assert.equal((await stConf.json()).configured, true);
   assert.equal(DEFAULT_UPSTREAM_TIMEOUT_MS, 95000);
@@ -78,7 +78,7 @@ async function main() {
     {
       LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com/status',
       LLM_API_KEY: 'secret-tok',
-      LLM_MODEL_TAG: 'full100_sft_v3',
+      LLM_MODEL_TAG: 'full100_sft_v4',
       __fetchImpl: async (url, init) => {
         transUrls.push(url);
         assert.equal(init.headers.Authorization, 'Bearer secret-tok');

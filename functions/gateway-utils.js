@@ -3,10 +3,10 @@
 /**
  * Pure helper utilities, domain profiles, and upstream pipelines
  * for the LEON Multi-Domain Tigrigna LLM Gateway (`leonAiChat` + `LEON Sports`).
- * Flagship domain: `leon_sports` powered by `full100_sft_v3` (Gemma-4-E4B Tigrigna).
+ * Flagship domain: `leon_sports` powered by `full100_sft_v4` (Gemma-4-E4B Tigrigna).
  */
 
-const DEFAULT_MODEL_TAG = 'full100_sft_v3';
+const DEFAULT_MODEL_TAG = 'full100_sft_v4';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 25000;
 const MIN_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 120000;
@@ -65,7 +65,7 @@ const SPORTS_TASK_MODES = {
 };
 
 /**
- * Active Domain System Prompts for LEON Multi-Domain Tigrigna LLM (full100_sft_v3).
+ * Active Domain System Prompts for LEON Multi-Domain Tigrigna LLM (full100_sft_v4).
  * Strictly enforces authentic Eritrean Tigrigna orthography (0.0% Amharic bleed).
  */
 const DOMAIN_PROFILES = {

@@ -180,31 +180,31 @@ async function main() {
     const userMsg = payload.messages[1].content;
     if (userMsg.includes('Translate the following Tigrigna sentence accurately into clear, concise English')) {
       if (userMsg.includes('184')) {
-        return { model: 'full100_sft_v3', reply: 'Biniam Girmay wins 184 km sprint in Turin.' };
+        return { model: 'full100_sft_v4', reply: 'Biniam Girmay wins 184 km sprint in Turin.' };
       }
       if (userMsg.includes('ፊሊፕሰን')) {
-        return { model: 'full100_sft_v3', reply: 'Eritrean sprinter Biniam Girmay edged past Jasper Philipsen to claim Stage 3.' };
+        return { model: 'full100_sft_v4', reply: 'Eritrean sprinter Biniam Girmay edged past Jasper Philipsen to claim Stage 3.' };
       }
       if (userMsg.includes('2-1')) {
-        return { model: 'full100_sft_v3', reply: 'Arsenal beat Bayern Munich 2-1 in London.' };
+        return { model: 'full100_sft_v4', reply: 'Arsenal beat Bayern Munich 2-1 in London.' };
       }
-      return { model: 'full100_sft_v3', reply: "Bukayo Saka scored at 34' and Gabriel Martinelli sealed it at 78'." };
+      return { model: 'full100_sft_v4', reply: "Bukayo Saka scored at 34' and Gabriel Martinelli sealed it at 78'." };
     }
     if (userMsg.includes('184 km')) {
-      return { model: 'full100_sft_v3', reply: 'ቢንያም ግርማይ ኣብ ቱሪን 184 ኪ.ሜ. ቅድድም ተዓዊቱ።' };
+      return { model: 'full100_sft_v4', reply: 'ቢንያም ግርማይ ኣብ ቱሪን 184 ኪ.ሜ. ቅድድም ተዓዊቱ።' };
     }
     if (userMsg.includes('Jasper Philipsen')) {
-      return { model: 'full100_sft_v3', reply: 'ኤርትራዊ ተቐዳዳማይ ቢንያም ግርማይ ንጃስፐር ፊሊፕሰን ቀዲሙ መበል 3 መድረኽ ተዓዊቱ።' };
+      return { model: 'full100_sft_v4', reply: 'ኤርትራዊ ተቐዳዳማይ ቢንያም ግርማይ ንጃስፐር ፊሊፕሰን ቀዲሙ መበል 3 መድረኽ ተዓዊቱ።' };
     }
     if (userMsg.includes('Bayern Munich')) {
-      return { model: 'full100_sft_v3', reply: 'ኣርሰናል ኣብ ለንደን ንባየርን ሙኒክ 2-1 ስዒራታ።' };
+      return { model: 'full100_sft_v4', reply: 'ኣርሰናል ኣብ ለንደን ንባየርን ሙኒክ 2-1 ስዒራታ።' };
     }
-    return { model: 'full100_sft_v3', reply: 'ቡካዮ ሳካ ኣብ 34 ደቒቕ ጋብሪኤል ማርቲነሊ ድማ ኣብ 78 ደቒቕ ሽቶ ኣመዝጊቦም።' };
+    return { model: 'full100_sft_v4', reply: 'ቡካዮ ሳካ ኣብ 34 ደቒቕ ጋብሪኤል ማርቲነሊ ድማ ኣብ 78 ደቒቕ ሽቶ ኣመዝጊቦም።' };
   };
 
   const run1 = await runSportsFeedSync({
     db: mockDb,
-    env: { LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com', LLM_API_KEY: 'tok', LLM_MODEL_TAG: 'full100_sft_v3' },
+    env: { LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com', LLM_API_KEY: 'tok', LLM_MODEL_TAG: 'full100_sft_v4' },
     feeds: [{ id: 'f24', sourceName: 'France 24 Sport', category: 'auto', url: 'https://www.france24.com/en/sport/rss' }],
     fetchImpl: mockFetch,
     callUpstream: mockUpstream,
@@ -238,9 +238,9 @@ async function main() {
     callUpstream: async ({ payload }) => {
       const u = payload.messages[1].content;
       if (u.includes('Translate the following Tigrigna')) {
-        return { model: 'full100_sft_v3', reply: 'Eritrean runner Aron Kifley helped Yuel Habte at the Boston Marathon.' };
+        return { model: 'full100_sft_v4', reply: 'Eritrean runner Aron Kifley helped Yuel Habte at the Boston Marathon.' };
       }
-      return { model: 'full100_sft_v3', reply: 'ኤርትራዊ ኣትለት ኣሮን ክፍላይ ንዩኤል ሃብተ ኣብ ቦስቶን ማራቶን ሓጊዙ።' };
+      return { model: 'full100_sft_v4', reply: 'ኤርትራዊ ኣትለት ኣሮን ክፍላይ ንዩኤል ሃብተ ኣብ ቦስቶን ማራቶን ሓጊዙ።' };
     },
     logger: { warn() {}, error() {}, info() {} },
   });

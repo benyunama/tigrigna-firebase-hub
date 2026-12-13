@@ -19,7 +19,7 @@
  * LLM env vars:
  *   LLM_ENDPOINT_URL  (optional; exits 0 gracefully if unset or GPU sleeping)
  *   LLM_API_KEY
- *   LLM_MODEL_TAG     (default: full100_sft_v3)
+ *   LLM_MODEL_TAG     (default: full100_sft_v4)
  */
 
 const fs = require('node:fs');
@@ -84,7 +84,7 @@ function loadLocalEnvFallback(env) {
     }
   }
   if (!merged.LLM_MODEL_TAG) {
-    merged.LLM_MODEL_TAG = 'full100_sft_v3';
+    merged.LLM_MODEL_TAG = 'full100_sft_v4';
   }
   if (!merged.LLM_TIMEOUT_MS) {
     merged.LLM_TIMEOUT_MS = DEFAULT_CLI_LLM_TIMEOUT_MS;

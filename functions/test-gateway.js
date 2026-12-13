@@ -46,22 +46,22 @@ async function main() {
     assert.equal(profile.disclaimer, undefined);
   }
 
-  // 2. Default LLM_MODEL_TAG === 'full100_sft_v3' + env var priority
-  assert.equal(DEFAULT_MODEL_TAG, 'full100_sft_v3');
+  // 2. Default LLM_MODEL_TAG === 'full100_sft_v4' + env var priority
+  assert.equal(DEFAULT_MODEL_TAG, 'full100_sft_v4');
   const cfgDefault = resolveRuntimeConfig({});
-  assert.equal(cfgDefault.modelTag, 'full100_sft_v3');
+  assert.equal(cfgDefault.modelTag, 'full100_sft_v4');
   assert.equal(cfgDefault.timeoutMs, 25000);
 
   const cfgNew = resolveRuntimeConfig({
     LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com',
     LLM_API_KEY: 'tok-new',
-    LLM_MODEL_TAG: 'full100_sft_v3',
+    LLM_MODEL_TAG: 'full100_sft_v4',
     LEON_GEMMA4_ENDPOINT: 'https://legacy.example.com',
     LEON_GEMMA4_MODEL: 'old-model',
   });
   assert.equal(cfgNew.endpointBase, 'https://demo.trycloudflare.com');
   assert.equal(cfgNew.apiKey, 'tok-new');
-  assert.equal(cfgNew.modelTag, 'full100_sft_v3');
+  assert.equal(cfgNew.modelTag, 'full100_sft_v4');
 
   // 3. splitIntoSentences: abbreviations, decimals, times, goal minutes, and Ge'ez
   const trickyEn =
@@ -144,7 +144,7 @@ async function main() {
   assert.ok(SPORTS_TASK_MODES.grounded_qa.directive.includes('finish times'));
   assert.ok(SPORTS_TASK_MODES.grounded_qa.directive.includes('እዚ ሓበሬታ ኣብዚ ዝተዋህበ ጽሑፍ የለን'));
   const qaPayload = buildChatPayload({
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
     profile: DOMAIN_PROFILES.leon_sports,
     language: 'ti',
     history: [],
@@ -171,15 +171,15 @@ async function main() {
   const transRes = await executeTranslateNews({
     sourceText:
       'Biniam Girmay won the 184 km Stage 3 sprint in Turin. He edged past Jasper Philipsen at the finish line.',
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
     completionsUrl: 'https://demo.trycloudflare.com/v1/chat/completions',
     apiKey: 'tok',
     callUpstream: async ({ payload }) => {
       transCalls.push(payload);
       if (transCalls.length === 1) {
-        return { reply: 'ቢንያም ግርማይ ኣብ ቱሪን ዝተኻየደ 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱ።', model: 'full100_sft_v3' };
+        return { reply: 'ቢንያም ግርማይ ኣብ ቱሪን ዝተኻየደ 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱ።', model: 'full100_sft_v4' };
       }
-      return { reply: 'ኣብ መወዳእታ መስመር ንጃስፐር ፊሊፕሰን ቀዲሙ።', model: 'full100_sft_v3' };
+      return { reply: 'ኣብ መወዳእታ መስመር ንጃስፐር ፊሊፕሰን ቀዲሙ።', model: 'full100_sft_v4' };
     },
   });
   assert.equal(transCalls.length, 2);
@@ -198,7 +198,7 @@ async function main() {
       "Arsenal defeated Bayern Munich 2-1 at Emirates Stadium in London. " +
       "Bukayo Saka scored in the 34th minute. " +
       "Gabriel Martinelli sealed the 2-1 victory in the 78th minute.",
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
     completionsUrl: 'https://demo.trycloudflare.com/v1/chat/completions',
     apiKey: 'tok',
     callUpstream: async ({ payload }) => {
@@ -211,7 +211,7 @@ async function main() {
         'ቡካዮ ሳካ ኣብ መበል 34 ደቒቕ ሽቶ ኣመዝጊቡ።',
         'ጋብሪኤል ማርቲነሊ ኣብ መበል 78 ደቒቕ ናይ 2-1 ዓወት ኣረጋጊጹ።',
       ];
-      return { reply: replies[briefCalls.length - 1], model: 'full100_sft_v3' };
+      return { reply: replies[briefCalls.length - 1], model: 'full100_sft_v4' };
     },
   });
   assert.equal(briefCalls.length, 4); // 1 title + 3 body sentences, zero wasted calls
@@ -226,14 +226,14 @@ async function main() {
   let bodyOnlyCalls = 0;
   const bodyOnlyRes = await executeBrief3Bullets({
     text: "Biniam Girmay won Stage 3 over 184 km in Turin. He finished ahead of Jasper Philipsen.",
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
     completionsUrl: 'https://demo.trycloudflare.com/v1/chat/completions',
     apiKey: 'tok',
     callUpstream: async () => {
       bodyOnlyCalls++;
       return bodyOnlyCalls === 1
-        ? { reply: 'ቢንያም ግርማይ ኣብ ቱሪን 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱ።', model: 'full100_sft_v3' }
-        : { reply: 'ንጃስፐር ፊሊፕሰን ቀዲሙ ቀዳማይ ወጺኡ።', model: 'full100_sft_v3' };
+        ? { reply: 'ቢንያም ግርማይ ኣብ ቱሪን 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱ።', model: 'full100_sft_v4' }
+        : { reply: 'ንጃስፐር ፊሊፕሰን ቀዲሙ ቀዳማይ ወጺኡ።', model: 'full100_sft_v4' };
     },
   });
   assert.equal(bodyOnlyCalls, 2); // sentence 1 cached between headline & bullet 1
@@ -246,19 +246,19 @@ async function main() {
   const echoRetryRes = await executeBrief3Bullets({
     title: 'AFCON 2025: CAS gives title back to Senegal - BBC Sport',
     text: 'CAS ruled Senegal are 2025 AFCON champions.',
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
     completionsUrl: 'https://demo.trycloudflare.com/v1/chat/completions',
     apiKey: 'tok',
     callUpstream: async ({ payload }) => {
       echoCalls++;
       if (echoCalls === 1) {
-        return { reply: 'AFCON 2025: CAS gives title back to Senegal.', model: 'full100_sft_v3' };
+        return { reply: 'AFCON 2025: CAS gives title back to Senegal.', model: 'full100_sft_v4' };
       }
       if (echoCalls === 2) {
         assert.ok(payload.messages[1].content.startsWith(GEEZ_ONLY_HEADLINE_INSTRUCTION));
-        return { reply: 'CAS ዋንጫ ኣፍሪቃ 2025 ንሰኔጋል መሊሱላ።', model: 'full100_sft_v3' };
+        return { reply: 'CAS ዋንጫ ኣፍሪቃ 2025 ንሰኔጋል መሊሱላ።', model: 'full100_sft_v4' };
       }
-      return { reply: 'ቤት ፍርዲ ስፖርት ሰኔጋል ዕውትቲ ዋንጫ ኣፍሪቃ 2025 ምዃና ወሲኑ።', model: 'full100_sft_v3' };
+      return { reply: 'ቤት ፍርዲ ስፖርት ሰኔጋል ዕውትቲ ዋንጫ ኣፍሪቃ 2025 ምዃና ወሲኑ።', model: 'full100_sft_v4' };
     },
   });
   assert.equal(echoCalls, 3);
@@ -268,15 +268,15 @@ async function main() {
   const echoFallbackRes = await executeBrief3Bullets({
     title: 'AFCON 2025 verdict',
     text: 'Senegal retain the 2025 title.',
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
     completionsUrl: 'https://demo.trycloudflare.com/v1/chat/completions',
     apiKey: 'tok',
     callUpstream: async () => {
       fbEchoCalls++;
       if (fbEchoCalls <= 2) {
-        return { reply: 'AFCON 2025 verdict', model: 'full100_sft_v3' };
+        return { reply: 'AFCON 2025 verdict', model: 'full100_sft_v4' };
       }
-      return { reply: 'ሰኔጋል ዋንጫ ኣፍሪቃ 2025 ዓቂባ።', model: 'full100_sft_v3' };
+      return { reply: 'ሰኔጋል ዋንጫ ኣፍሪቃ 2025 ዓቂባ።', model: 'full100_sft_v4' };
     },
   });
   assert.equal(echoFallbackRes.brief.headline, 'ሰኔጋል ዋንጫ ኣፍሪቃ 2025 ዓቂባ');

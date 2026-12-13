@@ -3,7 +3,7 @@ main = "src/worker.js"
 compatibility_date = "2026-12-01"
 
 [vars]
-LLM_MODEL_TAG = "full100_sft_v3"
+LLM_MODEL_TAG = "full100_sft_v4"
 LLM_TIMEOUT_MS = "95000"
 
 # Set secrets via Wrangler CLI before deploying (never commit real secrets):
