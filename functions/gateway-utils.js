@@ -11,8 +11,14 @@ const DEFAULT_UPSTREAM_TIMEOUT_MS = 25000;
 const MIN_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 120000;
 
+const NEUTRAL_TRANSLATOR_SYSTEM_PROMPT =
+  'You are a helpful, accurate bilingual assistant fluent in Eritrean Tigrigna and English. Answer clearly, concisely, and faithfully using only verified facts.';
+
 const SINGLE_SENTENCE_TRANSLATE_INSTRUCTION =
-  'Translate the following single sports sentence accurately into formal Eritrean Tigrigna. Preserve every athlete name, club, city, distance, score, and minute exactly. Do NOT add dates, days of the week, or extra facts not in the sentence. Output only the Tigrigna translation.';
+  'Translate the following English sentence faithfully into standard Eritrean Tigrigna. Do not add extra facts, commentary, or attribution:';
+
+const SINGLE_SENTENCE_BACKTRANSLATE_INSTRUCTION =
+  'Translate the following Tigrigna sentence accurately into clear, concise English without adding outside facts or commentary:';
 
 const GEEZ_ONLY_HEADLINE_INSTRUCTION =
   "Translate this English sports headline into Tigrigna only. Output only Ge'ez script.";
@@ -22,6 +28,14 @@ const PUBLISHER_BRAND_NUMBER_RE =
 
 const TRAILING_PUBLISHER_TAG_RE =
   /\s+(?:[-–—|])\s+(?:BBC\s+Sport(?:\s+\w+)?|Cyclingnews|Cycling\s+Weekly|ESPN(?:\s+Soccer)?|France\s*24(?:\s+Sport)?)\s*$/i;
+
+const SPELLED_EN_NUMBERS = {
+  zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5',
+  six: '6', seven: '7', eight: '8', nine: '9', ten: '10',
+  eleven: '11', twelve: '12', thirteen: '13', fourteen: '14', fifteen: '15',
+  sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19', twenty: '20',
+  first: '1', second: '2', third: '3', fourth: '4', fifth: '5',
+};
 
 const SPORTS_TASK_MODES = {
   chat: {
@@ -291,16 +305,18 @@ function hasSufficientGeez(text) {
 }
 
 /**
- * Checks whether all real sports numeric tokens present in `sourceText` are retained in `translatedText`,
- * excluding known publisher brand numbers such as "France 24".
+ * Bidirectional number exactness check: verifies that all real sports numbers from `sourceText`
+ * are retained in `translatedText` (`missingNumbers`) AND that `translatedText` does not invent
+ * new digits absent from `sourceText` (`inventedNumbers`), accounting for spelled-out English numbers
+ * (`one`..`twenty`) and excluding known publisher brand numbers like "France 24".
  */
 function checkNumberRetention(sourceText, translatedText) {
   const scrubbedSource = String(sourceText || '').replace(PUBLISHER_BRAND_NUMBER_RE, ' ');
+  const scrubbedTarget = String(translatedText || '').replace(PUBLISHER_BRAND_NUMBER_RE, ' ');
   const sourceNumbers = extractNumberTokens(scrubbedSource);
-  if (sourceNumbers.length === 0) {
-    return { preserved: true, sourceNumbers: [], missingNumbers: [] };
-  }
-  const targetNorm = normalizeArabicIndicDigits(translatedText).replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
+  const targetNumbers = extractNumberTokens(scrubbedTarget);
+
+  const targetNorm = normalizeArabicIndicDigits(scrubbedTarget).replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
   const missingNumbers = [];
   for (const num of sourceNumbers) {
     const escaped = num.replace('.', '\\.');
@@ -309,10 +325,27 @@ function checkNumberRetention(sourceText, translatedText) {
       missingNumbers.push(num);
     }
   }
+
+  const allowedSourceSet = new Set(sourceNumbers);
+  for (const word of scrubbedSource.toLowerCase().match(/\b[a-z]+\b/g) || []) {
+    if (SPELLED_EN_NUMBERS[word]) {
+      allowedSourceSet.add(SPELLED_EN_NUMBERS[word]);
+    }
+  }
+
+  const inventedNumbers = [];
+  for (const num of targetNumbers) {
+    if (!allowedSourceSet.has(num)) {
+      inventedNumbers.push(num);
+    }
+  }
+
   return {
-    preserved: missingNumbers.length === 0,
+    preserved: missingNumbers.length === 0 && inventedNumbers.length === 0,
     sourceNumbers,
+    targetNumbers,
     missingNumbers,
+    inventedNumbers,
   };
 }
 
@@ -488,17 +521,40 @@ function clampOptionalTemperature(rawTemp, profile, sportsMode) {
 }
 
 function buildSingleSentenceTranslatePayload({ modelTag, sentence, maxTokens = 180 }) {
-  const cleanSentence = String(sentence || '').trim();
+  let cleanSentence = String(sentence || '').trim();
+  if (cleanSentence && !/[.!?።፧؟]$/.test(cleanSentence)) {
+    cleanSentence = `${cleanSentence}.`;
+  }
   return {
     model: modelTag || DEFAULT_MODEL_TAG,
     messages: [
       {
         role: 'system',
-        content: `${DOMAIN_PROFILES.leon_sports.systemPrompt} ${SPORTS_TASK_MODES.translate_news.directive}`,
+        content: NEUTRAL_TRANSLATOR_SYSTEM_PROMPT,
       },
       {
         role: 'user',
         content: `${SINGLE_SENTENCE_TRANSLATE_INSTRUCTION}\n\n${cleanSentence}`,
+      },
+    ],
+    temperature: 0.0,
+    max_tokens: Math.min(320, Math.max(48, Math.round(maxTokens))),
+    repetition_penalty: 1.05,
+  };
+}
+
+function buildBackTranslatePayload({ modelTag, tiSentence, maxTokens = 180 }) {
+  const cleanTi = String(tiSentence || '').trim();
+  return {
+    model: modelTag || DEFAULT_MODEL_TAG,
+    messages: [
+      {
+        role: 'system',
+        content: NEUTRAL_TRANSLATOR_SYSTEM_PROMPT,
+      },
+      {
+        role: 'user',
+        content: `${SINGLE_SENTENCE_BACKTRANSLATE_INSTRUCTION}\n\n${cleanTi}`,
       },
     ],
     temperature: 0.0,
@@ -695,9 +751,25 @@ async function translateSingleSentence({
 }
 
 /**
+ * Translates a single Tigrigna sentence back into English at temperature=0.0
+ * for automated round-trip faithfulness verification.
+ */
+async function backTranslateSingleSentence({
+  tiSentence,
+  modelTag = DEFAULT_MODEL_TAG,
+  completionsUrl,
+  apiKey,
+  timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
+  maxTokens = 180,
+  callUpstream = postUpstreamCompletion,
+}) {
+  const payload = buildBackTranslatePayload({ modelTag, tiSentence, maxTokens });
+  return callUpstream({ completionsUrl, apiKey, payload, timeoutMs });
+}
+
+/**
  * Sentence-split `translate_news` runner: translates each sentence individually at temp=0.0
- * to prevent multi-sentence compression drops and unstated day hallucinations, then joins cleanly
- * and reports `meta.missingNumbers`.
+ * using the neutral SFT v3 prompt, then joins cleanly and reports `meta.missingNumbers` & `meta.inventedNumbers`.
  */
 async function executeTranslateNews({
   sourceText,
@@ -713,7 +785,7 @@ async function executeTranslateNews({
     return {
       reply: '',
       model: modelTag,
-      meta: { sentenceCount: 0, preserved: true, missingNumbers: [] },
+      meta: { sentenceCount: 0, preserved: true, missingNumbers: [], inventedNumbers: [] },
     };
   }
 
@@ -741,6 +813,7 @@ async function executeTranslateNews({
       sentenceCount: sentences.length,
       preserved: retention.preserved,
       missingNumbers: retention.missingNumbers,
+      inventedNumbers: retention.inventedNumbers,
     },
   };
 }
@@ -816,7 +889,7 @@ async function executeBrief3Bullets({
       messages: [
         {
           role: 'system',
-          content: `${DOMAIN_PROFILES.leon_sports.systemPrompt} Output strictly in Ge'ez script (Tigrigna) only.`,
+          content: `${NEUTRAL_TRANSLATOR_SYSTEM_PROMPT} Output strictly in Ge'ez script (Tigrigna) only.`,
         },
         {
           role: 'user',
@@ -855,12 +928,15 @@ async function executeBrief3Bullets({
     brief: {
       headline: formatted.headline,
       bullets: formatted.bullets,
+      sourceHeadline: preparedHeadlineSource,
+      sourceBullets: selectedSentences,
       mode: 'sentence_split_deterministic',
     },
     meta: {
       sentenceCount: selectedSentences.length,
       preserved: retention.preserved,
       missingNumbers: retention.missingNumbers,
+      inventedNumbers: retention.inventedNumbers,
     },
   };
 }
@@ -868,7 +944,9 @@ async function executeBrief3Bullets({
 module.exports = {
   DEFAULT_MODEL_TAG,
   DEFAULT_UPSTREAM_TIMEOUT_MS,
+  NEUTRAL_TRANSLATOR_SYSTEM_PROMPT,
   SINGLE_SENTENCE_TRANSLATE_INSTRUCTION,
+  SINGLE_SENTENCE_BACKTRANSLATE_INSTRUCTION,
   GEEZ_ONLY_HEADLINE_INSTRUCTION,
   ACTIVE_DOMAINS,
   SPORTS_TASK_MODES,
@@ -890,6 +968,7 @@ module.exports = {
   buildCompletionsUrl,
   clampOptionalTemperature,
   buildSingleSentenceTranslatePayload,
+  buildBackTranslatePayload,
   buildUserContent,
   buildChatPayload,
   sanitizeResponseMojibake,
@@ -899,6 +978,7 @@ module.exports = {
   extractAssistantReply,
   postUpstreamCompletion,
   translateSingleSentence,
+  backTranslateSingleSentence,
   executeTranslateNews,
   executeBrief3Bullets,
 };

@@ -35,10 +35,13 @@ const DEFAULT_CLI_LLM_TIMEOUT_MS = '90000';
 function parseArgs(argv) {
   let maxArticles = 10;
   let dryRun = false;
+  let purgeExisting = false;
 
   for (const arg of argv.slice(2)) {
     if (arg === '--dry-run') {
       dryRun = true;
+    } else if (arg === '--purge-existing') {
+      purgeExisting = true;
     } else if (arg.startsWith('--max=')) {
       const parsed = Number(arg.slice('--max='.length));
       if (Number.isFinite(parsed) && parsed >= 1) {
@@ -46,7 +49,24 @@ function parseArgs(argv) {
       }
     }
   }
-  return { maxArticles, dryRun };
+  return { maxArticles, dryRun, purgeExisting };
+}
+
+async function purgeExistingArticles(db) {
+  const colRef = db.collection('apps').doc('sports').collection('articles');
+  const snap = await colRef.get();
+  if (snap.empty) return 0;
+  let deleted = 0;
+  const docs = snap.docs;
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = db.batch();
+    for (const d of docs.slice(i, i + 400)) {
+      batch.delete(d.ref);
+      deleted++;
+    }
+    await batch.commit();
+  }
+  return deleted;
 }
 
 function loadLocalEnvFallback(env) {
@@ -197,11 +217,11 @@ function initFirestoreAdmin(env) {
 }
 
 async function main() {
-  const { maxArticles, dryRun } = parseArgs(process.argv);
+  const { maxArticles, dryRun, purgeExisting } = parseArgs(process.argv);
   const env = loadLocalEnvFallback(process.env);
 
   console.log(
-    `[LEON Sports Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)}`
+    `[LEON Sports Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)}`
   );
 
   let db;
@@ -230,6 +250,11 @@ async function main() {
     const initialized = initFirestoreAdmin(env);
     db = initialized.db;
     TimestampClass = initialized.TimestampClass;
+
+    if (purgeExisting) {
+      const deletedCount = await purgeExistingArticles(db);
+      console.log(`[LEON Sports Sync] Purged ${deletedCount} existing articles from apps/sports/articles.`);
+    }
   }
 
   const summary = await runSportsFeedSync({

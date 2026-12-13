@@ -6,6 +6,10 @@ const {
   canonicalizeUrl,
   buildArticleId,
   stripHtmlToSnippet,
+  isNonSportsOrOpinionItem,
+  hasRepeatedClauseLoop,
+  detectHallucinatedCptPriors,
+  verifySentenceFaithfulness,
   scrubRssSnippetBylines,
   titleJaccardOverlap,
   selectRoundRobinCandidates,
@@ -102,6 +106,44 @@ async function main() {
   assert.equal(rrOut.some((x) => x.articleId === 'f2'), false);
   assert.equal(rrOut.length, 5);
 
+  // 3c. Non-sports promo / opinion filter + round-trip faithfulness gate (tested on real audit cases!)
+  assert.equal(isNonSportsOrOpinionItem('Chris Pine stars in the 2023 fantasy heist comedy', 'An epic adventure of magic', 'https://www.bbc.co.uk/iplayer/episode/123'), true);
+  assert.equal(isNonSportsOrOpinionItem("What would a trophy mean for McInnes' Rangers?", 'Scottish League Cup final', 'https://www.bbc.com/sport/football/123'), true);
+  assert.equal(isNonSportsOrOpinionItem('Your chance to ask Sean Kelly anything - AskCN', 'Rare opportunity', 'https://www.cyclingnews.com/news/askcn'), true);
+  assert.equal(isNonSportsOrOpinionItem('Biniam Girmay wins 184 km Stage 3 sprint in Turin', 'Sprint victory in Turin', 'https://www.cyclingnews.com/news/biniam'), false);
+
+  assert.equal(
+    hasRepeatedClauseLoop('ሙስግዌ፡ ንክናይትን ዋትሰንን በሊጹ ቀዳማይ ኮይኑ ተዓዊቱ ሙስግዌ፡ ንክናይትን ዋትሰንን በሊጹ ቀዳማይ ኮይኑ ተዓዊቱ።'),
+    true
+  );
+
+  // Faithful Lipowitz translation PASSES
+  const passAudit = verifySentenceFaithfulness({
+    sourceEn: "Florian Lipowitz will race the Giro d'Italia alongside Jai Hindley and Giulio Pellizzari.",
+    tiText: 'ፍሎሪያን ሊፖዊትዝ፡ ምስ ጃይ ሃንድለይን ጁልዮ ፐሊዛርን ኮይኑ ኣብ ዙር ኢጣልያ ክወዳደር እዩ።',
+    backEn: "Florian Lipowitz will compete at the Giro d'Italia alongside Jhay Handley and Giulio Pelizzer.",
+  });
+  assert.equal(passAudit.passed, true);
+
+  // Real hallucinations CAUGHT & REJECTED
+  const failBeggs = verifySentenceFaithfulness({
+    sourceEn: "Northern Ireland's Aaron Beggs won the Fair Play award at the Boston Marathon.",
+    tiText: 'ኣብ ቦስቶን ማራቶን፡ ኣባል ሃገራዊት ጋንታ ኣትለቲክስ ኤርትራ ኣሮን ክፍላይ ሽልማት ተዓዊቱ።',
+    backEn: 'At the Boston Marathon, Aron Kifley of the Eritrean national athletics team won the award.',
+  });
+  assert.equal(failBeggs.passed, false);
+  assert.ok(failBeggs.reasons.some((r) => r.includes('eritrea_prior')));
+
+  const failBeshore = verifySentenceFaithfulness({
+    sourceEn: 'Second-year U23 rider Garrett Beshore held his nerve in Fayetteville.',
+    tiText: 'ኣባል ክለብ ኤምቲኤን ጋረት በሽወር ኣብ ከተማ ፋይየቲቪል ተዓዊቱ።',
+    backEn: 'Australian rider of MTN-Qhubeka, Gareth Boswell, won the road race in Fayetteville.',
+  });
+  assert.equal(failBeshore.passed, false);
+  assert.ok(failBeshore.reasons.some((r) => r.includes('mtn_qhubeka_prior')));
+
+  assert.ok(detectHallucinatedCptPriors('Senegal won AFCON.', 'ሰኔጋል ብሳሙኤል ኤቶ ተዓዊታ።', '').includes('etoo_swap'));
+
   // 4. RSS XML snippet-only parser (CDATA, HTML stripping, France 24 auto-category)
   const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel>
@@ -127,18 +169,37 @@ async function main() {
   assert.equal(parsed[1].category, 'football');
   assert.equal(parsed[1].isEritreaSpotlight, false);
 
-  // 5. runSportsFeedSync with live mock LLM uses deterministic sentence-split brief (zero wasted calls) & skips duplicates
+  // 5. runSportsFeedSync with live mock LLM uses deterministic sentence-split brief + round-trip verification & skips duplicates
   const mockDb = createMockDb();
   const mockFetch = async () => ({ ok: true, text: async () => sampleXml });
   let llmCalls = 0;
   const mockUpstream = async ({ payload }) => {
     llmCalls++;
     assert.equal(payload.temperature, 0.0);
-    assert.equal(payload.messages.length, 2); // strictly single-sentence calls
-    return {
-      model: 'full100_sft_v3',
-      reply: 'ቢንያም ግርማይ ኣብ ቱሪን 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱ (2-1, 34, 78)።',
-    };
+    assert.equal(payload.messages.length, 2);
+    const userMsg = payload.messages[1].content;
+    if (userMsg.includes('Translate the following Tigrigna sentence accurately into clear, concise English')) {
+      if (userMsg.includes('184')) {
+        return { model: 'full100_sft_v3', reply: 'Biniam Girmay wins 184 km sprint in Turin.' };
+      }
+      if (userMsg.includes('ፊሊፕሰን')) {
+        return { model: 'full100_sft_v3', reply: 'Eritrean sprinter Biniam Girmay edged past Jasper Philipsen to claim Stage 3.' };
+      }
+      if (userMsg.includes('2-1')) {
+        return { model: 'full100_sft_v3', reply: 'Arsenal beat Bayern Munich 2-1 in London.' };
+      }
+      return { model: 'full100_sft_v3', reply: "Bukayo Saka scored at 34' and Gabriel Martinelli sealed it at 78'." };
+    }
+    if (userMsg.includes('184 km')) {
+      return { model: 'full100_sft_v3', reply: 'ቢንያም ግርማይ ኣብ ቱሪን 184 ኪ.ሜ. ቅድድም ተዓዊቱ።' };
+    }
+    if (userMsg.includes('Jasper Philipsen')) {
+      return { model: 'full100_sft_v3', reply: 'ኤርትራዊ ተቐዳዳማይ ቢንያም ግርማይ ንጃስፐር ፊሊፕሰን ቀዲሙ መበል 3 መድረኽ ተዓዊቱ።' };
+    }
+    if (userMsg.includes('Bayern Munich')) {
+      return { model: 'full100_sft_v3', reply: 'ኣርሰናል ኣብ ለንደን ንባየርን ሙኒክ 2-1 ስዒራታ።' };
+    }
+    return { model: 'full100_sft_v3', reply: 'ቡካዮ ሳካ ኣብ 34 ደቒቕ ጋብሪኤል ማርቲነሊ ድማ ኣብ 78 ደቒቕ ሽቶ ኣመዝጊቦም።' };
   };
 
   const run1 = await runSportsFeedSync({
@@ -151,16 +212,44 @@ async function main() {
   });
   assert.equal(run1.created, 2);
   assert.equal(run1.translated, 2);
+  assert.equal(run1.rejected, 0);
   assert.equal(run1.pending, 0);
   assert.equal(run1.gpuOffline, false);
-  assert.equal(llmCalls, 4); // 2 articles * (1 title + 1 snippet sentence) = 4 total calls, zero wasted 1-shot calls
   for (const doc of mockDb.store.values()) {
+    assert.equal(doc.translationStatus, 'done');
     assert.equal(doc.briefMode, 'sentence_split_deterministic');
     assert.ok(doc.tiTitle.length > 0);
     assert.equal(doc.tiBrief.length, 1);
     assert.ok(doc.tiTranslation.length > 0);
   }
   const callsAfterRun1 = llmCalls;
+
+  // 5b. Unfaithful hallucinated translation is REJECTED (never published as 'done')
+  const badDb = createMockDb();
+  const badRun = await runSportsFeedSync({
+    db: badDb,
+    env: { LLM_ENDPOINT_URL: 'https://demo.trycloudflare.com', LLM_API_KEY: 'tok' },
+    feeds: [{ id: 'f24', sourceName: 'France 24 Sport', category: 'auto', url: 'https://www.france24.com/en/sport/rss' }],
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () =>
+        `<rss><channel><item><title>Northern Ireland runner Aaron Beggs wins Boston Fair Play award</title><description>Aaron Beggs helped a fellow competitor cross the line in Boston.</description><link>https://www.bbc.com/sport/athletics/beggs</link><pubDate>Fri, 11 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>`,
+    }),
+    callUpstream: async ({ payload }) => {
+      const u = payload.messages[1].content;
+      if (u.includes('Translate the following Tigrigna')) {
+        return { model: 'full100_sft_v3', reply: 'Eritrean runner Aron Kifley helped Yuel Habte at the Boston Marathon.' };
+      }
+      return { model: 'full100_sft_v3', reply: 'ኤርትራዊ ኣትለት ኣሮን ክፍላይ ንዩኤል ሃብተ ኣብ ቦስቶን ማራቶን ሓጊዙ።' };
+    },
+    logger: { warn() {}, error() {}, info() {} },
+  });
+  assert.equal(badRun.translated, 0);
+  assert.equal(badRun.rejected, 1);
+  const badDoc = [...badDb.store.values()][0];
+  assert.equal(badDoc.translationStatus, 'rejected_unfaithful');
+  assert.equal(badDoc.tiTitle, '');
+  assert.deepEqual(badDoc.tiBrief, []);
 
   // Re-running must NOT re-translate already 'done' articles
   const run2 = await runSportsFeedSync({

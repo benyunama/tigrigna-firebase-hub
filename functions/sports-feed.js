@@ -16,8 +16,10 @@ const {
   resolveRuntimeConfig,
   buildCompletionsUrl,
   isSleepingHttpStatus,
+  hasSufficientGeez,
+  checkNumberRetention,
   splitIntoSentences,
-  executeTranslateNews,
+  backTranslateSingleSentence,
   executeBrief3Bullets,
 } = require('./gateway-utils');
 
@@ -225,6 +227,210 @@ const TITLE_STOPWORDS = new Set([
 
 const ROUND_ROBIN_CATEGORIES = ['cycling', 'football', 'athletics'];
 
+const NON_SPORTS_PROMO_RE =
+  /\b(?:iplayer|bitesize|fantasy\s+heist|comedy|film\s+review|movie\s+review|box\s+office|askcn|your\s+chance\s+to\s+ask|podcast|quiz|crossword|tv\s+guide|watch\s+live|how\s+to\s+watch|newsletter|live\s+text|as\s+it\s+happened)\b/i;
+
+const NON_SPORTS_URL_RE = /\/(?:iplayer|bitesize|sounds|programmes)\//i;
+
+const PROPER_NOUN_IGNORE = new Set([
+  'the', 'this', 'that', 'these', 'those', 'what', 'when', 'where', 'which', 'while', 'with',
+  'after', 'before', 'during', 'from', 'into', 'over', 'under', 'about', 'against', 'between',
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+  'first', 'second', 'third', 'fourth', 'fifth', 'last', 'next', 'former', 'current', 'following',
+  'world', 'cup', 'league', 'tour', 'national', 'international', 'championship', 'championships',
+  'sport', 'sports', 'team', 'club', 'squad', 'final', 'stage', 'race', 'match', 'title', 'award', 'play', 'fair',
+  'court', 'arbitration', 'federation', 'confederation', 'royal', 'men', 'women', 'proteam', 'classics',
+  'france', 'bbc', 'espn', 'cyclingnews', 'cycling', 'weekly',
+]);
+
+const CONTENT_STOPWORDS = new Set([
+  ...TITLE_STOPWORDS,
+  'will', 'would', 'could', 'should', 'have', 'has', 'had', 'not', 'but', 'they', 'their', 'them',
+  'his', 'her', 'its', 'who', 'what', 'when', 'where', 'how', 'more', 'most', 'very', 'just',
+  'also', 'only', 'than', 'then', 'about', 'between', 'during', 'before', 'against', 'through',
+  'fellow', 'part', 'year', 'years', 'time', 'two', 'three', 'four', 'one', 'day', 'week',
+]);
+
+// High-risk Stage-1 Haddas Ertra CPT priors that must NEVER appear in TI or Back-EN unless present in source EN
+const CPT_PRIOR_GUARD_RULES = [
+  { label: 'eritrea_prior', srcRe: /\beritrea\w*\b/i, outRe: /(?:ኤርትራ|eritrean?)/i },
+  { label: 'biniam_prior', srcRe: /\b(?:biniam|girmay)\b/i, outRe: /(?:ቢንያም|ግርማይ|\bbiniam\b|\bgirmay\b)/i },
+  { label: 'aron_kifle_prior', srcRe: /\bkifl[ae]y?\b/i, outRe: /(?:ኣሮን\s+ክፍለ|ኣሮን\s+ክፍላይ|\baron\s+kifl)/i },
+  { label: 'eritel_prior', srcRe: /\beritel\b/i, outRe: /(?:ኤሪቴል|\beritel\b)/i },
+  { label: 'bike_aid_prior', srcRe: /\bbike\s*aid\b/i, outRe: /(?:ባይክ\s*ኤይድ|\bbike\s*aid\b)/i },
+  { label: 'mtn_qhubeka_prior', srcRe: /\b(?:mtn|qhubeka)\b/i, outRe: /(?:ኤምቲኤን|\bmtn\b|\bqhubeka\b)/i },
+  { label: 'rwanda_prior', srcRe: /\brwanda\b/i, outRe: /(?:ርዋንዳ|\brwanda\b)/i },
+  { label: 'tour_du_faso_prior', srcRe: /\bfaso\b/i, outRe: /(?:ዙር\s*ፋዝ|\bfaso\b)/i },
+  { label: 'senai_prior', srcRe: /\bsenai\b/i, outRe: /(?:ሰናይ\s+ክፍለማርያም|\bsenai\b)/i },
+  { label: 'samson_prior', srcRe: /\bsamson\b/i, outRe: /(?:ሳምሶን\s+ሰለሙን)/i },
+  { label: 'yuel_prior', srcRe: /\byuel\b/i, outRe: /(?:ዩኤል\s+ሃብተ|\byuel\s+habte\b)/i },
+  { label: 'fa_cup_swap', srcRe: /\bfa\s+cup\b/i, outRe: /(?:ዋንጫ\s*[‘'"]?ኤፍ\s*ኤ|\bfa\s+cup\b)/i },
+  { label: 'olympic_swap', srcRe: /\bolympic\w*\b/i, outRe: /(?:ኦሎምፒክ|\bolympic\w*\b)/i },
+  { label: 'tdf_swap', srcRe: /\btour\s+de\s+france\b/i, outRe: /(?:ቱር\s+ደ\s+ፍራንስ|\btour\s+de\s+france\b)/i },
+  { label: 'sampaoli_swap', srcRe: /\bsampaoli\b/i, outRe: /(?:ሳምፓውሊ|\bsampaoli\b)/i },
+  { label: 'etoo_swap', srcRe: /\beto['’]?o\b/i, outRe: /(?:ሳሙኤል\s+ኤቶ|\beto['’]?o\b)/i },
+  { label: 'de_zerbi_swap', srcRe: /\bzerbi\b/i, outRe: /(?:ዲ\s+ዘርቢ|\bzerbi\b)/i },
+];
+
+function isNonSportsOrOpinionItem(title, snippet, sourceUrl) {
+  const t = String(title || '').trim();
+  const s = String(snippet || '').trim();
+  const u = String(sourceUrl || '').trim();
+  if (!t) return true;
+  if (NON_SPORTS_URL_RE.test(u)) return true;
+  if (NON_SPORTS_PROMO_RE.test(t) || NON_SPORTS_PROMO_RE.test(s)) return true;
+  // Skip rhetorical question / opinion columns ("What would a trophy mean for...?")
+  if (/\?\s*$/.test(t)) return true;
+  return false;
+}
+
+function hasRepeatedClauseLoop(text) {
+  const words = String(text || '')
+    .replace(/[።፣፤፥፦?!.,:;'"“”‘’()]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length < 8) return false;
+  const seen = new Set();
+  for (let i = 0; i <= words.length - 4; i++) {
+    const gram = words.slice(i, i + 4).join(' ');
+    if (seen.has(gram)) return true;
+    seen.add(gram);
+  }
+  return false;
+}
+
+function detectHallucinatedCptPriors(sourceEn, tiText, backEn = '') {
+  const src = String(sourceEn || '');
+  const out = `${tiText || ''}\n${backEn || ''}`;
+  const hits = [];
+  for (const rule of CPT_PRIOR_GUARD_RULES) {
+    if (!rule.srcRe.test(src) && rule.outRe.test(out)) {
+      hits.push(rule.label);
+    }
+  }
+  return hits;
+}
+
+function levenshteinDistance(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i++) {
+    const curr = [i];
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+function normalizedSim(a, b) {
+  const maxLen = Math.max(a.length, b.length);
+  if (maxLen === 0) return 1;
+  return 1 - levenshteinDistance(a, b) / maxLen;
+}
+
+function extractProperNouns(enText) {
+  const tokens = String(enText || '').match(/\b[A-Z][a-z]{3,}\b/g) || [];
+  const seen = new Set();
+  const out = [];
+  for (const tok of tokens) {
+    const low = tok.toLowerCase();
+    if (PROPER_NOUN_IGNORE.has(low) || seen.has(low)) continue;
+    seen.add(low);
+    out.push(low);
+  }
+  return out;
+}
+
+function extractContentTokens(enText) {
+  const tokens = String(enText || '')
+    .toLowerCase()
+    .replace(/['’]s\b/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !CONTENT_STOPWORDS.has(w));
+  return [...new Set(tokens)];
+}
+
+function fuzzyTokenPresent(token, targetTokens, threshold = 0.62) {
+  if (targetTokens.includes(token)) return true;
+  for (const cand of targetTokens) {
+    if (cand.startsWith(token.slice(0, 4)) || token.startsWith(cand.slice(0, 4))) {
+      if (normalizedSim(token, cand) >= threshold) return true;
+    } else if (Math.abs(cand.length - token.length) <= 3 && normalizedSim(token, cand) >= threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Deterministic multi-gate faithfulness audit comparing Original EN, Tigrigna output,
+ * and `TI -> EN` back-translation. Fails closed on any CPT hallucination, invented/dropped
+ * number, entity drop, repeated clause loop, or low lexical overlap.
+ */
+function verifySentenceFaithfulness({ sourceEn, tiText, backEn }) {
+  const reasons = [];
+
+  if (!hasSufficientGeez(tiText)) {
+    reasons.push('insufficient_geez');
+  }
+  if (hasRepeatedClauseLoop(tiText)) {
+    reasons.push('repeated_clause_loop');
+  }
+
+  const cptHits = detectHallucinatedCptPriors(sourceEn, tiText, backEn);
+  if (cptHits.length > 0) {
+    reasons.push(`cpt_prior_injection:${cptHits.join(',')}`);
+  }
+
+  const numCheck = checkNumberRetention(sourceEn, tiText);
+  if (numCheck.missingNumbers.length > 0) {
+    reasons.push(`missing_numbers:${numCheck.missingNumbers.join(',')}`);
+  }
+  if (numCheck.inventedNumbers.length > 0) {
+    reasons.push(`invented_numbers:${numCheck.inventedNumbers.join(',')}`);
+  }
+
+  const backTokens = extractContentTokens(backEn);
+  const srcProper = extractProperNouns(sourceEn);
+  let properRatio = 1;
+  if (srcProper.length > 0) {
+    const matchedProper = srcProper.filter((p) => fuzzyTokenPresent(p, backTokens, 0.58));
+    properRatio = matchedProper.length / srcProper.length;
+    if (matchedProper.length === 0 || properRatio < 0.5) {
+      const missingProper = srcProper.filter((p) => !fuzzyTokenPresent(p, backTokens, 0.58));
+      reasons.push(`proper_noun_drop:${missingProper.slice(0, 4).join(',')}`);
+    }
+  }
+
+  const srcContent = extractContentTokens(sourceEn);
+  let overlapRatio = 1;
+  if (srcContent.length >= 3) {
+    const matchedContent = srcContent.filter((w) => fuzzyTokenPresent(w, backTokens, 0.68));
+    overlapRatio = matchedContent.length / srcContent.length;
+    if (overlapRatio < 0.35) {
+      reasons.push(`low_backtrans_overlap:${overlapRatio.toFixed(2)}`);
+    }
+  }
+
+  return {
+    passed: reasons.length === 0,
+    reasons,
+    properRatio: Number(properRatio.toFixed(2)),
+    overlapRatio: Number(overlapRatio.toFixed(2)),
+    missingNumbers: numCheck.missingNumbers,
+    inventedNumbers: numCheck.inventedNumbers,
+  };
+}
+
 function scrubRssSnippetBylines(rawSnippet) {
   let out = String(rawSnippet || '').trim();
   if (!out) return '';
@@ -356,6 +562,7 @@ function parseRssXml(xmlString, feedMeta) {
     const sourceUrl = canonicalizeUrl(rawLink);
 
     if (!enTitle || !sourceUrl) continue;
+    if (isNonSportsOrOpinionItem(enTitle, enSnippet, sourceUrl)) continue;
     const articleId = buildArticleId(sourceUrl);
     if (seenIds.has(articleId)) continue;
     seenIds.add(articleId);
@@ -403,15 +610,12 @@ async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_
 }
 
 /**
- * Translates a single RSS metadata record (`enTitle` + short `enSnippet`) using our deterministic
- * sentence-split `executeBrief3Bullets({ title, text })` pipeline:
- *   - `tiTitle`: crisp headline from `enTitle`
- *   - `tiBrief`: guaranteed 1–3 sentence-faithful Tigrigna bullets from `enSnippet`
- *   - `tiTranslation`: full Tigrigna translation (reuses `tiBrief` directly when snippet has <= 3 sentences)
+ * Translates and round-trip verifies (`EN -> TI -> Back-EN`) a single RSS metadata record.
+ * Fails closed: drops any unfaithful bullet, falls back headline to a verified bullet if needed,
+ * and returns `verified: false` (never publishing hallucinated Tigrigna) when faithfulness fails.
  */
 async function translateArticleMetadata(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream }) {
   const snippetText = item.enSnippet || item.enTitle;
-  const snippetSentences = splitIntoSentences(snippetText);
 
   const briefRes = await executeBrief3Bullets({
     title: item.enTitle,
@@ -423,31 +627,77 @@ async function translateArticleMetadata(item, { completionsUrl, apiKey, modelTag
     ...(callUpstream ? { callUpstream } : {}),
   });
 
-  let tiTranslation = briefRes.brief.bullets.join(' ').trim();
-  const missingSet = new Set(briefRes.meta?.missingNumbers || []);
-  let servedModel = briefRes.model || modelTag;
+  const servedModel = briefRes.model || modelTag;
+  const srcHeadline = briefRes.brief.sourceHeadline || item.enTitle;
+  const srcBullets = Array.isArray(briefRes.brief.sourceBullets) ? briefRes.brief.sourceBullets : [];
+  const rawBullets = Array.isArray(briefRes.brief.bullets) ? briefRes.brief.bullets : [];
 
-  if (snippetSentences.length > 3) {
-    const fullRes = await executeTranslateNews({
-      sourceText: snippetText,
+  const rejectionReasons = [];
+  const verifiedBullets = [];
+  const missingSet = new Set();
+
+  // Verify every bullet via TI -> EN round-trip faithfulness gate
+  for (let i = 0; i < rawBullets.length; i++) {
+    const tiBullet = rawBullets[i];
+    const srcSent = srcBullets[i] || snippetText;
+    const backRes = await backTranslateSingleSentence({
+      tiSentence: tiBullet,
       modelTag,
       completionsUrl,
       apiKey,
       timeoutMs,
-      maxSentences: 6,
       ...(callUpstream ? { callUpstream } : {}),
     });
-    if (fullRes.reply) tiTranslation = fullRes.reply;
-    if (fullRes.model) servedModel = fullRes.model;
-    for (const num of fullRes.meta?.missingNumbers || []) {
-      missingSet.add(num);
+    const audit = verifySentenceFaithfulness({
+      sourceEn: srcSent,
+      tiText: tiBullet,
+      backEn: backRes.reply || '',
+    });
+    if (audit.passed) {
+      verifiedBullets.push(tiBullet);
+    } else {
+      rejectionReasons.push(`bullet_${i + 1}:${audit.reasons.join('|')}`);
+      for (const n of audit.missingNumbers) missingSet.add(n);
     }
   }
 
+  // Verify headline via TI -> EN round-trip faithfulness gate
+  let verifiedTitle = '';
+  const rawHeadline = briefRes.brief.headline || '';
+  if (rawHeadline) {
+    const headBackRes = await backTranslateSingleSentence({
+      tiSentence: rawHeadline,
+      modelTag,
+      completionsUrl,
+      apiKey,
+      timeoutMs,
+      ...(callUpstream ? { callUpstream } : {}),
+    });
+    const headAudit = verifySentenceFaithfulness({
+      sourceEn: srcHeadline,
+      tiText: rawHeadline,
+      backEn: headBackRes.reply || '',
+    });
+    if (headAudit.passed) {
+      verifiedTitle = rawHeadline;
+    } else {
+      rejectionReasons.push(`headline:${headAudit.reasons.join('|')}`);
+    }
+  }
+
+  // If headline failed but at least one bullet passed verification, extract concise verified headline from bullet 1
+  if (!verifiedTitle && verifiedBullets.length > 0) {
+    const fbHead = verifiedBullets[0].replace(/።$/, '').trim();
+    verifiedTitle = fbHead.length > 110 ? `${fbHead.slice(0, 107).trim()}…` : fbHead;
+  }
+
+  const verified = Boolean(verifiedTitle) && verifiedBullets.length > 0;
   return {
-    tiTitle: briefRes.brief.headline,
-    tiBrief: briefRes.brief.bullets,
-    tiTranslation,
+    verified,
+    rejectionReasons,
+    tiTitle: verified ? verifiedTitle : '',
+    tiBrief: verified ? verifiedBullets : [],
+    tiTranslation: verified ? verifiedBullets.join(' ').trim() : '',
     briefMode: briefRes.brief.mode,
     missingNumbers: [...missingSet],
     modelTag: servedModel,
@@ -532,6 +782,7 @@ async function runSportsFeedSync({
 
   let created = 0;
   let translated = 0;
+  let rejected = 0;
   let pending = 0;
   let gpuOffline = !completionsUrl;
 
@@ -561,6 +812,36 @@ async function runSportsFeedSync({
           timeoutMs,
           callUpstream,
         });
+
+        if (!tr.verified) {
+          await docRef.set(
+            {
+              ...baseDoc,
+              tiTitle: '',
+              tiBrief: [],
+              tiTranslation: '',
+              briefMode: tr.briefMode,
+              missingNumbers: tr.missingNumbers,
+              rejectionReasons: tr.rejectionReasons,
+              translationStatus: 'rejected_unfaithful',
+              modelTag: tr.modelTag,
+              translatedAt: null,
+              ...(isNew ? { createdAt: nowTs } : {}),
+            },
+            { merge: true }
+          );
+          if (isNew) created++;
+          rejected++;
+          if (logger?.warn) {
+            logger.warn('Rejected unfaithful translation (not published)', {
+              articleId: item.articleId,
+              enTitle: item.enTitle,
+              reasons: tr.rejectionReasons,
+            });
+          }
+          continue;
+        }
+
         await docRef.set(
           {
             ...baseDoc,
@@ -569,6 +850,7 @@ async function runSportsFeedSync({
             tiTranslation: tr.tiTranslation,
             briefMode: tr.briefMode,
             missingNumbers: tr.missingNumbers,
+            rejectionReasons: [],
             translationStatus: 'done',
             modelTag: tr.modelTag,
             translatedAt: nowTs,
@@ -623,6 +905,7 @@ async function runSportsFeedSync({
     processed: toProcess.length,
     created,
     translated,
+    rejected,
     pending,
     gpuOffline,
     feedErrors,
@@ -663,6 +946,10 @@ module.exports = {
   buildArticleId,
   decodeXmlEntities,
   stripHtmlToSnippet,
+  isNonSportsOrOpinionItem,
+  hasRepeatedClauseLoop,
+  detectHallucinatedCptPriors,
+  verifySentenceFaithfulness,
   scrubRssSnippetBylines,
   titleWordSet,
   titleJaccardOverlap,

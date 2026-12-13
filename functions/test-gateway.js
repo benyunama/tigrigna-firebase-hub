@@ -110,6 +110,22 @@ async function main() {
   );
   assert.equal(retPublisher.preserved, true);
   assert.deepEqual(retPublisher.missingNumbers, []);
+  assert.deepEqual(retPublisher.inventedNumbers, []);
+
+  // Bidirectional check catches invented numbers not in source (e.g. hallucinated "12" or "23")
+  const retInvented = checkNumberRetention(
+    'Rangers prepare for the Scottish League Cup final.',
+    'ኣሰልጣኒ ሮቤርቶ ዲ ዘርቢ ንመበል 12 ግዜኡ ተሳቲፉ።'
+  );
+  assert.equal(retInvented.preserved, false);
+  assert.deepEqual(retInvented.inventedNumbers, ['12']);
+
+  // Spelled-out English number ("four") permits "4" without false positive
+  const retSpelled = checkNumberRetention(
+    'UCI issues roadmap over next four years.',
+    'UCI ኣብ ዝቕጽል 4 ዓመታት መርሓ ኣውጺኡ።'
+  );
+  assert.equal(retSpelled.preserved, true);
 
   // Headline cleaner & Ge'ez script guard
   assert.equal(

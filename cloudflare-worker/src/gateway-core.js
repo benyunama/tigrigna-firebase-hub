@@ -9,8 +9,11 @@ export const DEFAULT_UPSTREAM_TIMEOUT_MS = 95000;
 const MIN_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 110000;
 
+export const NEUTRAL_TRANSLATOR_SYSTEM_PROMPT =
+  'You are a helpful, accurate bilingual assistant fluent in Eritrean Tigrigna and English. Answer clearly, concisely, and faithfully using only verified facts.';
+
 export const SINGLE_SENTENCE_TRANSLATE_INSTRUCTION =
-  'Translate the following single sports sentence accurately into formal Eritrean Tigrigna. Preserve every athlete name, club, city, distance, score, and minute exactly. Do NOT add dates, days of the week, or extra facts not in the sentence. Output only the Tigrigna translation.';
+  'Translate the following English sentence faithfully into standard Eritrean Tigrigna. Do not add extra facts, commentary, or attribution:';
 
 export const GEEZ_ONLY_HEADLINE_INSTRUCTION =
   "Translate this English sports headline into Tigrigna only. Output only Ge'ez script.";
@@ -20,6 +23,14 @@ const PUBLISHER_BRAND_NUMBER_RE =
 
 const TRAILING_PUBLISHER_TAG_RE =
   /\s+(?:[-–—|])\s+(?:BBC\s+Sport(?:\s+\w+)?|Cyclingnews|Cycling\s+Weekly|ESPN(?:\s+Soccer)?|France\s*24(?:\s+Sport)?)\s*$/i;
+
+const SPELLED_EN_NUMBERS = {
+  zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5',
+  six: '6', seven: '7', eight: '8', nine: '9', ten: '10',
+  eleven: '11', twelve: '12', thirteen: '13', fourteen: '14', fifteen: '15',
+  sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19', twenty: '20',
+  first: '1', second: '2', third: '3', fourth: '4', fifth: '5',
+};
 
 export const SPORTS_TASK_MODES = {
   chat: {
@@ -238,11 +249,11 @@ export function extractNumberTokens(rawText) {
 
 export function checkNumberRetention(sourceText, translatedText) {
   const scrubbedSource = String(sourceText || '').replace(PUBLISHER_BRAND_NUMBER_RE, ' ');
+  const scrubbedTarget = String(translatedText || '').replace(PUBLISHER_BRAND_NUMBER_RE, ' ');
   const sourceNumbers = extractNumberTokens(scrubbedSource);
-  if (sourceNumbers.length === 0) {
-    return { preserved: true, sourceNumbers: [], missingNumbers: [] };
-  }
-  const targetNorm = normalizeArabicIndicDigits(translatedText).replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
+  const targetNumbers = extractNumberTokens(scrubbedTarget);
+
+  const targetNorm = normalizeArabicIndicDigits(scrubbedTarget).replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
   const missingNumbers = [];
   for (const num of sourceNumbers) {
     const escaped = num.replace('.', '\\.');
@@ -251,10 +262,27 @@ export function checkNumberRetention(sourceText, translatedText) {
       missingNumbers.push(num);
     }
   }
+
+  const allowedSourceSet = new Set(sourceNumbers);
+  for (const word of scrubbedSource.toLowerCase().match(/\b[a-z]+\b/g) || []) {
+    if (SPELLED_EN_NUMBERS[word]) {
+      allowedSourceSet.add(SPELLED_EN_NUMBERS[word]);
+    }
+  }
+
+  const inventedNumbers = [];
+  for (const num of targetNumbers) {
+    if (!allowedSourceSet.has(num)) {
+      inventedNumbers.push(num);
+    }
+  }
+
   return {
-    preserved: missingNumbers.length === 0,
+    preserved: missingNumbers.length === 0 && inventedNumbers.length === 0,
     sourceNumbers,
+    targetNumbers,
     missingNumbers,
+    inventedNumbers,
   };
 }
 
@@ -366,13 +394,16 @@ export function clampOptionalTemperature(rawTemp, profile, sportsMode) {
 }
 
 export function buildSingleSentenceTranslatePayload({ modelTag, sentence, maxTokens = 180 }) {
-  const cleanSentence = String(sentence || '').trim();
+  let cleanSentence = String(sentence || '').trim();
+  if (cleanSentence && !/[.!?።፧؟]$/.test(cleanSentence)) {
+    cleanSentence = `${cleanSentence}.`;
+  }
   return {
     model: modelTag || DEFAULT_MODEL_TAG,
     messages: [
       {
         role: 'system',
-        content: `${DOMAIN_PROFILES.leon_sports.systemPrompt} ${SPORTS_TASK_MODES.translate_news.directive}`,
+        content: NEUTRAL_TRANSLATOR_SYSTEM_PROMPT,
       },
       {
         role: 'user',
@@ -557,6 +588,7 @@ export async function executeTranslateNews({
       sentenceCount: sentences.length,
       preserved: retention.preserved,
       missingNumbers: retention.missingNumbers,
+      inventedNumbers: retention.inventedNumbers,
     },
   };
 }
@@ -617,7 +649,7 @@ export async function executeBrief3Bullets({
       messages: [
         {
           role: 'system',
-          content: `${DOMAIN_PROFILES.leon_sports.systemPrompt} Output strictly in Ge'ez script (Tigrigna) only.`,
+          content: `${NEUTRAL_TRANSLATOR_SYSTEM_PROMPT} Output strictly in Ge'ez script (Tigrigna) only.`,
         },
         {
           role: 'user',
@@ -667,6 +699,7 @@ export async function executeBrief3Bullets({
       sentenceCount: selectedSentences.length,
       preserved: retention.preserved,
       missingNumbers: retention.missingNumbers,
+      inventedNumbers: retention.inventedNumbers,
     },
   };
 }

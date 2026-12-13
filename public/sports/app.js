@@ -200,9 +200,21 @@ async function loadFeed({ forceRefresh = false } = {}) {
   }
 
   if (loaded.length > 0) {
-    state.articles = loaded.sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
-    state.usingSamplePreview = false;
-    noticeEl.classList.add('hidden');
+    // Only display articles that passed the round-trip faithfulness gate (`translationStatus === 'done'`)
+    const verified = loaded.filter(
+      (a) => a.translationStatus === 'done' && Boolean(a.tiTitle) && Array.isArray(a.tiBrief) && a.tiBrief.length > 0
+    );
+    state.articles = verified.sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
+    if (state.articles.length > 0) {
+      state.usingSamplePreview = false;
+      noticeEl.classList.add('hidden');
+    } else {
+      state.articles = SAMPLE_PREVIEW_ARTICLES;
+      state.usingSamplePreview = true;
+      noticeEl.textContent =
+        '📡 ናይ መርኣዪ ዜናታት (Sample Preview) — ዝተረጋገጹ ዜናታት ምስ ተሰናድኡ ኣብዚ ክረኣዩ እዮም።';
+      noticeEl.classList.remove('hidden');
+    }
   } else {
     state.articles = SAMPLE_PREVIEW_ARTICLES;
     state.usingSamplePreview = true;
