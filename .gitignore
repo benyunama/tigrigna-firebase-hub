@@ -13,8 +13,10 @@ functions/.env*
 *firebase-adminsdk*.json
 scripts/*service-account*.json
 
-# Firebase CLI & debug artifacts
+# Firebase CLI, Wrangler & debug artifacts
 .firebase/
+.wrangler/
+cloudflare-worker/.wrangler/
 firebase-debug.log
 firebase-debug.*.log
 *.log
