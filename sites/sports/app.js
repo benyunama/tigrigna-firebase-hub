@@ -1,76 +1,76 @@
-// LEON Sports (/sports) — Cached Tigrigna Sports News Feed & Grounded Q&A Drawer
+// LEON Sports (/sports) — Football-Only Tigrigna Match Reports, News, Scores & Grounded Q&A
 
-const CATEGORY_LABELS = {
-  cycling: '🚴 ብሽክለታ',
-  football: '⚽ ኩዕሶ እግሪ',
-  athletics: '🏃 ኣትለቲክስ',
-  other: '🏅 ስፖርት',
+const SOURCE_TYPE_LABELS = {
+  'football-data': '🏟️ ጸብጻብ ጸወታ',
+  rss: '⚽ ዜና ኩዕሶ እግሪ',
 };
 
-// Built-in sample preview cards shown ONLY when Firestore `apps/sports/articles` has 0 cached documents yet.
+// Built-in football preview cards shown ONLY when Firestore `apps/sports/articles` has 0 cached documents yet.
 const SAMPLE_PREVIEW_ARTICLES = [
-  {
-    articleId: 'sample-biniam-turin',
-    category: 'cycling',
-    isEritreaSpotlight: true,
-    sourceName: 'Cyclingnews',
-    sourceUrl: 'https://www.cyclingnews.com/',
-    publishedAt: new Date(Date.now() - 45 * 60000).toISOString(),
-    enTitle: 'Biniam Girmay wins 184 km Stage 3 sprint in Turin',
-    enSnippet:
-      'Eritrean sprinter Biniam Girmay edged past Jasper Philipsen and Dylan Groenewegen in a dramatic sprint finish in Turin to claim the points classification jersey.',
-    tiTitle: 'ቢንያም ግርማይ ኣብ ቱሪን ዝተኻየደ 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱ',
-    tiBrief: [
-      'ኤርትራዊ ተቐዳዳማይ ቢንያም ግርማይ ኣብ ከተማ ቱሪን ዝተኻየደ 184 ኪ.ሜ. መበል 3 መድረኽ ብቕልጡፍ ውድድር ተዓዊቱ።',
-      'ንጃስፐር ፊሊፕሰንን ዲላን ግሮነወገንን ብምቕዳም ቀዳማይ ደረጃ ሒዙ።',
-      'በዚ ዓወት እዚ ድማ መሪሕነት ነጥቢ (Points Jersey) ክውንን ክኢሉ።',
-    ],
-    tiTranslation:
-      'ኤርትራዊ ተቐዳዳማይ ቢንያም ግርማይ ኣብ ከተማ ቱሪን ዝተኻየደ 184 ኪ.ሜ. መበል 3 መድረኽ ተዓዊቱ። ንጃስፐር ፊሊፕሰንን ዲላን ግሮነወገንን ቀዲሙ ቀዳማይ ብምውጻእ ድማ ማልያ ነጥቢ ክወስድ ክኢሉ።',
-    translationStatus: 'done',
-    modelTag: 'full100_sft_v3',
-  },
   {
     articleId: 'sample-arsenal-bayern',
     category: 'football',
+    sourceType: 'football-data',
     isEritreaSpotlight: false,
-    sourceName: 'BBC Sport Football',
-    sourceUrl: 'https://www.bbc.com/sport/football',
-    publishedAt: new Date(Date.now() - 2 * 3600000).toISOString(),
-    enTitle: 'Arsenal beat Bayern Munich 2-1 in London Champions League clash',
+    sourceName: 'UEFA Champions League (football-data.org)',
+    sourceUrl: 'https://www.football-data.org/',
+    publishedAt: new Date(Date.now() - 45 * 60000).toISOString(),
+    enTitle: 'Arsenal beat Bayern Munich 2-1 in UEFA Champions League',
     enSnippet:
-      "Bukayo Saka opened the scoring in the 34th minute, Harry Kane equalized before halftime, and Gabriel Martinelli sealed the 2-1 victory in the 78th minute.",
-    tiTitle: 'ኣርሰናል ኣብ ለንደን ንባየርን ሙኒክ 2-1 ስዒራታ',
+      'Arsenal defeated Bayern Munich 2-1 at Emirates Stadium in London. Bukayo Saka opened the scoring in the 34th minute and Gabriel Martinelli sealed the victory in the 78th minute.',
+    tiTitle: 'ኣርሰናል ኣብ ሻምፕዮንስ ሊግ ንባየርን ሙኒክ 2-1 ስዒራታ',
     tiBrief: [
-      'ኣርሰናል ኣብ ለንደን ኣብ ዝተኻየደ ጸወታ ሻምፕዮንስ ሊግ ንባየርን ሙኒክ 2-1 ስዒራታ።',
+      'ኣርሰናል ኣብ ሜዳ ኤሚሬትስ ንባየርን ሙኒክ 2-1 ብምስዓር ተዓዊታ።',
       'ቡካዮ ሳካ ኣብ መበል 34 ደቒቕ ቀዳመይቲ ሽቶ ኣመዝጊቡ፤ ሃሪ ኬን ድማ ቅድሚ ዕረፍቲ ማዕረ ገይሩ።',
       'ጋብሪኤል ማርቲነሊ ኣብ መበል 78 ደቒቕ ካልአይቲ ሽቶ ብምምዝጋብ ዓወት ኣርሰናል ኣረጋጊጹ።',
     ],
     tiTranslation:
-      'ኣርሰናል ኣብ ለንደን ንባየርን ሙኒክ 2-1 ስዒራታ። ቡካዮ ሳካ ኣብ 34 ደቒቕ ቀዳመይቲ ሽቶ ኣመዝጊቡ፤ ጋብሪኤል ማርቲነሊ ድማ ኣብ 78 ደቒቕ ዓወት ጋንትኡ ኣረጋጊጹ።',
+      'ኣርሰናል ኣብ ሜዳ ኤሚሬትስ ንባየርን ሙኒክ 2-1 ስዒራታ። ቡካዮ ሳካ ኣብ 34 ደቒቕ ቀዳመይቲ ሽቶ ኣመዝጊቡ፤ ጋብሪኤል ማርቲነሊ ድማ ኣብ 78 ደቒቕ ዓወት ጋንትኡ ኣረጋጊጹ።',
     translationStatus: 'done',
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
   },
   {
-    articleId: 'sample-aron-kifle',
-    category: 'athletics',
-    isEritreaSpotlight: true,
-    sourceName: 'BBC Sport Athletics',
-    sourceUrl: 'https://www.bbc.com/sport/athletics',
-    publishedAt: new Date(Date.now() - 5 * 3600000).toISOString(),
-    enTitle: 'Eritrean runner Aron Kifle wins Valencia half-marathon in 59:14',
+    articleId: 'sample-liverpool-chelsea',
+    category: 'football',
+    sourceType: 'football-data',
+    isEritreaSpotlight: false,
+    sourceName: 'Premier League (football-data.org)',
+    sourceUrl: 'https://www.football-data.org/',
+    publishedAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+    enTitle: 'Liverpool beat Chelsea 3-1 in Premier League',
     enSnippet:
-      'Eritrean athlete Aron Kifle crossed the line first in 59 minutes and 14 seconds in Valencia ahead of more than 12,000 runners.',
-    tiTitle: 'ኤርትራዊ ኣትሌት ኣሮን ክፍለ ፍርቂ ማራቶን ቫለንስያ ብ59:14 ተዓዊቱ',
+      'Liverpool defeated Chelsea 3-1 at Anfield in the Premier League. Mohamed Salah scored in the 22nd minute and Cody Gakpo added two goals in the second half.',
+    tiTitle: 'ሊቨርፑል ኣብ ፕሪምየር ሊግ ንቸልሲ 3-1 ስዒራታ',
     tiBrief: [
-      'ኤርትራዊ ኣትሌት ኣሮን ክፍለ ኣብ ኣህጉራዊ ውድድር ፍርቂ ማራቶን ከተማ ቫለንስያ ቀዳማይ ወጺኡ።',
-      'ነቲ ውድድር ብ59 ደቒቕን 14 ካልኢትን ብምዝዛም ዓወት ኣመዝጊቡ።',
-      'ኣብቲ ውድድር ልዕሊ 12,000 ጐየይቲ ተሳቲፎም ነይሮም።',
+      'ሊቨርፑል ኣብ ሜዳ ኣንፊልድ ንቸልሲ 3-1 ብምስዓር ሰለስተ ነጥቢ ሓፊሳ።',
+      'መሓመድ ሳላሕ ኣብ 22 ደቒቕ ቀዳመይቲ ሽቶ ኣመዝጊቡ።',
+      'ኮዲ ጋክፖ ኣብ ካልኣይ እብረ ክልተ ሽቶታት ብምውሳኽ ዓወት ጋንትኡ ኣረጋጊጹ።',
     ],
     tiTranslation:
-      'ኤርትራዊ ኣትሌት ኣሮን ክፍለ ኣብ ከተማ ቫለንስያ ዝተኻየደ ውድድር ፍርቂ ማራቶን ብ59 ደቒቕን 14 ካልኢትን ቀዳማይ ወጺኡ።',
+      'ሊቨርፑል ኣብ ሜዳ ኣንፊልድ ንቸልሲ 3-1 ስዒራታ። መሓመድ ሳላሕ ኣብ 22 ደቒቕ ቀዳመይቲ ሽቶ ኣመዝጊቡ፤ ኮዲ ጋክፖ ድማ ክልተ ሽቶታት ወሲኹ።',
     translationStatus: 'done',
-    modelTag: 'full100_sft_v3',
+    modelTag: 'full100_sft_v4',
+  },
+  {
+    articleId: 'sample-afcon-senegal',
+    category: 'football',
+    sourceType: 'rss',
+    isEritreaSpotlight: true,
+    sourceName: 'BBC Sport Football',
+    sourceUrl: 'https://www.bbc.com/sport/football',
+    publishedAt: new Date(Date.now() - 4 * 3600000).toISOString(),
+    enTitle: 'AFCON 2025: CAS confirms Senegal as champions',
+    enSnippet:
+      'The Court of Arbitration for Sport confirmed Senegal as 2025 Africa Cup of Nations champions following an appeal review.',
+    tiTitle: 'ኣፍኮን 2025፡ ቤት ፍርዲ ስፖርት (CAS) ንሰነጋል ሻምፕዮን ምዃና ኣረጋጊጹ',
+    tiBrief: [
+      'ኣህጉራዊ ቤት ፍርዲ ስፖርት (CAS) ንሰነጋል ሻምፕዮን ዋንጫ ኣፍሪቃ 2025 ምዃና ኣረጋጊጹ።',
+      'እቲ ውሳነ ድሕሪ ዝተገብረ ሕጋዊ ይግባይ እዩ ተዋሂቡ።',
+    ],
+    tiTranslation:
+      'ኣህጉራዊ ቤት ፍርዲ ስፖርት (CAS) ንሰነጋል ሻምፕዮን ዋንጫ ኣፍሪቃ 2025 ምዃና ኣረጋጊጹ።',
+    translationStatus: 'done',
+    modelTag: 'full100_sft_v4',
   },
 ];
 
@@ -79,6 +79,10 @@ const state = {
   articles: [],
   usingSamplePreview: false,
   cardLang: {}, // articleId -> 'ti' | 'en'
+  scoresLeague: 'pl',
+  scoresSubTab: 'recent', // 'recent' | 'upcoming' | 'table'
+  scoresByLeague: {},
+  scoresLoading: false,
   qaArticle: null,
   qaLang: 'ti',
   qaHistory: [],
@@ -121,13 +125,15 @@ function parseFirestoreDoc(doc) {
   };
   return {
     articleId: read('articleId', id),
-    category: read('category', 'other'),
+    category: read('category', 'football'),
+    sourceType: read('sourceType', 'rss'),
     isEritreaSpotlight: Boolean(read('isEritreaSpotlight', false)),
     sourceName: read('sourceName', 'LEON Sports'),
     sourceUrl: read('sourceUrl', ''),
     publishedAt: read('publishedAt', ''),
     enTitle: read('enTitle', ''),
     enSnippet: read('enSnippet', ''),
+    enSummary: read('enSummary', ''),
     tiTitle: read('tiTitle', ''),
     tiBrief: Array.isArray(read('tiBrief', [])) ? read('tiBrief', []) : [],
     tiTranslation: read('tiTranslation', ''),
@@ -200,11 +206,16 @@ async function loadFeed({ forceRefresh = false } = {}) {
   }
 
   if (loaded.length > 0) {
-    // Only display articles that passed the round-trip faithfulness gate (`translationStatus === 'done'`)
-    const verified = loaded.filter(
-      (a) => a.translationStatus === 'done' && Boolean(a.tiTitle) && Array.isArray(a.tiBrief) && a.tiBrief.length > 0
+    // Keep football articles with completed Tigrigna headline & brief
+    const footballOnly = loaded.filter(
+      (a) =>
+        (a.category === 'football' || a.sourceType === 'football-data') &&
+        a.translationStatus === 'done' &&
+        Boolean(a.tiTitle) &&
+        Array.isArray(a.tiBrief) &&
+        a.tiBrief.length > 0
     );
-    state.articles = verified.sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
+    state.articles = footballOnly.sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
     if (state.articles.length > 0) {
       state.usingSamplePreview = false;
       noticeEl.classList.add('hidden');
@@ -231,6 +242,12 @@ async function loadFeed({ forceRefresh = false } = {}) {
 
 function getFilteredArticles() {
   if (state.category === 'all') return state.articles;
+  if (state.category === 'match_reports') {
+    return state.articles.filter((a) => a.sourceType === 'football-data');
+  }
+  if (state.category === 'football_news') {
+    return state.articles.filter((a) => a.sourceType !== 'football-data');
+  }
   return state.articles.filter((a) => a.category === state.category);
 }
 
@@ -241,14 +258,242 @@ function buildWhatsAppShareUrl(article, lang) {
     ? article.tiBrief.map((b) => `• ${b}`).join('\n')
     : article.enSnippet;
   const shareUrl = (window.LEON_CONFIG?.apps?.sports?.webUrl) || 'https://tigrigna-heritage-hub.web.app/sports';
-  const msg = `🚴 LEON Sports (${article.sourceName})\n${title}\n\n${bullets}\n\n${shareUrl}`;
+  const msg = `⚽ LEON Sports (${article.sourceName})\n${title}\n\n${bullets}\n\n${shareUrl}`;
   return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+}
+
+function getScoresEndpointBase() {
+  const gw = (window.LEON_CONFIG && window.LEON_CONFIG.aiGatewayUrl) ||
+    'https://leon-ai-gateway.leon-ai-gateway.workers.dev/leonAiChat';
+  return gw.replace(/\/leonAiChat\/?$/i, '').replace(/\/+$/, '');
+}
+
+const SCORES_CACHE_PREFIX = 'leon_sports_scores_v1_';
+const SCORES_CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function loadScores(leagueKey, { forceRefresh = false } = {}) {
+  const key = leagueKey || state.scoresLeague || 'pl';
+  state.scoresLeague = key;
+  const bodyEl = document.getElementById('scoresBody');
+  const countEl = document.getElementById('feedCountLabel');
+  const updatedEl = document.getElementById('feedUpdatedLabel');
+
+  if (!forceRefresh) {
+    if (state.scoresByLeague[key]) {
+      renderScoresView();
+      return;
+    }
+    try {
+      const raw = sessionStorage.getItem(SCORES_CACHE_PREFIX + key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.ts && Date.now() - parsed.ts < SCORES_CACHE_TTL_MS && parsed.data) {
+          state.scoresByLeague[key] = parsed.data;
+          renderScoresView();
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
+  state.scoresLoading = true;
+  countEl.textContent = 'ውጽኢታት ይጽዓን ኣሎ…';
+  if (bodyEl) {
+    bodyEl.innerHTML = '<div class="empty-state"><div class="empty-ico">⚽</div><p>ውጽኢታትን ሰንጠረዥን ይጽዓን ኣሎ…</p></div>';
+  }
+
+  try {
+    const url = `${getScoresEndpointBase()}/sportsScores?league=${encodeURIComponent(key)}`;
+    const resp = await fetch(url, { method: 'GET' });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    state.scoresByLeague[key] = data;
+    try {
+      sessionStorage.setItem(SCORES_CACHE_PREFIX + key, JSON.stringify({ ts: Date.now(), data }));
+    } catch (_) {}
+    if (updatedEl && data.fetchedAt) {
+      updatedEl.textContent = `${data.provider || 'API'} · ${new Date(data.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    }
+  } catch (err) {
+    if (bodyEl) {
+      bodyEl.innerHTML = `<div class="empty-state"><div class="empty-ico">📡</div><h3>ውጽኢታት ምጽዓን ኣይተኻእለን</h3><p>${err.message || 'Offline'}</p></div>`;
+    }
+    countEl.textContent = '0 ውጽኢታት';
+  } finally {
+    state.scoresLoading = false;
+    if (state.scoresByLeague[key]) renderScoresView();
+  }
+}
+
+function buildMatchArticleForQa(m, league) {
+  const scoreTxt = m.homeScore !== null && m.awayScore !== null ? `${m.homeScore}-${m.awayScore}` : 'vs (upcoming)';
+  const enTitle = `${m.homeTeam} ${scoreTxt} ${m.awayTeam} (${league.name})`;
+  const tiTitle = `${m.homeTeamTi} ${scoreTxt} ${m.awayTeamTi} (${league.tiName})`;
+  const enSnippet = [
+    `Competition: ${league.name}`,
+    `Match: ${m.homeTeam} vs ${m.awayTeam}`,
+    m.homeScore !== null && m.awayScore !== null ? `Final Score: ${m.homeTeam} ${m.homeScore} - ${m.awayScore} ${m.awayTeam}` : `Status: ${m.status || 'Scheduled'}`,
+    m.date ? `Date: ${m.date}${m.time ? ' ' + m.time + ' UTC' : ''}` : '',
+    m.venue ? `Venue: ${m.venue}` : '',
+    m.round ? `Round: ${m.round}` : '',
+  ].filter(Boolean).join('. ');
+  return {
+    articleId: `match-${m.id}`,
+    category: 'football',
+    sourceName: `${league.name} Official Stats`,
+    enTitle,
+    tiTitle,
+    enSnippet,
+    tiTranslation: '',
+  };
+}
+
+function renderScoresView() {
+  const data = state.scoresByLeague[state.scoresLeague];
+  const bodyEl = document.getElementById('scoresBody');
+  const countEl = document.getElementById('feedCountLabel');
+  const updatedEl = document.getElementById('feedUpdatedLabel');
+  if (!bodyEl) return;
+  if (!data) {
+    loadScores(state.scoresLeague);
+    return;
+  }
+
+  const league = data.league || { name: 'Football', tiName: 'ኩዕሶ እግሪ', flag: '⚽' };
+  if (updatedEl && data.fetchedAt) {
+    updatedEl.textContent = `${data.provider || 'API'} · ${new Date(data.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  }
+
+  bodyEl.innerHTML = '';
+
+  if (state.scoresSubTab === 'table') {
+    const rows = Array.isArray(data.table) ? data.table : [];
+    countEl.textContent = `${league.flag || ''} ${league.tiName} · ${rows.length} ጋንታታት`;
+    if (rows.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-ico">🏆</div><h3>ሰንጠረዥ ኣብዚ ሊግ ገና ኣይተረኽበን</h3><p>ካልእ ሊግ ወይ ዝተዛዘሙ ጸወታታት ርአ።</p></div>';
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'standings-wrap';
+    const tbl = document.createElement('table');
+    tbl.className = 'standings-tbl';
+    tbl.innerHTML = '<thead><tr><th>#</th><th class="col-team">ጋንታ (Club)</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr></thead>';
+    const tb = document.createElement('tbody');
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      const badgeHtml = r.badge ? `<img class="team-badge" src="${r.badge}" alt="" loading="lazy" />` : '';
+      tr.innerHTML =
+        `<td>${r.rank}</td>` +
+        `<td class="col-team"><div class="st-team-cell">${badgeHtml}<span>${r.teamTi}</span></div></td>` +
+        `<td>${r.played}</td><td>${r.won}</td><td>${r.drawn}</td><td>${r.lost}</td>` +
+        `<td>${r.gd > 0 ? '+' + r.gd : r.gd}</td><td class="st-pts">${r.points}</td>`;
+      tb.appendChild(tr);
+    }
+    tbl.appendChild(tb);
+    wrap.appendChild(tbl);
+    bodyEl.appendChild(wrap);
+    return;
+  }
+
+  const list = state.scoresSubTab === 'upcoming'
+    ? (Array.isArray(data.upcoming) ? data.upcoming : [])
+    : (Array.isArray(data.recent) ? data.recent : []);
+  countEl.textContent = `${league.flag || ''} ${league.tiName} · ${list.length} ጸወታታት`;
+
+  if (list.length === 0) {
+    bodyEl.innerHTML = '<div class="empty-state"><div class="empty-ico">📅</div><h3>ኣብዚ እዋን ጸወታ ኣይተረኽበን</h3><p>ካልእ ሊግ ምረጽ።</p></div>';
+    return;
+  }
+
+  const grid = document.createElement('div');
+  grid.className = 'matches-grid';
+
+  for (const m of list) {
+    const card = document.createElement('article');
+    card.className = 'match-card';
+
+    const meta = document.createElement('div');
+    meta.className = 'match-meta';
+    meta.innerHTML = `<span>${m.date || ''}${m.time ? ' · ' + m.time + ' UTC' : ''}</span><span>${m.status || ''}</span>`;
+    card.appendChild(meta);
+
+    const row = document.createElement('div');
+    row.className = 'match-row';
+
+    const home = document.createElement('div');
+    home.className = 'match-team home';
+    if (m.homeBadge) {
+      const img = document.createElement('img');
+      img.className = 'team-badge';
+      img.src = m.homeBadge;
+      img.alt = '';
+      img.loading = 'lazy';
+      home.appendChild(img);
+    }
+    const hWrap = document.createElement('div');
+    hWrap.className = 'team-name-wrap';
+    hWrap.innerHTML = `<span class="team-name-ti">${m.homeTeamTi}</span>${m.homeTeamTi !== m.homeTeam ? `<span class="team-name-en">${m.homeTeam}</span>` : ''}`;
+    home.appendChild(hWrap);
+
+    const scoreBox = document.createElement('div');
+    scoreBox.className = 'match-score-box';
+    scoreBox.textContent = m.homeScore !== null && m.awayScore !== null ? `${m.homeScore} - ${m.awayScore}` : 'VS';
+
+    const away = document.createElement('div');
+    away.className = 'match-team away';
+    const aWrap = document.createElement('div');
+    aWrap.className = 'team-name-wrap';
+    aWrap.innerHTML = `<span class="team-name-ti">${m.awayTeamTi}</span>${m.awayTeamTi !== m.awayTeam ? `<span class="team-name-en">${m.awayTeam}</span>` : ''}`;
+    away.appendChild(aWrap);
+    if (m.awayBadge) {
+      const img = document.createElement('img');
+      img.className = 'team-badge';
+      img.src = m.awayBadge;
+      img.alt = '';
+      img.loading = 'lazy';
+      away.appendChild(img);
+    }
+
+    row.appendChild(home);
+    row.appendChild(scoreBox);
+    row.appendChild(away);
+    card.appendChild(row);
+
+    const foot = document.createElement('div');
+    foot.className = 'match-foot';
+    const venueSpan = document.createElement('span');
+    venueSpan.textContent = m.venue ? `🏟️ ${m.venue}` : (m.round ? `Round ${m.round}` : league.name);
+    const askBtn = document.createElement('button');
+    askBtn.type = 'button';
+    askBtn.className = 'act-btn ask-btn';
+    askBtn.textContent = '🎯 Ask LEON Sports';
+    askBtn.addEventListener('click', () => openQaDrawer(buildMatchArticleForQa(m, league)));
+    foot.appendChild(venueSpan);
+    foot.appendChild(askBtn);
+    card.appendChild(foot);
+
+    grid.appendChild(card);
+  }
+
+  bodyEl.appendChild(grid);
 }
 
 function renderArticles() {
   const listEl = document.getElementById('articlesList');
+  const scoresEl = document.getElementById('scoresView');
   const emptyEl = document.getElementById('emptyState');
   const countEl = document.getElementById('feedCountLabel');
+
+  if (state.category === 'scores') {
+    listEl.classList.add('hidden');
+    emptyEl.classList.add('hidden');
+    if (scoresEl) scoresEl.classList.remove('hidden');
+    renderScoresView();
+    return;
+  }
+
+  if (scoresEl) scoresEl.classList.add('hidden');
+  listEl.classList.remove('hidden');
 
   const items = getFilteredArticles();
   countEl.textContent = `${items.length} ዜናታት`;
@@ -273,7 +518,7 @@ function renderArticles() {
 
     const catPill = document.createElement('span');
     catPill.className = 'pill-cat';
-    catPill.textContent = CATEGORY_LABELS[art.category] || CATEGORY_LABELS.other;
+    catPill.textContent = SOURCE_TYPE_LABELS[art.sourceType] || SOURCE_TYPE_LABELS.rss;
     top.appendChild(catPill);
 
     if (art.isEritreaSpotlight) {
@@ -441,7 +686,7 @@ async function submitQaQuestion(rawText) {
     .join('\n');
 
   state.qaHistory.push({ role: 'user', content: prompt });
-  state.qaHistory.push({ role: 'assistant', content: '🚴 LEON Sports ይምርምር ኣሎ…' });
+  state.qaHistory.push({ role: 'assistant', content: '⚽ LEON Sports ይምርምር ኣሎ…' });
   state.qaBusy = true;
   document.getElementById('qaInput').value = '';
   document.getElementById('btnQaSend').disabled = true;
@@ -486,7 +731,33 @@ function init() {
     });
   });
 
-  document.getElementById('btnRefreshFeed').addEventListener('click', () => loadFeed({ forceRefresh: true }));
+  document.getElementById('btnRefreshFeed').addEventListener('click', () => {
+    if (state.category === 'scores') {
+      loadScores(state.scoresLeague, { forceRefresh: true });
+    } else {
+      loadFeed({ forceRefresh: true });
+    }
+  });
+
+  document.querySelectorAll('.league-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.scoresLeague = btn.dataset.league || 'pl';
+      document.querySelectorAll('.league-chip').forEach((b) =>
+        b.classList.toggle('active', b.dataset.league === state.scoresLeague)
+      );
+      loadScores(state.scoresLeague);
+    });
+  });
+
+  document.querySelectorAll('.scores-subtab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.scoresSubTab = btn.dataset.ssub || 'recent';
+      document.querySelectorAll('.scores-subtab').forEach((b) =>
+        b.classList.toggle('active', b.dataset.ssub === state.scoresSubTab)
+      );
+      renderScoresView();
+    });
+  });
 
   document.getElementById('btnShareSports').addEventListener('click', () => {
     window.LeonShareApp?.('sports');

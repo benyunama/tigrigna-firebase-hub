@@ -16,10 +16,11 @@
  *   FIREBASE_SERVICE_ACCOUNT_JSON  (raw JSON or Base64-encoded JSON string)
  *   GOOGLE_APPLICATION_CREDENTIALS (local path to service account JSON file)
  *
- * LLM env vars:
- *   LLM_ENDPOINT_URL  (optional; exits 0 gracefully if unset or GPU sleeping)
+ * LLM & Football API env vars:
+ *   LLM_ENDPOINT_URL       (optional; exits 0 gracefully if unset or GPU sleeping)
  *   LLM_API_KEY
- *   LLM_MODEL_TAG     (default: full100_sft_v4)
+ *   LLM_MODEL_TAG          (default: full100_sft_v4)
+ *   FOOTBALL_DATA_API_KEY  (optional football-data.org v4 X-Auth-Token for structured match cards)
  */
 
 const fs = require('node:fs');
@@ -221,7 +222,7 @@ async function main() {
   const env = loadLocalEnvFallback(process.env);
 
   console.log(
-    `[LEON Sports Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)}`
+    `[LEON Sports Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)}`
   );
 
   let db;
@@ -280,10 +281,11 @@ async function main() {
       idx++;
       byCat[doc.category] = (byCat[doc.category] || 0) + 1;
       console.log(
-        `\n[${idx}] ${doc.category.toUpperCase()} | spotlight=${doc.isEritreaSpotlight} | source=${doc.sourceName} | status=${doc.translationStatus}`
+        `\n[${idx}] ${(doc.sourceType || 'rss').toUpperCase()} | ${doc.category.toUpperCase()} | source=${doc.sourceName} | status=${doc.translationStatus} | retried=${Boolean(doc.retryTriggered)}`
       );
       console.log(`  EN_TITLE:   ${doc.enTitle}`);
       console.log(`  EN_SNIPPET: ${doc.enSnippet}`);
+      if (doc.enSummary) console.log(`  EN_SUMMARY: ${doc.enSummary.replace(/\n/g, ' | ')}`);
       if (doc.tiTitle) console.log(`  TI_TITLE:   ${doc.tiTitle}`);
       if (Array.isArray(doc.tiBrief) && doc.tiBrief.length) {
         for (const b of doc.tiBrief) console.log(`  • ${b}`);
