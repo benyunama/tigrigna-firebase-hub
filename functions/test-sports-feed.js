@@ -288,7 +288,44 @@ async function main() {
     assert.equal(Array.isArray(ser.tiBrief), true);
   }
 
-  console.log('ALL LEON Sports RSS feed unit checks PASSED (6/6).');
+  // 7. Reverse proper-noun, city/yesterday prior, and mixed-script guards
+  const londonHalluc = verifySentenceFaithfulness({
+    sourceEn:
+      'Senegal on Tuesday regained their Africa Cup of Nations title after winning an appeal at the Court of Arbitration for Sport (CAS) against the decision by CAF to declare Morocco the winners following a chaotic final in January.',
+    tiText:
+      'ሰነጋል፡ ኣብ ጥሪ ኣብ ሎንደን ኣብ ዝተኻየደ ፍጻመ ዋንጫ ኣፍሪቃ ንሞሮኮ ስዒራ ሻምፕዮን ድሕሪ ምዃና፡ ትማሊ ሰሉስ ነቲ ክብሪ ዳግማይ ጨቢጣቶ።',
+    backEn:
+      'Senegal on Tuesday regained the Africa Cup of Nations title after beating Morocco in the January final in London yesterday.',
+  });
+  assert.equal(londonHalluc.passed, false);
+  assert.ok(londonHalluc.reasons.some((r) => r.includes('london_prior')));
+  assert.ok(londonHalluc.reasons.some((r) => r.includes('yesterday_prior')));
+  assert.ok(londonHalluc.reasons.some((r) => r.includes('invented_proper_noun:london')));
+
+  const genericCityHalluc = verifySentenceFaithfulness({
+    sourceEn: 'Senegal regained the Africa Cup of Nations title after a CAS ruling against Morocco.',
+    tiText: 'ሰነጋል ድሕሪ ውሳነ ቤት ፍርዲ ስፖርት ኣብ ዶሃ ንሞሮኮ ብምስዓር ዋንጫ ኣፍሪቃ መሊሳ።',
+    backEn: 'Senegal regained the Africa Cup of Nations title in Doha after a CAS ruling against Morocco.',
+  });
+  assert.equal(genericCityHalluc.passed, false);
+  assert.ok(genericCityHalluc.reasons.some((r) => r.includes('invented_proper_noun:doha')));
+
+  const mixedScript = verifySentenceFaithfulness({
+    sourceEn: 'Laura Muir and Innes FitzGerald compete at the European Cross Country Championships.',
+    tiText: 'ሎራ ሙይርን ኢነስ ፍITZጀራልድን ኣብ ሻምፕዮናታት ክሮስ ካንትሪ ኤውሮጳ ይሳተፉ ኣለዉ።',
+    backEn: 'Laura Muir and Innes FitzGerald compete at the European Cross Country Championships.',
+  });
+  assert.equal(mixedScript.passed, false);
+  assert.ok(mixedScript.reasons.includes('mixed_script_word'));
+
+  const cleanAfcon = verifySentenceFaithfulness({
+    sourceEn: 'The Court of Arbitration for Sport has handed down its ruling: Senegal is officially the 2025 AFCON champion.',
+    tiText: 'ኣህጉራዊ ቤት ፍርዲ ስፖርት (CAS) ብዝሃቦ ውሳነ መሰረት፡ ሰነጋል ወግዓዊት ሻምፕዮን AFCON 2025 ኮይና።',
+    backEn: 'According to the Court of Arbitration for Sport ruling, Senegal is officially the 2025 AFCON champion.',
+  });
+  assert.equal(cleanAfcon.passed, true, `Expected clean AFCON to pass, got: ${cleanAfcon.reasons.join(', ')}`);
+
+  console.log('ALL LEON Sports RSS feed unit checks PASSED (7/7).');
 }
 
 main().catch((err) => {

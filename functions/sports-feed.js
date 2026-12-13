@@ -271,7 +271,58 @@ const CPT_PRIOR_GUARD_RULES = [
   { label: 'sampaoli_swap', srcRe: /\bsampaoli\b/i, outRe: /(?:ሳምፓውሊ|\bsampaoli\b)/i },
   { label: 'etoo_swap', srcRe: /\beto['’]?o\b/i, outRe: /(?:ሳሙኤል\s+ኤቶ|\beto['’]?o\b)/i },
   { label: 'de_zerbi_swap', srcRe: /\bzerbi\b/i, outRe: /(?:ዲ\s+ዘርቢ|\bzerbi\b)/i },
+  // Unmentioned newspaper date/city priors (e.g., "ትማሊ" or "ኣብ ሎንደን" hallucinated into non-matching news)
+  { label: 'yesterday_prior', srcRe: /\byesterday\b/i, outRe: /(?:ትማሊ|\byesterday\b)/i },
+  { label: 'london_prior', srcRe: /\blondon\b/i, outRe: /(?:ሎንደን|ለንደን|\blondon\b)/i },
+  { label: 'paris_prior', srcRe: /\bparis\b/i, outRe: /(?:ፓሪስ|\bparis\b)/i },
+  { label: 'rome_prior', srcRe: /\brome\b/i, outRe: /(?:ሮማ|\brome\b)/i },
+  { label: 'madrid_prior', srcRe: /\bmadrid\b/i, outRe: /(?:ማድሪድ|\bmadrid\b)/i },
+  { label: 'turin_prior', srcRe: /\bturin\b/i, outRe: /(?:ቱሪን|\bturin\b)/i },
+  { label: 'valencia_prior', srcRe: /\bvalencia\b/i, outRe: /(?:ቫለንስያ|\bvalencia\b)/i },
+  { label: 'asmara_prior', srcRe: /\basmara\b/i, outRe: /(?:ኣስመራ|\basmara\b)/i },
+  { label: 'cairo_prior', srcRe: /\bcairo\b/i, outRe: /(?:ካይሮ|\bcairo\b)/i },
+  { label: 'nairobi_prior', srcRe: /\bnairobi\b/i, outRe: /(?:ናይሮቢ|\bnairobi\b)/i },
+  { label: 'tokyo_prior', srcRe: /\btokyo\b/i, outRe: /(?:ቶክዮ|\btokyo\b)/i },
+  { label: 'new_york_prior', srcRe: /\bnew\s+york\b/i, outRe: /(?:ኒው\s*ዮርክ|\bnew\s+york\b)/i },
 ];
+
+const MIXED_SCRIPT_TOKEN_RE = /(?:[\u1200-\u137F][A-Za-z]|[A-Za-z][\u1200-\u137F])/;
+
+const DEMONYM_SYNONYMS = {
+  british: ['britain', 'uk', 'gb', 'england'],
+  britain: ['british', 'uk', 'gb', 'england'],
+  dutch: ['netherlands', 'holland'],
+  netherlands: ['dutch', 'holland'],
+  holland: ['dutch', 'netherlands'],
+  senegalese: ['senegal'],
+  senegal: ['senegalese'],
+  moroccan: ['morocco'],
+  morocco: ['moroccan'],
+  african: ['africa'],
+  africa: ['african'],
+  european: ['europe'],
+  europe: ['european'],
+  american: ['america', 'usa', 'united'],
+  spanish: ['spain'],
+  spain: ['spanish'],
+  french: ['france'],
+  italian: ['italy'],
+  italy: ['italian'],
+  german: ['germany'],
+  germany: ['german'],
+  ethiopian: ['ethiopia'],
+  ethiopia: ['ethiopian'],
+  kenyan: ['kenya'],
+  kenya: ['kenyan'],
+  swiss: ['switzerland'],
+  switzerland: ['swiss'],
+  welsh: ['wales', 'cardiff'],
+  wales: ['welsh', 'cardiff'],
+  scottish: ['scotland'],
+  scotland: ['scottish'],
+  english: ['england'],
+  england: ['english'],
+};
 
 function isNonSportsOrOpinionItem(title, snippet, sourceUrl) {
   const t = String(title || '').trim();
@@ -371,16 +422,62 @@ function fuzzyTokenPresent(token, targetTokens, threshold = 0.62) {
   return false;
 }
 
+function hasMixedScriptWord(text) {
+  return MIXED_SCRIPT_TOKEN_RE.test(String(text || ''));
+}
+
+function extractMidSentenceProperNouns(enText) {
+  const s = String(enText || '').trim();
+  if (!s) return [];
+  const out = [];
+  const seen = new Set();
+  const re = /\b[A-Z][a-z]{3,}\b/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    // Ignore sentence-initial capitalized word (index 0 or immediately after . ! ? :)
+    const prefix = s.slice(0, m.index).trimEnd();
+    const isSentStart = m.index === 0 || /[.!?:“"‘'(]$/.test(prefix);
+    const low = m[0].toLowerCase();
+    if (isSentStart || PROPER_NOUN_IGNORE.has(low) || seen.has(low)) continue;
+    seen.add(low);
+    out.push(low);
+  }
+  return out;
+}
+
+function stripVowels(s) {
+  return String(s || '').replace(/[aeiouyh]/g, '');
+}
+
+function tokenSupportedBySource(tok, srcAllTokens) {
+  if (fuzzyTokenPresent(tok, srcAllTokens, 0.58)) return true;
+  // Allow short transliterated name variants (e.g., Jai <-> Jhay) sharing initial consonant & vowel-stripped skeleton
+  const skel = stripVowels(tok);
+  if (skel.length >= 1) {
+    for (const cand of srcAllTokens) {
+      if (cand[0] === tok[0] && stripVowels(cand) === skel && normalizedSim(tok, cand) >= 0.45) {
+        return true;
+      }
+    }
+  }
+  const syns = DEMONYM_SYNONYMS[tok] || [];
+  return syns.some((s) => fuzzyTokenPresent(s, srcAllTokens, 0.65));
+}
+
 /**
  * Deterministic multi-gate faithfulness audit comparing Original EN, Tigrigna output,
  * and `TI -> EN` back-translation. Fails closed on any CPT hallucination, invented/dropped
- * number, entity drop, repeated clause loop, or low lexical overlap.
+ * number, entity drop, invented proper noun, mixed-script fusion, repeated clause loop,
+ * or low lexical overlap.
  */
 function verifySentenceFaithfulness({ sourceEn, tiText, backEn }) {
   const reasons = [];
 
   if (!hasSufficientGeez(tiText)) {
     reasons.push('insufficient_geez');
+  }
+  if (hasMixedScriptWord(tiText)) {
+    reasons.push('mixed_script_word');
   }
   if (hasRepeatedClauseLoop(tiText)) {
     reasons.push('repeated_clause_loop');
@@ -400,6 +497,12 @@ function verifySentenceFaithfulness({ sourceEn, tiText, backEn }) {
   }
 
   const backTokens = extractContentTokens(backEn);
+  const srcAllTokens = String(sourceEn || '')
+    .toLowerCase()
+    .replace(/['’]s\b/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
   const srcProper = extractProperNouns(sourceEn);
   let properRatio = 1;
   if (srcProper.length > 0) {
@@ -408,6 +511,15 @@ function verifySentenceFaithfulness({ sourceEn, tiText, backEn }) {
     if (matchedProper.length === 0 || properRatio < 0.5) {
       const missingProper = srcProper.filter((p) => !fuzzyTokenPresent(p, backTokens, 0.58));
       reasons.push(`proper_noun_drop:${missingProper.slice(0, 4).join(',')}`);
+    }
+  }
+
+  // Reverse proper-noun precision check (Back-EN -> Source EN): catch invented cities/people/teams
+  const backProper = extractMidSentenceProperNouns(backEn);
+  if (backProper.length > 0) {
+    const inventedProper = backProper.filter((p) => !tokenSupportedBySource(p, srcAllTokens));
+    if (inventedProper.length > 0) {
+      reasons.push(`invented_proper_noun:${inventedProper.slice(0, 4).join(',')}`);
     }
   }
 

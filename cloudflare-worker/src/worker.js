@@ -21,6 +21,7 @@ import {
   executeTranslateNews,
   executeBrief3Bullets,
 } from './gateway-core.js';
+import { fetchLeagueScores, SPORTS_LEAGUES } from './sports-scores.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -28,12 +29,13 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
-function jsonResponse(payload, status = 200) {
+function jsonResponse(payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       ...CORS_HEADERS,
+      ...extraHeaders,
     },
   });
 }
@@ -54,6 +56,24 @@ export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch) 
       model: cfg.modelTag || DEFAULT_MODEL_TAG,
       configured: Boolean(cfg.endpointBase),
     });
+  }
+
+  if (request.method === 'GET' && pathname === '/sportsScores') {
+    const leagueParam = url.searchParams.get('league') || 'pl';
+    const data = await fetchLeagueScores(leagueParam, env, fetchImpl);
+    return jsonResponse(
+      {
+        ...data,
+        leagues: Object.values(SPORTS_LEAGUES).map((l) => ({
+          key: l.key,
+          name: l.name,
+          tiName: l.tiName,
+          flag: l.flag,
+        })),
+      },
+      200,
+      { 'Cache-Control': 'public, max-age=600' }
+    );
   }
 
   if (request.method !== 'POST') {

@@ -178,7 +178,74 @@ async function main() {
   assert.equal(sleepJson.status, 'gpu_sleeping');
   assert.ok(sleepJson.error.includes('ደቂሱ'));
 
-  // 8. Zero-purge check across cloudflare-worker files
+  // 8. GET /sportsScores (TheSportsDB normalization + Tigrigna club mapping + Cache-Control)
+  const scoresRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/sportsScores?league=pl'),
+    {
+      __fetchImpl: async (url) => {
+        if (String(url).includes('eventspastleague')) {
+          return new Response(
+            JSON.stringify({
+              events: [
+                {
+                  idEvent: '101',
+                  strHomeTeam: 'Arsenal',
+                  strAwayTeam: 'Chelsea',
+                  intHomeScore: '2',
+                  intAwayScore: '1',
+                  dateEvent: '2026-12-12',
+                  strTime: '15:00:00',
+                  strVenue: 'Emirates Stadium',
+                  strStatus: 'Match Finished',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (String(url).includes('eventsnextleague')) {
+          return new Response(
+            JSON.stringify({
+              events: [
+                {
+                  idEvent: '102',
+                  strHomeTeam: 'Liverpool',
+                  strAwayTeam: 'Manchester City',
+                  intHomeScore: null,
+                  intAwayScore: null,
+                  dateEvent: '2026-12-19',
+                  strTime: '17:30:00',
+                  strVenue: 'Anfield',
+                  strStatus: 'Not Started',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            table: [
+              { intRank: '1', strTeam: 'Arsenal', intPlayed: '16', intWin: '12', intDraw: '2', intLoss: '2', intGoalDifference: '24', intPoints: '38', strForm: 'WWWDW' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      },
+    }
+  );
+  assert.equal(scoresRes.status, 200);
+  assert.ok((scoresRes.headers.get('Cache-Control') || '').includes('max-age=600'));
+  const scoresJson = await scoresRes.json();
+  assert.equal(scoresJson.ok, true);
+  assert.equal(scoresJson.provider, 'thesportsdb');
+  assert.equal(scoresJson.recent[0].homeTeamTi, 'ኣርሰናል');
+  assert.equal(scoresJson.recent[0].awayTeamTi, 'ቸልሲ');
+  assert.equal(scoresJson.recent[0].homeScore, 2);
+  assert.equal(scoresJson.upcoming[0].homeTeamTi, 'ሊቨርፑል');
+  assert.equal(scoresJson.table[0].points, 38);
+
+  // 9. Zero-purge check across cloudflare-worker files
   const blockedTerms = [
     [112, 104, 97, 114, 109, 97, 99, 121],
     [112, 104, 97, 114, 109, 97, 99, 105, 115, 116],
@@ -189,12 +256,12 @@ async function main() {
     [109, 101, 100, 105, 99, 97, 116, 105, 111, 110],
   ].map((codes) => String.fromCharCode(...codes));
   const forbidden = new RegExp(`(?:${blockedTerms.join('|')})`, 'i');
-  for (const rel of ['src/gateway-core.js', 'src/worker.js', 'wrangler.toml', 'package.json', 'test-worker.js']) {
+  for (const rel of ['src/gateway-core.js', 'src/sports-scores.js', 'src/worker.js', 'wrangler.toml', 'package.json', 'test-worker.js']) {
     const txt = fs.readFileSync(path.join(__dirname, rel), 'utf8');
     assert.equal(forbidden.test(txt), false, `Forbidden token found in ${rel}`);
   }
 
-  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (8/8).');
+  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (9/9).');
 }
 
 main().catch((err) => {
