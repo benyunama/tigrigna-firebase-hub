@@ -40,7 +40,7 @@
       "target": "proverbs",
       "public": "public",
       "cleanUrls": true,
-      "trailingSlash": false,
+      "trailingSlash": true,
       "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
       "headers": [
         { "source": "**/*.@(html|css|js)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },

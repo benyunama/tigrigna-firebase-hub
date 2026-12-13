@@ -1,5 +1,5 @@
 /* Tigrigna Proverbs PWA Service Worker — 100% Offline-First App Shell */
-const CACHE_NAME = 'tigrigna-proverbs-v5.6.3';
+const CACHE_NAME = 'tigrigna-proverbs-v5.6.4';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -38,6 +38,9 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   // Never intercept cross-origin APIs (Firestore REST, etc.)
   if (url.origin !== self.location.origin) return;
+
+  // Never intercept sibling LEON sub-apps (/sports, /ai, /scramble, /riddles)
+  if (/^\/(sports|ai|scramble|riddles)(?:\/|$)/.test(url.pathname)) return;
 
   // Static immutable fonts & icons: cache-first
   if (url.pathname.includes('/fonts/') || url.pathname.includes('/icons/')) {
