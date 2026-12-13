@@ -219,7 +219,6 @@ async function loadFeed({ forceRefresh = false } = {}) {
 
 function getFilteredArticles() {
   if (state.category === 'all') return state.articles;
-  if (state.category === 'eritrea') return state.articles.filter((a) => a.isEritreaSpotlight);
   return state.articles.filter((a) => a.category === state.category);
 }
 
