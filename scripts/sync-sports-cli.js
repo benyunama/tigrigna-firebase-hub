@@ -24,6 +24,7 @@ const {
   MAX_ALLOWED_ARTICLES_PER_RUN,
   runSportsFeedSync,
   syncScoreboardSnapshot,
+  syncFplSnapshot,
 } = require(path.join(FUNCTIONS_DIR, 'sports-feed'));
 
 const COLD_START_WARMUP_TIMEOUT_MS = 150000;
@@ -249,6 +250,8 @@ async function main() {
         const sb = await syncScoreboardSnapshot({ db, TimestampClass, apiKey: env.FOOTBALL_DATA_API_KEY, logger: log });
         console.log('[LEON Football Sync] Scoreboard-only update (GPU unset):', JSON.stringify(sb));
       }
+      const fpl = await syncFplSnapshot(db, { TimestampClass, logger: log });
+      console.log('[LEON Football Sync] FPL PL Stats update (GPU unset):', JSON.stringify({ ...fpl, snapshot: undefined }));
       console.log('[LEON Football Sync] LLM_ENDPOINT_URL is unset — exiting 0 cleanly without failing scheduled run.');
       return;
     }
@@ -260,6 +263,8 @@ async function main() {
         const sb = await syncScoreboardSnapshot({ db, TimestampClass, apiKey: env.FOOTBALL_DATA_API_KEY, logger: log });
         console.log('[LEON Football Sync] Scoreboard updated while GPU sleeping:', JSON.stringify(sb));
       }
+      const fpl = await syncFplSnapshot(db, { TimestampClass, logger: log });
+      console.log('[LEON Football Sync] FPL PL Stats updated while GPU sleeping:', JSON.stringify({ ...fpl, snapshot: undefined }));
       console.log(
         `[LEON Football Sync] GPU endpoint unreachable during warmup (${warmup.reason}, ${warmup.elapsedMs}ms) — exiting 0 gracefully.`
       );
@@ -272,6 +277,10 @@ async function main() {
       console.log(`[LEON Football Sync] Purged ${deletedCount} existing articles from apps/sports/articles.`);
     }
   }
+
+  // Fault-isolated $0 GPU FPL PL Stats sync (`apps/sports/scoreboard/fpl_pl`)
+  const fplSummary = await syncFplSnapshot(db, { TimestampClass, logger: log });
+  console.log('[LEON Football Sync] FPL PL Stats summary:', JSON.stringify({ ...fplSummary, snapshot: undefined }));
 
   const summary = await runSportsFeedSync({
     db,

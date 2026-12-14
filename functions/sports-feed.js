@@ -50,6 +50,9 @@ const MAX_SNIPPET_CHARS = 450;
 const MAX_BRIEF_CHARS = 400;
 const RSS_FETCH_TIMEOUT_MS = 8000;
 const FOOTBALL_DATA_TIMEOUT_MS = 12000;
+const FPL_BOOTSTRAP_URL = 'https://fantasy.premierleague.com/api/bootstrap-static/';
+const FPL_FETCH_TIMEOUT_MS = 10000;
+const FPL_POS_CODES = Object.freeze({ 1: 'GKP', 2: 'DEF', 3: 'MID', 4: 'FWD' });
 const FOOTBALL_DATA_SITE_URL = 'https://www.football-data.org/';
 const DEFAULT_OPML_PATH = path.resolve(__dirname, '..', 'config', 'feeds.opml');
 
@@ -1054,6 +1057,182 @@ async function syncScoreboardSnapshot({
     rawResults: res.rawResults || [],
     rawFixtures: res.rawFixtures || [],
   };
+}
+
+/**
+ * Compresses the ~1.8 MB FPL `bootstrap-static/` payload into one ultra-compact
+ * (< 6 KB raw / < 2 KB gzip) snapshot for `apps/sports/scoreboard/fpl_pl`.
+ */
+function buildFplSnapshotFromBootstrap(data, now = new Date()) {
+  const teams = Array.isArray(data?.teams) ? data.teams : [];
+  const events = Array.isArray(data?.events) ? data.events : [];
+  const elements = Array.isArray(data?.elements) ? data.elements : [];
+
+  const teamById = new Map();
+  for (const t of teams) {
+    if (t && t.id != null) {
+      teamById.set(Number(t.id), String(t.short_name || t.name || '').trim().toUpperCase().slice(0, 4));
+    }
+  }
+
+  const nextEv = events.find((e) => e && e.is_next === true) || events.find((e) => e && e.is_current === true) || null;
+  const nextGw = nextEv
+    ? {
+        id: Number(nextEv.id) || 0,
+        name: String(nextEv.name || `GW${nextEv.id || ''}`).trim(),
+        deadline: String(nextEv.deadline_time || '').trim(),
+      }
+    : null;
+
+  const mapPlayerBase = (el) => ({
+    n: String(el?.web_name || el?.second_name || '').trim(),
+    t: teamById.get(Number(el?.team)) || 'PL',
+    p: FPL_POS_CODES[Number(el?.element_type)] || 'MID',
+    g: Number(el?.goals_scored) || 0,
+    a: Number(el?.assists) || 0,
+    pts: Number(el?.total_points) || 0,
+    own: String(el?.selected_by_percent ?? '0.0').trim(),
+    _min: Number(el?.minutes) || 0,
+    _form: Number(el?.form) || 0,
+    _cost: Number(el?.now_cost) || 0,
+    _ownNum: Number(el?.selected_by_percent) || 0,
+    _status: String(el?.status || 'a').trim().toLowerCase(),
+    _ch: el?.chance_of_playing_next_round == null ? null : Number(el.chance_of_playing_next_round),
+    _news: String(el?.news || '').replace(/\s+/g, ' ').trim(),
+  });
+
+  const normalized = elements.map(mapPlayerBase).filter((p) => p.n);
+
+  const topScorers = [...normalized]
+    .filter((p) => p.g > 0)
+    .sort((a, b) => b.g - a.g || b.a - a.a || a._min - b._min || b.pts - a.pts)
+    .slice(0, 10)
+    .map(({ n, t, p, g, a, pts, own }) => ({ n, t, p, g, a, pts, own }));
+
+  const topAssists = [...normalized]
+    .filter((p) => p.a > 0)
+    .sort((a, b) => b.a - a.a || b.g - a.g || a._min - b._min || b.pts - a.pts)
+    .slice(0, 10)
+    .map(({ n, t, p, g, a, pts, own }) => ({ n, t, p, g, a, pts, own }));
+
+  const topForm = [...normalized]
+    .filter((p) => p._form > 0)
+    .sort((a, b) => b._form - a._form || b.pts - a.pts || a._min - b._min)
+    .slice(0, 10)
+    .map(({ n, t, p, _form, pts, _cost, own }) => ({
+      n,
+      t,
+      p,
+      f: _form.toFixed(1),
+      pts,
+      cost: _cost,
+      own,
+    }));
+
+  const injuries = [...normalized]
+    .filter((p) => p._status !== 'a' && p._news.length > 0)
+    .sort((a, b) => b._ownNum - a._ownNum || b.pts - a.pts)
+    .slice(0, 12)
+    .map(({ n, t, _status, _ch, _news, own }) => ({
+      n,
+      t,
+      s: _status,
+      ch: _ch,
+      news: _news.length > 115 ? `${_news.slice(0, 112).trim()}…` : _news,
+      own,
+    }));
+
+  return {
+    updatedAt: now.toISOString(),
+    nextGw,
+    topScorers,
+    topAssists,
+    topForm,
+    injuries,
+  };
+}
+
+/**
+ * Fault-isolated single-GET FPL bootstrap fetcher ($0 GPU).
+ * Never throws: returns `{ ok: false, snapshot: null, error }` on 403/429/timeout.
+ */
+async function fetchFplSnapshot({
+  fetchImpl = fetch,
+  timeoutMs = FPL_FETCH_TIMEOUT_MS,
+  now = new Date(),
+  logger = console,
+} = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(FPL_BOOTSTRAP_URL, {
+      method: 'GET',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const msg = `FPL HTTP ${res.status}`;
+      if (logger?.warn) logger.warn('FPL bootstrap fetch skipped', { status: res.status });
+      return { ok: false, snapshot: null, error: msg };
+    }
+    const data = await res.json();
+    const snapshot = buildFplSnapshotFromBootstrap(data, now);
+    return { ok: true, snapshot, error: null };
+  } catch (err) {
+    const msg = err?.name === 'AbortError' ? `FPL timeout (${timeoutMs}ms)` : err?.message || String(err);
+    if (logger?.warn) logger.warn('FPL bootstrap fetch failed gracefully', { error: msg });
+    return { ok: false, snapshot: null, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Fault-isolated FPL snapshot sync to `apps/sports/scoreboard/fpl_pl` ($0 GPU).
+ * Preserves any existing Firestore doc if FPL is unreachable.
+ */
+async function syncFplSnapshot(
+  db,
+  { TimestampClass, fetchImpl = fetch, timeoutMs = FPL_FETCH_TIMEOUT_MS, now = new Date(), logger = console } = {}
+) {
+  try {
+    const res = await fetchFplSnapshot({ fetchImpl, timeoutMs, now, logger });
+    if (!res.ok || !res.snapshot) {
+      return { ok: false, written: false, bytes: 0, error: res.error || 'fpl_unavailable', snapshot: null };
+    }
+
+    const bytes = Buffer.byteLength(JSON.stringify(res.snapshot), 'utf8');
+    const payload = {
+      ...res.snapshot,
+      updatedAt: TimestampClass ? TimestampClass.fromDate(now) : res.snapshot.updatedAt,
+    };
+
+    if (db) {
+      await db.collection('apps').doc('sports').collection('scoreboard').doc('fpl_pl').set(payload);
+    }
+
+    return {
+      ok: true,
+      written: Boolean(db),
+      bytes,
+      nextGw: res.snapshot.nextGw?.name || '',
+      counts: {
+        scorers: res.snapshot.topScorers.length,
+        assists: res.snapshot.topAssists.length,
+        form: res.snapshot.topForm.length,
+        injuries: res.snapshot.injuries.length,
+      },
+      snapshot: res.snapshot,
+    };
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (logger?.warn) logger.warn('syncFplSnapshot failed gracefully', { error: msg });
+    return { ok: false, written: false, bytes: 0, error: msg, snapshot: null };
+  }
 }
 
 /**
@@ -2475,6 +2654,7 @@ module.exports = {
   MIN_RSS_BODY_WORDS,
   CPT_PRIOR_LEAK_TOKENS,
   FOOTBALL_DATA_SITE_URL,
+  FPL_BOOTSTRAP_URL,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
   STANDINGS_LEAGUES,
@@ -2507,6 +2687,9 @@ module.exports = {
   normalizeScoreboardMatch,
   fetchScoreboardSnapshot,
   syncScoreboardSnapshot,
+  buildFplSnapshotFromBootstrap,
+  fetchFplSnapshot,
+  syncFplSnapshot,
   fetchLeagueStandings,
   detectFormStreak,
   buildFormulaStories,

@@ -35,6 +35,9 @@ const {
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
   syncScoreboardSnapshot,
+  buildFplSnapshotFromBootstrap,
+  fetchFplSnapshot,
+  syncFplSnapshot,
   fetchLeagueStandings,
   detectFormStreak,
   buildFormulaStories,
@@ -587,6 +590,67 @@ async function main() {
   });
   assert.equal(standingsFetchRes.requestsMade, 1);
   assert.equal(standingsFetchRes.standingsByLeague.PL.table[0].team, 'Arsenal');
+
+  // 5d. Fault-isolated FPL PL STATS snapshot (`apps/sports/scoreboard/fpl_pl`, $0 GPU)
+  const mockFplBootstrap = {
+    teams: [
+      { id: 1, short_name: 'ARS' },
+      { id: 13, short_name: 'MCI' },
+      { id: 12, short_name: 'LIV' },
+    ],
+    events: [
+      { id: 16, name: 'Gameweek 16', is_current: true, is_next: false, deadline_time: '2026-12-12T11:00:00Z' },
+      { id: 17, name: 'Gameweek 17', is_current: false, is_next: true, deadline_time: '2026-12-19T11:00:00Z' },
+    ],
+    elements: [
+      { web_name: 'Haaland', team: 13, element_type: 4, goals_scored: 16, assists: 2, minutes: 1400, total_points: 118, form: '7.8', now_cost: 151, selected_by_percent: '68.4', status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Salah', team: 12, element_type: 3, goals_scored: 14, assists: 10, minutes: 1420, total_points: 142, form: '9.2', now_cost: 134, selected_by_percent: '61.5', status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Saka', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1300, total_points: 112, form: '6.5', now_cost: 105, selected_by_percent: '42.1', status: 'd', chance_of_playing_next_round: 75, news: 'Hamstring knock - 75% chance of playing' },
+      { web_name: 'Odegaard', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1100, total_points: 98, form: '5.1', now_cost: 83, selected_by_percent: '15.0', status: 'i', chance_of_playing_next_round: 0, news: 'Ankle injury - Expected back 26 Dec' },
+      { web_name: 'Rodri', team: 13, element_type: 3, goals_scored: 0, assists: 0, minutes: 90, total_points: 4, form: '0.0', now_cost: 63, selected_by_percent: '2.1', status: 'i', chance_of_playing_next_round: 0, news: 'Knee injury - Unknown return date' },
+      { web_name: 'BenchPlayer', team: 1, element_type: 2, goals_scored: 0, assists: 0, minutes: 0, total_points: 0, form: '0.0', now_cost: 40, selected_by_percent: '0.5', status: 'i', chance_of_playing_next_round: 0, news: '' },
+    ],
+  };
+
+  const fplSnap = buildFplSnapshotFromBootstrap(mockFplBootstrap, new Date('2026-12-14T10:00:00Z'));
+  assert.equal(fplSnap.nextGw.id, 17);
+  assert.equal(fplSnap.topScorers[0].n, 'Haaland');
+  // Tiebreak on fewer minutes: Odegaard (1100m) ahead of Saka (1300m) when both have 9G / 11A
+  assert.equal(fplSnap.topScorers[2].n, 'Odegaard');
+  assert.equal(fplSnap.topAssists[0].n, 'Odegaard');
+  assert.equal(fplSnap.topForm[0].n, 'Salah');
+  assert.equal(fplSnap.injuries.length, 3, 'Players with empty news must be excluded from injuries');
+  assert.equal(fplSnap.injuries[0].n, 'Saka', 'Injuries must sort descending by ownership');
+  assert.equal(fplSnap.injuries[0].ch, 75);
+
+  const fplDb = createMockDb();
+  const fplWriteRes = await syncFplSnapshot(fplDb, {
+    now: new Date('2026-12-14T10:00:00Z'),
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => mockFplBootstrap }),
+    logger: { warn() {}, error() {}, info() {} },
+  });
+  assert.equal(fplWriteRes.ok, true);
+  assert.equal(fplWriteRes.written, true);
+  assert.ok(fplWriteRes.bytes > 0 && fplWriteRes.bytes < 6000);
+  assert.equal(fplDb.scoreboardStore.get('fpl_pl').topScorers[0].n, 'Haaland');
+
+  // Fault isolation: HTTP 403 / 500 must NEVER throw and must preserve existing fpl_pl doc
+  const fpl403 = await syncFplSnapshot(fplDb, {
+    fetchImpl: async () => ({ ok: false, status: 403 }),
+    logger: { warn() {}, error() {}, info() {} },
+  });
+  assert.equal(fpl403.ok, false);
+  assert.equal(fpl403.written, false);
+  assert.equal(fplDb.scoreboardStore.get('fpl_pl').topScorers[0].n, 'Haaland', 'Existing fpl_pl doc must remain untouched on 403');
+
+  const fplErr = await fetchFplSnapshot({
+    fetchImpl: async () => {
+      throw new Error('ECONNRESET');
+    },
+    logger: { warn() {}, error() {}, info() {} },
+  });
+  assert.equal(fplErr.ok, false);
+  assert.equal(fplErr.snapshot, null);
 
   // 6. Structured Scoreboard Snapshot (`/v4/matches`, past 4 days FINISHED + next 5 days fixtures, $0 GPU)
   const sampleRawMatchFin = {
