@@ -19,6 +19,9 @@
         ],
         "sports": [
           "leon-sports"
+        ],
+        "football": [
+          "leonfootball"
         ]
       }
     }

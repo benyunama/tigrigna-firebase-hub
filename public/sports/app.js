@@ -5,7 +5,7 @@
   const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v3';
+  const CACHE_KEY = 'leon_fb_v4';
   const CACHE_TTL = 300000;
 
   const LEAGUES = {
@@ -66,22 +66,18 @@
       tag: 'PL',
       src: 'Premier League',
       publishedAt: new Date().toISOString(),
-      tiTitle: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራታ',
-      tiSummary: 'ኣርሰናል ኣብ መበል 16 ሰሙን ፕሪምየር ሊግ ንቸልሲ 2-1 ብምስዓር 3 ነጥቢ ሓፊሳ። ቡካዮ ሳካን ጋብሪኤል ማርቲነሊን ንኣርሰናል ሽቶታት ኣመዝጊቦም። ውጽኢት ቀዳማይ እብረ 1-1 ነይሩ።',
-      enTitle: 'Arsenal beat Chelsea 2-1 in Premier League',
-      enSummary: 'Arsenal defeated Chelsea 2-1 in Premier League Matchday 16 to earn three points. Bukayo Saka and Gabriel Martinelli scored for Arsenal. The halftime score was 1-1.',
+      tiBody: 'ኣርሰናል ኣብ መበል 16 ሰሙን ፕሪምየር ሊግ ንቸልሲ 2-1 ብምስዓር 3 ነጥቢ ሓፊሳ። ቡካዮ ሳካን ጋብሪኤል ማርቲነሊን ንኣርሰናል ሽቶታት ኣመዝጊቦም። ውጽኢት ቀዳማይ እብረ 1-1 ነይሩ።',
+      enBody: 'Arsenal defeated Chelsea 2-1 in Premier League Matchday 16 to earn three points. Bukayo Saka and Gabriel Martinelli scored for Arsenal. The halftime score was 1-1.',
       url: FD_SITE,
     },
   ];
 
   const S = {
     lang: 'ti',
-    density: 'full',
     filter: 'ALL',
     league: 'ALL',
     items: [],
     scoreboard: { updatedAt: '', sourceUrl: FD_SITE, results: [], fixtures: [] },
-    toggled: {},
     itemLang: {},
   };
 
@@ -177,9 +173,11 @@
     const type = rawType === 'MATCH' || srcType === 'football-data' ? 'MATCH' : 'NEWS';
     const src = String(fv(f, 'src') || fv(f, 'sourceName') || 'Football');
     const tag = String(fv(f, 'tag') || inferTag(src, type));
-    const tiTitle = String(fv(f, 'tiTitle') || '');
-    const enTitle = String(fv(f, 'enTitle') || '');
-    if (!tiTitle && !enTitle) return null;
+
+    // Single content block with graceful fallback for older docs that only had tiTitle / tiBrief
+    const tiBody = String(fv(f, 'tiBody') || fv(f, 'tiSummary') || fv(f, 'tiBrief') || fv(f, 'tiTitle') || '').trim();
+    const enBody = String(fv(f, 'enBody') || fv(f, 'enSummary') || fv(f, 'enSnippet') || fv(f, 'enTitle') || '').trim();
+    if (!tiBody && !enBody) return null;
 
     return {
       id: (doc.name || '').split('/').pop() || Math.random().toString(36).slice(2),
@@ -187,10 +185,8 @@
       tag,
       src,
       publishedAt: String(fv(f, 'publishedAt') || doc.updateTime || ''),
-      tiTitle,
-      tiSummary: String(fv(f, 'tiSummary') || fv(f, 'tiBrief') || ''),
-      enTitle,
-      enSummary: String(fv(f, 'enSummary') || fv(f, 'enSnippet') || ''),
+      tiBody,
+      enBody,
       url: safeAttrUrl(fv(f, 'url') || fv(f, 'sourceUrl'), type === 'MATCH'),
     };
   }
@@ -246,10 +242,6 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
-  }
-
-  function isRowOpen(id) {
-    return S.density === 'full' ? !S.toggled[id] : Boolean(S.toggled[id]);
   }
 
   function renderLeagueBar(matches) {
@@ -344,11 +336,9 @@
 
     $('wire').innerHTML = list
       .map((it) => {
-        const open = isRowOpen(it.id);
         const lang = S.itemLang[it.id] || S.lang;
-        const useEn = lang === 'en' || !it.tiTitle;
-        const title = useEn ? it.enTitle || it.tiTitle : it.tiTitle;
-        const sum = useEn ? it.enSummary || it.tiSummary : it.tiSummary || it.enSummary;
+        const useEn = lang === 'en' || !it.tiBody;
+        const text = useEn ? it.enBody || it.tiBody : it.tiBody;
         const badge =
           it.type === 'MATCH'
             ? it.tag && it.tag !== 'MATCH'
@@ -357,25 +347,22 @@
             : '[' + it.tag + ']';
         const link = safeAttrUrl(it.url, it.type === 'MATCH');
         const nextLang = useEn ? 'TI' : 'EN';
-        const canToggle = Boolean(it.tiTitle && it.enTitle);
+        const canToggle = Boolean(it.tiBody && it.enBody);
 
         return (
-          '<article class="row' + (open ? ' open' : '') + '" data-id="' + esc(it.id) + '">' +
-          '<button class="row-hd" type="button" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+          '<article class="item">' +
+          '<div class="item-top">' +
           '<span class="tm">' + esc(hhmm(it.publishedAt)) + '</span>' +
           '<span class="tg' + (it.type === 'MATCH' ? ' match' : '') + '">' + esc(badge) + '</span>' +
-          '<span class="hl">' + esc(title) + '</span>' +
-          '</button>' +
-          (open
-            ? '<div class="det">' +
-              '<p class="sum">' + esc(sum || title) + '</p>' +
-              '<div class="act">' +
-              (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
-              (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">[↗ ' + esc(it.src) + ']</a>' : '<span>' + esc(it.src) + '</span>') +
-              '<span>' + esc(shortDate(it.publishedAt)) + '</span>' +
-              '</div>' +
-              '</div>'
-            : '') +
+          '</div>' +
+          '<div class="blk">' +
+          '<p class="body">' + esc(text) + '</p>' +
+          '<div class="act">' +
+          (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
+          (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">[↗ ' + esc(it.src) + ']</a>' : '<span>' + esc(it.src) + '</span>') +
+          '<span>' + esc(shortDate(it.publishedAt)) + '</span>' +
+          '</div>' +
+          '</div>' +
           '</article>'
         );
       })
@@ -478,18 +465,8 @@
     render();
   }
 
-  function setDensity(d) {
-    S.density = d;
-    S.toggled = {};
-    $('viewFull').classList.toggle('on', d === 'full');
-    $('viewComp').classList.toggle('on', d === 'compact');
-    render();
-  }
-
   $('langTi').addEventListener('click', () => setLang('ti'));
   $('langEn').addEventListener('click', () => setLang('en'));
-  $('viewFull').addEventListener('click', () => setDensity('full'));
-  $('viewComp').addEventListener('click', () => setDensity('compact'));
   $('btnRef').addEventListener('click', () => loadAll(true));
 
   document.querySelectorAll('.flt').forEach((b) => {
@@ -509,24 +486,13 @@
 
   $('wire').addEventListener('click', (e) => {
     const tog = e.target.closest('[data-tog]');
-    if (tog) {
-      const id = tog.dataset.tog;
-      const it = S.items.find((x) => x.id === id);
-      const cur = S.itemLang[id] || S.lang;
-      const eff = cur === 'en' || !(it && it.tiTitle) ? 'en' : 'ti';
-      S.itemLang[id] = eff === 'en' ? 'ti' : 'en';
-      render();
-      return;
-    }
-    const hd = e.target.closest('.row-hd');
-    if (hd) {
-      const row = hd.closest('.row');
-      const id = row && row.dataset.id;
-      if (id) {
-        S.toggled[id] = !S.toggled[id];
-        render();
-      }
-    }
+    if (!tog) return;
+    const id = tog.dataset.tog;
+    const it = S.items.find((x) => x.id === id);
+    const cur = S.itemLang[id] || S.lang;
+    const eff = cur === 'en' || !(it && it.tiBody) ? 'en' : 'ti';
+    S.itemLang[id] = eff === 'en' ? 'ti' : 'en';
+    render();
   });
 
   loadAll(false);

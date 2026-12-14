@@ -474,11 +474,48 @@ function titleJaccardOverlap(titleA, titleB) {
   return union === 0 ? 0 : inter / union;
 }
 
+const MIN_RSS_BODY_CHARS = 45;
+
+// Upfront clickbait / opinion / non-news format filters (applied BEFORE LLM translation)
+const NON_NEWS_TITLE_RE =
+  /(?:\b(?:watch|video|opinion|comment|analysis)\s*:|\b(?:podcast|podcasts|quiz|live\s*blog|live\s*updates|live\s*ticker|gossip|transfer\s*rumours?|rumour\s*mill|betting|odds|talking\s*points|player\s*ratings|predicted\s*xi|how\s*to\s*watch|fpl|fantasy\s*football|best\s*bets)\b)/i;
+const QUOTE_TEASER_TITLE_RE =
+  /^\s*['"‘“«]|['"‘“«][^'"’”»]{3,}['"’”»]\s*[-–—:|]|[-–—:]\s*['"‘“«][^'"’”»]{3,}['"’”»]\s*$/;
+const PUBLISHER_PIPE_RE =
+  /\s*\|\s*(?:BBC(?:\s+Sport)?|The\s+Guardian|Sky\s+Sports|ESPN(?:\s+FC)?|UEFA(?:\.com)?|France\s*24|Football\s+Italia|Transfermarkt|Mail\s+Online|The\s+Standard|Mirror)\s*$/i;
+const COLUMNIST_BYLINE_PIPE_RE = /\s\|\s*[A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2}\s*$/;
+
 /**
- * Extracts a crisp headline + 3-4 informative plain English sentences from the full RSS
- * description/snippet so translated NEWS items read like complete football briefs.
+ * Deterministic upfront editorial filter for RSS items (runs BEFORE LLM calls).
+ * Rejects clickbait questions, quote-only teasers, opinion/podcast/video/gossip/betting
+ * formats, columnist bylines, and thin (< 45 char) descriptions.
  */
-function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 4 } = {}) {
+function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
+  const title = String(rawTitle || '').replace(/\s+/g, ' ').trim();
+  const snippet = String(rawSnippet || '').replace(/\s+/g, ' ').trim();
+
+  if (!title) return { reject: true, reason: 'empty_title' };
+  if (title.includes('?')) return { reject: true, reason: 'question_title' };
+  if (QUOTE_TEASER_TITLE_RE.test(title)) return { reject: true, reason: 'quote_teaser' };
+  if (NON_NEWS_TITLE_RE.test(title)) return { reject: true, reason: 'non_news_format' };
+
+  const titleWithoutPublisher = title.replace(PUBLISHER_PIPE_RE, '').trim();
+  if (COLUMNIST_BYLINE_PIPE_RE.test(titleWithoutPublisher)) {
+    return { reject: true, reason: 'columnist_byline' };
+  }
+
+  if (snippet.length < MIN_RSS_BODY_CHARS) {
+    return { reject: true, reason: 'short_description' };
+  }
+
+  return { reject: false, reason: 'ok' };
+}
+
+/**
+ * Builds a single cohesive 2-3 sentence factual English brief directly from the RSS
+ * description/body (never copying clickbait headline phrasing into the content block).
+ */
+function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 3 } = {}) {
   const headline = cleanHeadlineForTranslation(String(rawTitle || '').replace(/\s+/g, ' ').trim())
     .replace(/[.…]+$/, '')
     .trim();
@@ -515,12 +552,12 @@ function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 4
   }
 
   let lines = expanded.slice(0, maxSentences);
-  if (lines.length === 0 && headline) {
-    lines = [/[.!?]$/.test(headline) ? headline : `${headline}.`];
+  if (lines.length === 0 && cleanSnippet) {
+    lines = [/[.!?]$/.test(cleanSnippet) ? cleanSnippet : `${cleanSnippet}.`];
   }
 
-  const enSummary = lines.join(' ');
-  return { headline, lines, enSummary };
+  const enBody = lines.join(' ');
+  return { headline, lines, enBody, enSummary: enBody };
 }
 
 function formatHumanUtcDate(utcIso) {
@@ -823,6 +860,7 @@ function buildFootballDataBrief(match, competition) {
   }
 
   const finalLines = lines.slice(0, 3);
+  const enBody = finalLines.join(' ');
   const canonicalIdUrl = `football-data://${compCode}/${match.id || `${isoDay}-${home}-${away}`}`;
   return {
     articleId: buildArticleId(canonicalIdUrl),
@@ -832,8 +870,8 @@ function buildFootballDataBrief(match, competition) {
     url: FOOTBALL_DATA_SITE_URL,
     publishedAt: validPubDate,
     enTitle,
-    enSummary: finalLines.join(' '),
-    summaryHeadline: enTitle,
+    enBody,
+    enSummary: enBody,
     summaryLines: finalLines,
   };
 }
@@ -933,12 +971,16 @@ function parseRssXml(xmlString, feedMeta) {
     if (!enTitle || !url) continue;
     if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) continue;
 
+    // Upfront clickbait / opinion / non-news / thin-body filter (runs BEFORE LLM calls)
+    const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
+    if (editorialCheck.reject) continue;
+
     const articleId = buildArticleId(url);
     if (seenIds.has(articleId)) continue;
     seenIds.add(articleId);
 
     const publishedAt = parsePubDate(rawDate);
-    const summarized = summarizeEnglishForTranslation(enTitle, enSnippet, { maxSentences: 4 });
+    const summarized = summarizeEnglishForTranslation(enTitle, enSnippet, { maxSentences: 3 });
 
     items.push({
       articleId,
@@ -948,8 +990,8 @@ function parseRssXml(xmlString, feedMeta) {
       url,
       publishedAt,
       enTitle: summarized.headline || enTitle,
-      enSummary: summarized.enSummary,
-      summaryHeadline: summarized.headline || enTitle,
+      enBody: summarized.enBody,
+      enSummary: summarized.enBody,
       summaryLines: summarized.lines,
     });
   }
@@ -964,7 +1006,7 @@ async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_
     const res = await fetchImpl(feedMeta.url, {
       method: 'GET',
       headers: {
-        'User-Agent': 'LEON-Football/2.1 (+https://tigrigna-heritage-hub.web.app/sports)',
+        'User-Agent': 'LEON-Football/2.1 (+https://leonfootball.web.app)',
         Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
       },
       signal: controller.signal,
@@ -1033,17 +1075,17 @@ function checkScoreGuard(sourceEn, tiText) {
 }
 
 /**
- * Translates headline + 3-4 NEWS sentences (or 2-3 MATCH sentences with strict anti-invention
- * rule) via `full100_sft_v4`, with at most 1 non-blocking score-mismatch retry. Always publishes.
+ * Translates a single cohesive 2-3 sentence football content block (`tiBody` / `tiSummary`)
+ * via `full100_sft_v4` — NO separate clickbait headline translation call.
+ * Uses strict anti-invention instructions for MATCH briefs and at most 1 non-blocking
+ * retry ONLY when scores/digits mismatch. Always publishes.
  */
 async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
   const isMatch = item.type === 'MATCH';
-  const maxLines = isMatch ? 3 : 4;
   const summaryLines =
     Array.isArray(item.summaryLines) && item.summaryLines.length > 0
-      ? item.summaryLines.slice(0, maxLines)
-      : summarizeEnglishForTranslation(item.enTitle, item.enSummary || item.enTitle, { maxSentences: maxLines }).lines;
-  const srcHeadline = item.summaryHeadline || item.enTitle;
+      ? item.summaryLines.slice(0, 3)
+      : summarizeEnglishForTranslation(item.enTitle, item.enBody || item.enSummary || item.enTitle, { maxSentences: 3 }).lines;
   const systemPrompt = isMatch ? MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT : NEWS_TRANSLATOR_SYSTEM_PROMPT;
 
   let servedModel = modelTag;
@@ -1064,45 +1106,8 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   };
 
   let retryTriggered = false;
-
-  // 1. Headline translation + Ge'ez & score guard
-  const preparedHead = cleanHeadlineForTranslation(srcHeadline);
-  const headInstruction = isMatch
-    ? `Translate this football match headline into natural Eritrean Tigrigna without inventing any stadium, scorer, or unstated fact:\n\n${preparedHead}`
-    : `Translate this football headline into natural Eritrean Tigrigna:\n\n${preparedHead}`;
-  let finalHeadline = (await callTranslate(headInstruction, 140)).replace(/።+$/, '').trim();
-
-  if (!hasSufficientGeez(finalHeadline)) {
-    const geezHead = (
-      await callTranslate(`Translate this English football headline into Tigrigna only. Output only Ge'ez script.\n\n${preparedHead}`, 140)
-    )
-      .replace(/።+$/, '')
-      .trim();
-    if (hasSufficientGeez(geezHead)) {
-      finalHeadline = geezHead;
-    }
-  }
-
-  if (finalHeadline) {
-    const hg = checkScoreGuard(srcHeadline, finalHeadline);
-    if (hg.needsRetry) {
-      retryTriggered = true;
-      const rHead = (
-        await callTranslate(
-          `Translate this football headline accurately into Tigrigna, keeping every score and number exact and inventing nothing:\n\n${srcHeadline}`,
-          140
-        )
-      )
-        .replace(/።+$/, '')
-        .trim();
-      if (rHead && hasSufficientGeez(rHead) && checkScoreGuard(srcHeadline, rHead).mismatchCount < hg.mismatchCount) {
-        finalHeadline = rHead;
-      }
-    }
-  }
-
-  // 2. Sentence-by-sentence body translation (3-4 sentences for NEWS, 2-3 for MATCH)
   const finalLines = [];
+
   for (const srcLine of summaryLines) {
     const lineInstruction = isMatch
       ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
@@ -1122,16 +1127,14 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     if (best) finalLines.push(best);
   }
 
-  if (!finalHeadline && finalLines.length > 0) {
-    const fb = finalLines[0].replace(/።$/, '').trim();
-    finalHeadline = fb.length > 100 ? `${fb.slice(0, 97).trim()}…` : fb;
-  }
+  const tiBody = finalLines.join(' ').trim();
+  const enBody = summaryLines.join(' ').trim();
 
   return {
-    tiTitle: finalHeadline,
-    tiSummary: finalLines.join(' ').trim(),
-    enTitle: srcHeadline,
-    enSummary: summaryLines.join(' ').trim(),
+    tiBody,
+    tiSummary: tiBody,
+    enBody,
+    enSummary: enBody,
     retryTriggered,
     modelTag: servedModel,
   };
@@ -1272,8 +1275,9 @@ async function runSportsFeedSync({
       tag: item.tag,
       src: item.src,
       publishedAt: publishedTs,
+      enBody: item.enBody || item.enSummary,
+      enSummary: item.enBody || item.enSummary,
       enTitle: item.enTitle,
-      enSummary: item.enSummary,
       url: normalizeAttributionUrl(item.url, item.type === 'MATCH'),
       modelTag,
     };
@@ -1291,9 +1295,9 @@ async function runSportsFeedSync({
         await docRef.set(
           {
             ...compactBase,
-            tiTitle: tr.tiTitle,
+            tiBody: tr.tiBody,
             tiSummary: tr.tiSummary,
-            enTitle: tr.enTitle,
+            enBody: tr.enBody,
             enSummary: tr.enSummary,
             translationStatus: 'done',
             modelTag: tr.modelTag,
@@ -1326,7 +1330,7 @@ async function runSportsFeedSync({
       await docRef.set(
         {
           ...compactBase,
-          tiTitle: '',
+          tiBody: '',
           tiSummary: '',
           translationStatus: 'pending',
         },
@@ -1363,16 +1367,23 @@ function serializeArticleDoc(id, data) {
     return String(val);
   };
   const type = data.type || (data.sourceType === 'football-data' ? 'MATCH' : 'NEWS');
+  const tiBody =
+    data.tiBody ||
+    data.tiSummary ||
+    (Array.isArray(data.tiBrief) ? data.tiBrief.join(' ') : '') ||
+    data.tiTitle ||
+    '';
+  const enBody = data.enBody || data.enSummary || data.enSnippet || data.enTitle || '';
   return {
     id: data.articleId || id,
     type,
     tag: data.tag || 'NEWS',
     src: data.src || data.sourceName || '',
     publishedAt: toIso(data.publishedAt),
-    tiTitle: data.tiTitle || '',
-    tiSummary: data.tiSummary || (Array.isArray(data.tiBrief) ? data.tiBrief.join(' ') : ''),
-    enTitle: data.enTitle || '',
-    enSummary: data.enSummary || data.enSnippet || '',
+    tiBody,
+    tiSummary: tiBody,
+    enBody,
+    enSummary: enBody,
     url: normalizeAttributionUrl(data.url || data.sourceUrl || '', type === 'MATCH'),
     translationStatus: data.translationStatus || 'pending',
     modelTag: data.modelTag || '',
@@ -1382,6 +1393,7 @@ function serializeArticleDoc(id, data) {
 module.exports = {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
+  MIN_RSS_BODY_CHARS,
   FOOTBALL_DATA_SITE_URL,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
@@ -1404,6 +1416,7 @@ module.exports = {
   scrubRssSnippetBylines,
   titleWordSet,
   titleJaccardOverlap,
+  isEditorialClickbaitOrFluff,
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
   fetchScoreboardSnapshot,

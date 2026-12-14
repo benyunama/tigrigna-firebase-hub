@@ -293,10 +293,8 @@ async function main() {
       const t = doc.type || 'NEWS';
       byType[t] = (byType[t] || 0) + 1;
       console.log(`\n[${idx}] [${t}] [${doc.tag || 'NEWS'}] ${doc.src || ''} | status=${doc.translationStatus}`);
-      console.log(`  EN_TITLE:   ${doc.enTitle}`);
-      if (doc.enSummary) console.log(`  EN_SUMMARY: ${doc.enSummary}`);
-      if (doc.tiTitle) console.log(`  TI_TITLE:   ${doc.tiTitle}`);
-      if (doc.tiSummary) console.log(`  TI_SUMMARY: ${doc.tiSummary}`);
+      if (doc.enBody || doc.enSummary) console.log(`  EN_BODY: ${doc.enBody || doc.enSummary}`);
+      if (doc.tiBody || doc.tiSummary) console.log(`  TI_BODY: ${doc.tiBody || doc.tiSummary}`);
     }
     console.log('\nTYPE_BREAKDOWN:', JSON.stringify(byType));
   }
