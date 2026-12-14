@@ -104,10 +104,14 @@ async function main() {
   assert.equal(parsedOpml[1].tag, 'GDN');
 
   const loadedFeeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
-  assert.ok(loadedFeeds.length >= 6);
+  assert.equal(loadedFeeds.length, 32, `Expected all 32 verified Feedly football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
+  const loadedTags = new Set(loadedFeeds.map((f) => f.tag));
+  for (const expectedTag of ['BBC', 'GDN', 'ESPN', 'SKY', 'UEFA', '101G', 'F365', '442', 'FOOTY', 'SPIEL', 'ITA', 'TMKT']) {
+    assert.ok(loadedTags.has(expectedTag), `Missing expected Feedly tag ${expectedTag}`);
+  }
   for (const f of [...DEFAULT_FOOTBALL_FEEDS, ...SPORTS_RSS_FEEDS, ...loadedFeeds]) {
     assert.equal(/cycling|athletics|nfl/i.test(`${f.id} ${f.url}`), false);
-    assert.ok(f.tag && f.tag.length >= 2 && f.tag.length <= 5);
+    assert.ok(f.tag && f.tag.length >= 2 && f.tag.length <= 5, `Tag out of 2-5 char range: ${f.tag}`);
   }
   assert.equal(deriveShortTag('Sky Sports Football', 'https://www.skysports.com/rss'), 'SKY');
   assert.ok(FOOTBALL_DATA_COMPETITIONS.some((c) => c.code === 'PL' && c.tag === 'PL'));
@@ -449,6 +453,27 @@ async function main() {
   assert.equal(newsDoc.tiBody, newsDoc.tiSummary);
 
   // 8. Legacy tiTitle-only doc fallback + offline GPU fallback + dedup helpers
+  // 8b. Fair per-source cap (max 3/source) & round-robin rotation in selectWireCandidates
+  const rrInput = [
+    { articleId: 'mail1', type: 'NEWS', tag: 'MAIL', enTitle: 'Arsenal sign striker from Spain', publishedAt: new Date('2026-12-14T12:00:00Z') },
+    { articleId: 'mail2', type: 'NEWS', tag: 'MAIL', enTitle: 'Chelsea confirm new captain', publishedAt: new Date('2026-12-14T11:55:00Z') },
+    { articleId: 'mail3', type: 'NEWS', tag: 'MAIL', enTitle: 'Liverpool defender returns to training', publishedAt: new Date('2026-12-14T11:50:00Z') },
+    { articleId: 'mail4', type: 'NEWS', tag: 'MAIL', enTitle: 'Tottenham open contract talks with midfielder', publishedAt: new Date('2026-12-14T11:45:00Z') },
+    { articleId: 'mail5', type: 'NEWS', tag: 'MAIL', enTitle: 'Everton plan stadium hospitality upgrade', publishedAt: new Date('2026-12-14T11:40:00Z') },
+    { articleId: 'bbc1', type: 'NEWS', tag: 'BBC', enTitle: 'Bayern Munich extend coach deal until 2029', publishedAt: new Date('2026-12-14T11:30:00Z') },
+    { articleId: 'bbc2', type: 'NEWS', tag: 'BBC', enTitle: 'Napoli top Serie A table after derby win', publishedAt: new Date('2026-12-14T11:20:00Z') },
+    { articleId: 'g101', type: 'NEWS', tag: '101G', enTitle: 'Barcelona teenager sets Champions League record', publishedAt: new Date('2026-12-14T11:10:00Z') },
+  ];
+  const rrOut = selectWireCandidates(rrInput, { maxPerSource: 3 });
+  const mailCount = rrOut.filter((x) => x.tag === 'MAIL').length;
+  assert.equal(mailCount, 3, 'High-volume source MAIL must be capped at 3 items per run');
+  // First 3 picks should rotate across all 3 distinct sources (MAIL, BBC, 101G) before MAIL repeats
+  assert.deepEqual(
+    rrOut.slice(0, 3).map((x) => x.tag),
+    ['MAIL', 'BBC', '101G'],
+    'Round-robin must give every active Feedly outlet a slot before repeating a source'
+  );
+
   assert.equal(checkScoreGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።').needsRetry, false);
   assert.ok(titleJaccardOverlap('Arsenal beat Chelsea 2-1 in Premier League', 'Arsenal beat Chelsea 2-1 in Premier League clash') >= 0.5);
   assert.equal(

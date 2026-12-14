@@ -43,9 +43,10 @@ const {
 
 const MAX_NEW_ARTICLES_PER_RUN = 25;
 const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
+const MAX_NEWS_PER_SOURCE_PER_RUN = 3;
 const MAX_SNIPPET_CHARS = 450;
 const MAX_BRIEF_CHARS = 400;
-const RSS_FETCH_TIMEOUT_MS = 10000;
+const RSS_FETCH_TIMEOUT_MS = 8000;
 const FOOTBALL_DATA_TIMEOUT_MS = 12000;
 const FOOTBALL_DATA_SITE_URL = 'https://www.football-data.org/';
 const DEFAULT_OPML_PATH = path.resolve(__dirname, '..', 'config', 'feeds.opml');
@@ -315,7 +316,12 @@ function decodeXmlEntities(str) {
 }
 
 function deriveShortTag(title, url) {
-  const hay = `${title || ''} ${url || ''}`.toLowerCase();
+  const cleanTitle = String(title || '').trim();
+  // Honor explicit compact 2-5 char uppercase OPML tags (e.g. BBC, 101G, F365, FOOTY, SPIEL)
+  if (/^[A-Z0-9]{2,5}$/.test(cleanTitle)) {
+    return cleanTitle;
+  }
+  const hay = `${cleanTitle} ${url || ''}`.toLowerCase();
   if (hay.includes('bbci.co.uk') || hay.includes('bbc')) return 'BBC';
   if (hay.includes('theguardian') || hay.includes('guardian')) return 'GDN';
   if (hay.includes('skysports') || hay.includes('sky sports')) return 'SKY';
@@ -324,16 +330,35 @@ function deriveShortTag(title, url) {
   if (hay.includes('france24') || hay.includes('france 24')) return 'F24';
   if (hay.includes('football-italia') || hay.includes('italia')) return 'ITA';
   if (hay.includes('transfermarkt')) return 'TMKT';
+  if (hay.includes('transfermarketweb')) return 'TMW';
   if (hay.includes('football365')) return 'F365';
+  if (hay.includes('101greatgoals')) return '101G';
+  if (hay.includes('footyheadlines')) return 'FOOTY';
+  if (hay.includes('telegraph')) return 'TEL';
   if (hay.includes('mirror')) return 'MIR';
+  if (hay.includes('metro.co.uk')) return 'METRO';
+  if (hay.includes('express.co.uk')) return 'EXP';
+  if (hay.includes('dailystar')) return 'STAR';
   if (hay.includes('standard.co.uk')) return 'STD';
   if (hay.includes('fourfourtwo')) return '442';
-  if (hay.includes('worldsoccer')) return 'WSOC';
+  if (hay.includes('worldsoccer.com')) return 'WSOC';
+  if (hay.includes('epltalk') || hay.includes('worldsoccertalk')) return 'WST';
+  if (hay.includes('caughtoffside')) return 'COFF';
+  if (hay.includes('soccerlens') || hay.includes('sportslens')) return 'SLENS';
+  if (hay.includes('eplindex')) return 'EPLI';
+  if (hay.includes('fantasyfootballscout')) return 'FFS';
+  if (hay.includes('wsc.co.uk')) return 'WSC';
+  if (hay.includes('thesetpieces')) return 'SETPC';
+  if (hay.includes('backpagefootball')) return 'BPF';
+  if (hay.includes('spielverlagerung')) return 'SPIEL';
+  if (hay.includes('thisisanfield')) return 'ANF';
+  if (hay.includes('therepublikofmancunia')) return 'ROM';
+  if (hay.includes('twtd.co.uk')) return 'TWTD';
   if (hay.includes('dailymail')) return 'MAIL';
-  const letters = String(title || '')
+  const letters = cleanTitle
     .replace(/[^a-zA-Z0-9]/g, '')
     .toUpperCase()
-    .slice(0, 4);
+    .slice(0, 5);
   return letters || 'NEWS';
 }
 
@@ -1052,23 +1077,60 @@ async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_
 }
 
 /**
- * Interleaves `MATCH` (`football-data`) and `NEWS` (RSS) items newest-first while
- * deduplicating near-identical headlines (>= 50% word overlap).
+ * Fair round-robin candidate selector with per-source cap (`maxPerSource = 3` default):
+ *   - Groups NEWS items by source (`tag`/`src`), sorts each source newest-first, and rotates
+ *     1 item per source per round so high-volume outlets cannot crowd out smaller Feedly feeds.
+ *   - Interleaves structured `MATCH` items with round-robin `NEWS` items while deduplicating
+ *     near-identical stories (`titleJaccardOverlap >= 0.50`) across all sources.
  */
-function selectWireCandidates(items, { jaccardThreshold = 0.5 } = {}) {
+function selectWireCandidates(items, { jaccardThreshold = 0.5, maxPerSource = MAX_NEWS_PER_SOURCE_PER_RUN } = {}) {
   const matches = [];
-  const news = [];
+  const newsBySource = new Map();
+
   for (const it of items) {
-    if (it.type === 'MATCH') matches.push(it);
-    else news.push(it);
+    if (it.type === 'MATCH') {
+      matches.push(it);
+    } else {
+      const srcKey = String(it.tag || it.src || 'NEWS').toUpperCase();
+      if (!newsBySource.has(srcKey)) newsBySource.set(srcKey, []);
+      newsBySource.get(srcKey).push(it);
+    }
   }
+
   const byNewest = (a, b) => b.publishedAt.getTime() - a.publishedAt.getTime();
   matches.sort(byNewest);
-  news.sort(byNewest);
+
+  const sourceQueues = [];
+  for (const [srcKey, list] of newsBySource.entries()) {
+    list.sort(byNewest);
+    sourceQueues.push({ srcKey, list, idx: 0, taken: 0, newestMs: list[0] ? list[0].publishedAt.getTime() : 0 });
+  }
+  sourceQueues.sort((a, b) => b.newestMs - a.newestMs);
 
   const selected = [];
   const isDup = (cand) => selected.some((k) => titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold);
 
+  // Build fair round-robin NEWS stream capped at `maxPerSource` per outlet
+  const fairNews = [];
+  let roundProgressed = true;
+  while (roundProgressed) {
+    roundProgressed = false;
+    for (const q of sourceQueues) {
+      if (q.taken >= maxPerSource) continue;
+      while (q.idx < q.list.length) {
+        const cand = q.list[q.idx++];
+        const dupInNews = fairNews.some((k) => titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold);
+        if (!dupInNews) {
+          fairNews.push(cand);
+          q.taken++;
+          roundProgressed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // Interleave MATCH and fair round-robin NEWS items cleanly (1 MATCH : 2 NEWS ratio so Feedly shines)
   let mi = 0;
   let ni = 0;
   const take = (arr, isMatch) => {
@@ -1086,7 +1148,8 @@ function selectWireCandidates(items, { jaccardThreshold = 0.5 } = {}) {
   while (progressed) {
     progressed = false;
     if (take(matches, true)) progressed = true;
-    if (take(news, false)) progressed = true;
+    if (take(fairNews, false)) progressed = true;
+    if (take(fairNews, false)) progressed = true;
   }
   return selected;
 }
@@ -1572,6 +1635,7 @@ function serializeArticleDoc(id, data) {
 module.exports = {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
+  MAX_NEWS_PER_SOURCE_PER_RUN,
   MAX_SNIPPET_CHARS,
   MAX_BRIEF_CHARS,
   MIN_RSS_BODY_CHARS,
