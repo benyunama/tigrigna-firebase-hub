@@ -404,6 +404,7 @@ async function main() {
     db: offlineDb,
     env: { LLM_ENDPOINT_URL: 'https://sleeping.modal.run', LLM_API_KEY: 'tok' },
     feeds: [{ id: 'f24', tag: 'F24', sourceName: 'France 24 Football', footballOnly: true, url: 'https://www.france24.com/en/sport/rss' }],
+    sleepImpl: async () => {},
     fetchImpl: async () => ({ ok: true, status: 200, text: async () => sampleFootballRss }),
     callUpstream: async () => {
       const err = new Error('GPU sleeping');
@@ -414,7 +415,7 @@ async function main() {
   });
   assert.equal(offlineRun.created, 1);
   assert.equal(offlineRun.pending, 1);
-  assert.equal(offlineRun.gpuOffline, true);
+  assert.equal(offlineRun.translated, 0);
 
   console.log('ALL LEON FOOTBALL single-block & editorial-filter unit checks PASSED (8/8).');
 }

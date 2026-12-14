@@ -27,7 +27,7 @@ const {
 } = require(path.join(FUNCTIONS_DIR, 'sports-feed'));
 
 const COLD_START_WARMUP_TIMEOUT_MS = 150000;
-const DEFAULT_CLI_LLM_TIMEOUT_MS = '90000';
+const DEFAULT_CLI_LLM_TIMEOUT_MS = '120000';
 
 function parseArgs(argv) {
   let maxArticles = MAX_NEW_ARTICLES_PER_RUN;

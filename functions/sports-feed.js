@@ -730,7 +730,7 @@ async function fetchScoreboardSnapshot({
     fixtures: fixtures.slice(0, 60),
   };
 
-  return { ok: true, snapshot, errors, requestsMade };
+  return { ok: true, snapshot, rawResults, rawFixtures, errors, requestsMade };
 }
 
 async function syncScoreboardSnapshot({
@@ -775,6 +775,8 @@ async function syncScoreboardSnapshot({
     bytes,
     errors: res.errors,
     snapshot: res.snapshot,
+    rawResults: res.rawResults || [],
+    rawFixtures: res.rawFixtures || [],
   };
 }
 
@@ -1178,8 +1180,9 @@ async function runSportsFeedSync({
   const feedErrors = [];
   const fdApiKey = String(env.FOOTBALL_DATA_API_KEY || '').trim();
 
-  // 1. $0 GPU Results & Fixtures Scoreboard Snapshot
+  // 1. $0 GPU Results & Fixtures Scoreboard Snapshot (2 fast API calls — no 60s rate-limit sleep!)
   let scoreboardSummary = { written: false, resultsCount: 0, fixturesCount: 0, bytes: 0 };
+  let matchFetched = 0;
   if (fdApiKey) {
     const sbRes = await syncScoreboardSnapshot({
       db,
@@ -1199,21 +1202,54 @@ async function runSportsFeedSync({
     if (Array.isArray(sbRes.errors) && sbRes.errors.length > 0) {
       feedErrors.push(...sbRes.errors);
     }
-  }
 
-  // 2. Structured football-data.org v4 match briefs
-  let matchFetched = 0;
-  if (fdApiKey) {
-    const fdRes = await fetchFootballDataItems({
-      apiKey: fdApiKey,
-      competitions,
-      fetchImpl,
-      sleepImpl,
-      logger,
-    });
-    matchFetched = fdRes.items.length;
-    allFetched.push(...fdRes.items);
-    feedErrors.push(...fdRes.errors);
+    // 2. Build MATCH briefs directly from scoreboard matches (saves 10 API calls & keeps GPU warm!)
+    const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
+    const perCompFin = new Map();
+    const perCompFix = new Map();
+    const derivedMatches = [];
+
+    for (const m of [...(sbRes.rawResults || [])].reverse()) {
+      const code = String(m?.competition?.code || '').toUpperCase();
+      const comp = compByCode.get(code);
+      if (!comp) continue;
+      const cnt = perCompFin.get(code) || 0;
+      if (cnt >= 2) continue;
+      const brief = buildFootballDataBrief(m, comp);
+      if (brief) {
+        derivedMatches.push(brief);
+        perCompFin.set(code, cnt + 1);
+      }
+    }
+    for (const m of sbRes.rawFixtures || []) {
+      const code = String(m?.competition?.code || '').toUpperCase();
+      const comp = compByCode.get(code);
+      if (!comp) continue;
+      const cnt = perCompFix.get(code) || 0;
+      if (cnt >= 1) continue;
+      const brief = buildFootballDataBrief(m, comp);
+      if (brief) {
+        derivedMatches.push(brief);
+        perCompFix.set(code, cnt + 1);
+      }
+    }
+
+    if (derivedMatches.length > 0) {
+      matchFetched = derivedMatches.length;
+      allFetched.push(...derivedMatches);
+    } else {
+      // Fallback to competition endpoint only if scoreboard returned no covered matches
+      const fdRes = await fetchFootballDataItems({
+        apiKey: fdApiKey,
+        competitions,
+        fetchImpl,
+        sleepImpl,
+        logger,
+      });
+      matchFetched = fdRes.items.length;
+      allFetched.push(...fdRes.items);
+      feedErrors.push(...fdRes.errors);
+    }
   }
 
   // 3. OPML / Football RSS wire
@@ -1264,6 +1300,7 @@ async function runSportsFeedSync({
   let translated = 0;
   let retried = 0;
   let pending = 0;
+  let consecutiveGpuErrors = 0;
   let gpuOffline = !completionsUrl;
 
   for (const entry of toProcess) {
@@ -1283,15 +1320,37 @@ async function runSportsFeedSync({
     };
 
     if (!gpuOffline && completionsUrl) {
-      try {
-        const tr = await translateWireItem(item, {
-          completionsUrl,
-          apiKey,
-          modelTag,
-          timeoutMs,
-          ...(callUpstream ? { callUpstream } : {}),
-        });
+      let lastErr = null;
+      let tr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          tr = await translateWireItem(item, {
+            completionsUrl,
+            apiKey,
+            modelTag,
+            timeoutMs,
+            ...(callUpstream ? { callUpstream } : {}),
+          });
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0 && isGpuUnavailableError(err)) {
+            if (logger?.warn) {
+              logger.warn('Transient GPU error; retrying item once after 4s backoff', {
+                articleId: item.articleId,
+                error: err?.message || String(err),
+              });
+            }
+            await sleepImpl(4000);
+          } else {
+            break;
+          }
+        }
+      }
 
+      if (tr && tr.tiBody && hasSufficientGeez(tr.tiBody)) {
+        consecutiveGpuErrors = 0;
         await docRef.set(
           {
             ...compactBase,
@@ -1308,19 +1367,26 @@ async function runSportsFeedSync({
         translated++;
         if (tr.retryTriggered) retried++;
         continue;
-      } catch (err) {
-        if (isGpuUnavailableError(err)) {
-          gpuOffline = true;
+      }
+
+      if (lastErr) {
+        if (isGpuUnavailableError(lastErr)) {
+          consecutiveGpuErrors++;
+          if (consecutiveGpuErrors >= 3) {
+            gpuOffline = true;
+          }
           if (logger?.warn) {
-            logger.warn('GPU offline during sync; saving remaining wire items as pending', {
+            logger.warn('GPU error during sync item', {
               articleId: item.articleId,
-              error: err?.message || String(err),
+              consecutiveGpuErrors,
+              gpuOffline,
+              error: lastErr?.message || String(lastErr),
             });
           }
         } else if (logger?.error) {
           logger.error('Translation error for wire item', {
             articleId: item.articleId,
-            error: err?.message || String(err),
+            error: lastErr?.message || String(lastErr),
           });
         }
       }

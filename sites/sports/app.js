@@ -5,7 +5,7 @@
   const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v4';
+  const CACHE_KEY = 'leon_fb_v41';
   const CACHE_TTL = 300000;
 
   const LEAGUES = {
@@ -324,13 +324,24 @@
       '<tbody>' + rows + '</tbody></table></div>';
   }
 
+  function hasGeez(str) {
+    return /[\u1200-\u135A]/.test(String(str || ''));
+  }
+
   function renderArticles() {
     $('lgBar').classList.add('hide');
-    const list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
+    let list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
+    // In TI mode, strictly show only translated Tigrigna items (never leak untranslated English pending docs)
+    if (S.lang === 'ti') {
+      list = list.filter((x) => hasGeez(x.tiBody));
+    }
     $('meta').textContent = list.length + ' ITEMS';
 
     if (!list.length) {
-      $('wire').innerHTML = '<div class="empty">NO ARTICLES IN THIS VIEW</div>';
+      $('wire').innerHTML =
+        S.lang === 'ti'
+          ? '<div class="empty">ዜናታት ብትግርኛ ይዳለዉ ኣለዉ… (Switch to EN or refresh shortly)</div>'
+          : '<div class="empty">NO ARTICLES IN THIS VIEW</div>';
       return;
     }
 
