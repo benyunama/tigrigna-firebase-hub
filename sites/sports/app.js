@@ -199,7 +199,7 @@
     if (S.lang !== 'ti') return name;
     const norm = String(name || '')
       .toLowerCase()
-      .replace(/\b(?:fc|cf|sc|ac|afc|bc|sv|tsg|vfb|vfl|1\.)\b/g, ' ')
+      .replace(/\b(?:fc|cf|sc|ac|afc|bc|sv|tsg|vfb|vfl|sl|1\.)\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     return CLUBS[norm] || CLUBS[String(name || '').toLowerCase()] || name;
@@ -394,55 +394,79 @@
     $('updAt').textContent = hhmm(ts || new Date().toISOString());
   }
 
+  function fetchJson(url, ms) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), ms || 12000) : null;
+    return fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      .then((r) => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+  }
+
+  function readCache() {
+    try {
+      const raw = localStorage.getItem(CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeCache(ts) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ ts, items: S.items, scoreboard: S.scoreboard }));
+    } catch (_) {}
+  }
+
   async function loadAll(bypass) {
     const btn = $('btnRef');
     btn.disabled = true;
 
-    if (!bypass) {
-      try {
-        const raw = sessionStorage.getItem(CACHE_KEY);
-        if (raw) {
-          const c = JSON.parse(raw);
-          if (c && Array.isArray(c.items) && Date.now() - c.ts < CACHE_TTL) {
-            S.items = c.items;
-            if (c.scoreboard) S.scoreboard = c.scoreboard;
-            setUpdated(new Date(c.ts).toISOString());
-            render();
-            btn.disabled = false;
-            return;
-          }
+    const cached = readCache();
+    if (cached && Array.isArray(cached.items) && cached.items.length) {
+      S.items = cached.items;
+      if (cached.scoreboard) S.scoreboard = cached.scoreboard;
+      setUpdated(new Date(cached.ts).toISOString());
+      render();
+      if (!bypass && Date.now() - cached.ts < CACHE_TTL) {
+        btn.disabled = false;
+        return;
+      }
+    } else {
+      $('meta').textContent = 'SYNCING...';
+    }
+
+    const artPromise = fetchJson(ARTICLES_API, 12000)
+      .then((data) => {
+        const docs = Array.isArray(data.documents) ? data.documents : [];
+        const parsed = docs.map(decodeDoc).filter(Boolean);
+        S.items = parsed.length ? parsed : FALLBACK_ARTICLES;
+        const now = Date.now();
+        setUpdated(new Date(now).toISOString());
+        writeCache(now);
+        render();
+      })
+      .catch(() => {
+        if (!S.items.length) S.items = FALLBACK_ARTICLES;
+        setUpdated();
+        render();
+      });
+
+    const sbPromise = fetchJson(SCOREBOARD_API, 12000)
+      .then((data) => {
+        if (data) {
+          S.scoreboard = decodeScoreboard(data);
+          writeCache(Date.now());
+          if (S.filter === 'RESULTS' || S.filter === 'FIXTURES') render();
         }
-      } catch (_) {}
-    }
+      })
+      .catch(() => {});
 
-    $('meta').textContent = 'SYNCING...';
-    const [artRes, sbRes] = await Promise.allSettled([
-      fetch(ARTICLES_API, { cache: 'no-store' }).then((r) => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      }),
-      fetch(SCOREBOARD_API, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
-    ]);
-
-    if (artRes.status === 'fulfilled') {
-      const docs = Array.isArray(artRes.value.documents) ? artRes.value.documents : [];
-      const parsed = docs.map(decodeDoc).filter(Boolean);
-      S.items = parsed.length ? parsed : FALLBACK_ARTICLES;
-    } else if (!S.items.length) {
-      S.items = FALLBACK_ARTICLES;
-    }
-
-    if (sbRes.status === 'fulfilled' && sbRes.value) {
-      S.scoreboard = decodeScoreboard(sbRes.value);
-    }
-
-    const now = Date.now();
-    setUpdated(new Date(now).toISOString());
-    try {
-      sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: now, items: S.items, scoreboard: S.scoreboard }));
-    } catch (_) {}
-
-    render();
+    await Promise.allSettled([artPromise, sbPromise]);
     btn.disabled = false;
   }
 
