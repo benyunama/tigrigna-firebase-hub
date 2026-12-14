@@ -213,6 +213,24 @@ rules_version = '2';
 //     - write (create / update / delete): strictly denied for all clients
 //       (populated and updated exclusively via Admin SDK / sync CLI)
 //
+// Collection: apps/sports/polls/{matchId}
+//   Path Constraints:
+//     - matchId: string matching ^[0-9A-Za-z_-]{1,32}$ (e.g., football-data
+//       match IDs such as '537912')
+//   Fields (all 3 required; exact allowlist; NO strings, NO arbitrary fields, NO PII):
+//     - home: int (required, 0..1 on create, 0..1000000 on update) - home win votes
+//     - draw: int (required, 0..1 on create, 0..1000000 on update) - draw votes
+//     - away: int (required, 0..1 on create, 0..1000000 on update) - away win votes
+//   Access Pattern:
+//     - get: public for valid matchId (single-match poll lookup)
+//     - list: strictly denied (prevents unbounded collection enumeration)
+//     - create: public (zero-login LEON Football predictor) ONLY when matchId is
+//       valid, exact 3 integer fields are present in 0..1, and home + draw + away == 1
+//     - update: public ONLY when matchId is valid, exact 3 integer fields remain
+//       in 0..1000000, affectedKeys().size() == 1, and exactly one counter
+//       increments by +1 while the other two remain unchanged
+//     - delete: strictly denied for all clients
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -332,6 +350,12 @@ service cloud.firestore {
       return value is int &&
              value >= minVal &&
              value <= maxVal;
+    }
+
+    // Validate LEON Football Match-of-the-Day poll document ID (1..32 chars, numeric/slug)
+    function isValidPollMatchId(matchId) {
+      return matchId is string &&
+             matchId.matches('^[0-9A-Za-z_-]{1,32}$');
     }
 
     // ===============================================================
@@ -557,6 +581,41 @@ service cloud.firestore {
              data.updatedAt == request.time;
     }
 
+    // Base domain validator for Match-of-the-Day poll documents (exact 3 bounded int counters)
+    function isValidSportsPoll(data) {
+      return hasExactFields(data, ['home', 'draw', 'away']) &&
+             isValidIntInRange(data.home, 0, 1000000) &&
+             isValidIntInRange(data.draw, 0, 1000000) &&
+             isValidIntInRange(data.away, 0, 1000000);
+    }
+
+    // First vote on a match: exact 3 int fields in 0..1 with sum == 1
+    function isValidSportsPollCreate(data) {
+      return isValidSportsPoll(data) &&
+             isValidIntInRange(data.home, 0, 1) &&
+             isValidIntInRange(data.draw, 0, 1) &&
+             isValidIntInRange(data.away, 0, 1) &&
+             (data.home + data.draw + data.away) == 1;
+    }
+
+    // Subsequent votes: exactly one field changes and increments by +1; others unchanged
+    function isValidSportsPollUpdate(newData, oldData) {
+      return isValidSportsPoll(newData) &&
+             isValidSportsPoll(oldData) &&
+             newData.diff(oldData).affectedKeys().size() == 1 &&
+             (
+               (newData.home == oldData.home + 1 &&
+                newData.draw == oldData.draw &&
+                newData.away == oldData.away) ||
+               (newData.draw == oldData.draw + 1 &&
+                newData.home == oldData.home &&
+                newData.away == oldData.away) ||
+               (newData.away == oldData.away + 1 &&
+                newData.home == oldData.home &&
+                newData.draw == oldData.draw)
+             );
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -724,6 +783,23 @@ service cloud.firestore {
       allow read: if true;
       // Writes are strictly Admin SDK / sync CLI only
       allow write: if false;
+    }
+
+    match /apps/sports/polls/{matchId} {
+      // Public single-match poll lookup (no unbounded collection listing)
+      allow get: if isValidPollMatchId(matchId);
+      allow list: if false;
+
+      // Public zero-login first vote: exact 3 int counters (0..1) summing to 1
+      allow create: if isValidPollMatchId(matchId) &&
+                       isValidSportsPollCreate(request.resource.data);
+
+      // Public subsequent vote: exact 3 int counters (0..1000000), single +1 increment
+      allow update: if isValidPollMatchId(matchId) &&
+                       isValidSportsPollUpdate(request.resource.data, resource.data);
+
+      // Strictly forbid client deletion
+      allow delete: if false;
     }
 
     // ===============================================================

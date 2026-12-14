@@ -6,10 +6,15 @@
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const TABLES_API = BASE + '/scoreboard/tables';
   const FPL_API = BASE + '/scoreboard/fpl_pl';
+  const POLLS_API = BASE + '/polls';
+  const COMMIT_API = 'https://firestore.googleapis.com/v1/projects/tigrigna-heritage-hub/databases/(default)/documents:commit';
+  const POLL_DOC_PREFIX = 'projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports/polls/';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v51';
-  const TABLES_CACHE_KEY = 'leon_tbl_v51';
-  const FPL_CACHE_KEY = 'leon_fpl_v51';
+  const CACHE_KEY = 'leon_fb_v52';
+  const TABLES_CACHE_KEY = 'leon_tbl_v52';
+  const FPL_CACHE_KEY = 'leon_fpl_v52';
+  const PRED_STORE_KEY = 'leon_pred_v1';
+  const QUIZ_STORE_KEY = 'leon_quiz_v1';
   const SITE_URL = 'https://leonfootball.web.app';
   const CACHE_TTL = 300000;
   const FPL_CACHE_TTL = 600000;
@@ -102,8 +107,93 @@
     fpl: null,
     fplLoading: false,
     glossOpen: false,
+    quizOpen: null,
+    polls: {},
+    pollBusy: {},
     itemLang: {},
   };
+
+  const BIG_CLUB_RE = /\b(?:arsenal|liverpool|man(?:chester)?\s*(?:city|united|utd)|chelsea|tottenham|spurs|newcastle|aston villa|real madrid|barcelona|bayern|psg|paris|inter|milan|juventus|atletico)\b/i;
+
+  const VOCAB_QUIZ = [
+    {
+      ti: 'ኣብ ኩዕሶ እግሪ "Offside" ብትግርኛ እንታይ ማለት እዩ?',
+      en: 'What is the Tigrigna term for "Offside" in football?',
+      optsTi: ['ኦፍሳይድ (ካብ ጸወታ ወጻኢ)', 'ቅጽዓት ፍጹም', 'ሓገዝ ሸቶ', 'ምውራድ ሊግ'],
+      optsEn: ['Attacker beyond second-last defender', 'Direct penalty kick', 'Goal assist pass', 'League relegation'],
+      ans: 0,
+    },
+    {
+      ti: 'ሓላው ልዳት ወይ ተኸላኻሊ ሸቶ ከይተመዝገቦ ጸወታ ምውዳእ እንታይ ይበሃል?',
+      en: 'What is finishing a match without conceding a goal called?',
+      optsTi: ['ሸቶ ዘይተመዝገቦ (Clean Sheet)', 'ሃት-ትሪክ (Hat-trick)', 'ብልቓሕ (Loan)', 'ኦፍሳይድ (Offside)'],
+      optsEn: ['Clean Sheet', 'Hat-trick', 'Loan', 'Offside'],
+      ans: 0,
+    },
+    {
+      ti: 'ኣብ ትንተና ኩዕሶ እግሪ "xG" እንታይ የመልክት?',
+      en: 'What does "xG" measure in football analytics?',
+      optsTi: ['ዝተጸበየ ሸቶ (Expected Goals)', 'ጠቕላላ ፍጥነት ተጻዋታይ', 'ብዝሒ ብጫ ካርድ', 'ተወሳኺ ግዜ'],
+      optsEn: ['Expected Goals from shot quality', 'Total player sprint speed', 'Yellow cards received', 'Added stoppage time'],
+      ans: 0,
+    },
+    {
+      ti: 'ጋንታ ኣብ መወዳእታ ዓመት ካብ ላዕለዋይ ሊግ ናብ ታሕተዋይ ሊግ ምውራድ እንታይ ይበሃል?',
+      en: 'What is dropping to a lower division at season end called?',
+      optsTi: ['ምውራድ ሊግ (Relegation)', 'ብልቓሕ (Loan)', 'ቅጽዓት ፍጹም (Penalty)', 'ፍልልይ ሸቶ (GD)'],
+      optsEn: ['Relegation', 'Loan', 'Penalty', 'Goal Difference'],
+      ans: 0,
+    },
+    {
+      ti: 'ኣብ መወዳእታ እብረ ብሰንኪ መጉዳእትን ምቕያርን ዝውሰኽ ደቓይቕ እንታይ ይበሃል?',
+      en: 'What are the extra minutes added at the end of a half called?',
+      optsTi: ['ተወሳኺ ግዜ (Stoppage Time)', 'ኦፍሳይድ (Offside)', 'ሓገዝ ሸቶ (Assist)', 'ደረጃ ሓይሊ (Elo)'],
+      optsEn: ['Stoppage Time', 'Offside', 'Assist', 'Elo Rating'],
+      ans: 0,
+    },
+    {
+      ti: 'ሓደ ተጻዋታይ ኣብ ሓደ ጸወታ 3 ሸቶታት ምስ ዘመዝግብ እንታይ ይበሃል?',
+      en: 'What is scoring three goals in a single match called?',
+      optsTi: ['ሃት-ትሪክ (Hat-trick)', 'ሸቶ ዘይተመዝገቦ (Clean Sheet)', 'ብልቓሕ (Loan)', 'ዳኛ ቪድዮ (VAR)'],
+      optsEn: ['Hat-trick', 'Clean Sheet', 'Loan', 'VAR'],
+      ans: 0,
+    },
+    {
+      ti: 'ተጻዋታይ ንግዜኡ ኣብ ካልእ ጋንታ ክጻወት ምስ ዝሰጋገር ብትግርኛ እንታይ ይበሃል?',
+      en: 'What is a temporary player move to another club called?',
+      optsTi: ['ብልቓሕ (Loan)', 'ምውራድ ሊግ (Relegation)', 'ቅጽዓት (Suspension)', 'መዓልቲ ጸወታ (Matchday)'],
+      optsEn: ['Loan', 'Relegation', 'Suspension', 'Matchday'],
+      ans: 0,
+    },
+    {
+      ti: 'ኣብ ትንተና ኩዕሶ እግሪ "xPTS" እንታይ ማለት እዩ?',
+      en: 'What does "xPTS" stand for in football analytics?',
+      optsTi: ['ዝተጸበየ ነጥቢ (Expected Points)', 'ዝተቐብለ ቅጽዓት', 'ብዝሒ ኩርናዕ', 'ናብ መርበብ ዝቐንዐ ፍተነ'],
+      optsEn: ['Expected Points', 'Extra Penalties', 'Corner Kicks', 'Shots on Target'],
+      ans: 0,
+    },
+    {
+      ti: 'ንተጻዋታይ ሸቶ ከመዝግብ ናይ መወዳእታ ቅብብል ምሃብ እንታይ ይበሃል?',
+      en: 'What is the final pass that directly sets up a goal called?',
+      optsTi: ['ሓገዝ ሸቶ (Assist)', 'ኦፍሳይድ (Offside)', 'ምሓዝ ኩዕሶ (Possession)', 'ብልቓሕ (Loan)'],
+      optsEn: ['Assist', 'Offside', 'Possession', 'Loan'],
+      ans: 0,
+    },
+    {
+      ti: 'ኣብ ሰሌዳ ሊግ "GD" (Goal Difference) ከመይ ይሕሰብ?',
+      en: 'How is Goal Difference (GD) calculated in a league table?',
+      optsTi: ['ዝተመዝገቡ ሸቶታት ዝተቐበሉ ሸቶታት ምጉዳል', 'ብዝሒ ዓወታት ብ3 ምርባሕ', 'ጠቕላላ ፍተነታት ብ2 ምምቃል', 'ብዝሒ ኩርናዕ ምድማር'],
+      optsEn: ['Goals scored minus goals conceded', 'Wins multiplied by three', 'Total shots divided by two', 'Total corners added'],
+      ans: 0,
+    },
+    {
+      ti: 'ደረጃ ሓይሊ ጋንታታት ኤውሮጳ ዝዕቅን ቁጽሪ (100+ ፍልልይ ዓቢ ሃንደበታዊ ዓወት ዘርኢ) እንታይ እዩ?',
+      en: 'Which rating measures long-term European club strength and flags 100+ point upsets?',
+      optsTi: ['ደረጃ ሓይሊ (ClubElo)', 'ተወሳኺ ግዜ (Stoppage Time)', 'ዳኛ ቪድዮ (VAR)', 'ብልቓሕ (Loan)'],
+      optsEn: ['ClubElo Rating', 'Stoppage Time', 'VAR', 'Loan'],
+      ans: 0,
+    },
+  ];
 
   const GLOSSARY = [
     ['xG', 'ዝተጸበየ ሸቶ', 'Expected Goals — shot quality score predicting how many goals a team should score.'],
@@ -1133,9 +1223,421 @@
       '</div>';
   }
 
+  function todayUtcKey() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function prevUtcKey(dayStr) {
+    const d = new Date(dayStr + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function readJsonStore(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function writeJsonStore(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {}
+  }
+
+  function loadPredState() {
+    return readJsonStore(PRED_STORE_KEY, { picks: {}, streak: 0, best: 0, correct: 0 });
+  }
+
+  function scorePendingPredictions() {
+    const results = S.scoreboard && S.scoreboard.results;
+    if (!Array.isArray(results) || !results.length) return;
+    const st = loadPredState();
+    let changed = false;
+    for (const m of results) {
+      const id = String(m.id || '');
+      const entry = id && st.picks[id];
+      if (!entry || entry.scored || typeof m.homeScore !== 'number' || typeof m.awayScore !== 'number') continue;
+      const actual = m.homeScore > m.awayScore ? 'home' : m.homeScore < m.awayScore ? 'away' : 'draw';
+      entry.scored = true;
+      entry.actual = actual;
+      entry.won = entry.pick === actual;
+      if (entry.won) {
+        st.streak = (st.streak || 0) + 1;
+        st.correct = (st.correct || 0) + 1;
+        if (st.streak > (st.best || 0)) st.best = st.streak;
+      } else {
+        st.streak = 0;
+      }
+      changed = true;
+    }
+    if (changed) writeJsonStore(PRED_STORE_KEY, st);
+  }
+
+  function pickMatchOfTheDay() {
+    const fixtures = (S.scoreboard && S.scoreboard.fixtures) || [];
+    const nowMs = Date.now();
+    const max72Ms = nowMs + 72 * 3600000;
+    const upcoming = fixtures.filter((m) => {
+      if (!m || !m.id || (m.status !== 'TIMED' && m.status !== 'SCHEDULED')) return false;
+      const ms = new Date(m.utcDate || 0).getTime();
+      return Number.isFinite(ms) && ms > nowMs - 600000;
+    });
+    if (!upcoming.length) return { match: null, within72h: false };
+
+    const in72 = upcoming.filter((m) => new Date(m.utcDate).getTime() <= max72Ms);
+    const pool = in72.length ? in72 : upcoming;
+    const plRows = S.tables && S.tables.leagues && S.tables.leagues.PL;
+
+    const rankOf = (club) => {
+      if (!Array.isArray(plRows)) return 99;
+      const k = normTeamKey(club);
+      const r = plRows.find((x) => normTeamKey(x.team) === k);
+      return r ? r.pos : 99;
+    };
+
+    const scoreMatch = (m) => {
+      let sc = 10;
+      if (m.comp === 'CL') sc = 100;
+      else if (m.comp === 'PL') {
+        const hr = rankOf(m.home);
+        const ar = rankOf(m.away);
+        sc = hr <= 6 && ar <= 6 ? 95 : hr <= 6 || ar <= 6 ? 70 : 55;
+      } else if (m.comp === 'PD' || m.comp === 'SA' || m.comp === 'BL1' || m.comp === 'FL1') {
+        sc = 35;
+      }
+      if (BIG_CLUB_RE.test(m.home)) sc += 18;
+      if (BIG_CLUB_RE.test(m.away)) sc += 18;
+      return sc;
+    };
+
+    const sorted = [...pool].sort(
+      (a, b) => scoreMatch(b) - scoreMatch(a) || new Date(a.utcDate).getTime() - new Date(b.utcDate).getTime()
+    );
+    return { match: sorted[0], within72h: in72.length > 0 };
+  }
+
+  function decodePollDoc(doc) {
+    const f = doc && doc.fields;
+    if (!f) return { exists: false, home: 0, draw: 0, away: 0 };
+    return {
+      exists: true,
+      home: fnum(f, 'home') || 0,
+      draw: fnum(f, 'draw') || 0,
+      away: fnum(f, 'away') || 0,
+    };
+  }
+
+  async function loadPoll(matchId) {
+    const id = String(matchId || '');
+    if (!id || S.polls[id] || S.pollBusy[id]) return;
+    S.pollBusy[id] = true;
+    try {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+      const res = await fetch(POLLS_API + '/' + encodeURIComponent(id), {
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined,
+      }).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+      if (res.status === 404) {
+        S.polls[id] = { exists: false, home: 0, draw: 0, away: 0 };
+      } else if (res.ok) {
+        S.polls[id] = decodePollDoc(await res.json());
+      }
+    } catch (_) {
+    } finally {
+      S.pollBusy[id] = false;
+      renderRetentionBar();
+    }
+  }
+
+  async function castPollVote(match, choice) {
+    const id = String(match && match.id || '');
+    if (!id || !['home', 'draw', 'away'].includes(choice)) return;
+    const st = loadPredState();
+    if (st.picks[id]) return;
+
+    st.picks[id] = { pick: choice, home: match.home, away: match.away, scored: false };
+    writeJsonStore(PRED_STORE_KEY, st);
+
+    const cur = S.polls[id] || { exists: false, home: 0, draw: 0, away: 0 };
+    S.polls[id] = { ...cur, exists: true, [choice]: (cur[choice] || 0) + 1 };
+    renderRetentionBar();
+
+    const createPoll = () =>
+      fetch(POLLS_API + '?documentId=' + encodeURIComponent(id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            home: { integerValue: String(choice === 'home' ? 1 : 0) },
+            draw: { integerValue: String(choice === 'draw' ? 1 : 0) },
+            away: { integerValue: String(choice === 'away' ? 1 : 0) },
+          },
+        }),
+      });
+
+    const commitIncrement = () =>
+      fetch(COMMIT_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          writes: [
+            {
+              currentDocument: { exists: true },
+              transform: {
+                document: POLL_DOC_PREFIX + id,
+                fieldTransforms: [{ fieldPath: choice, increment: { integerValue: '1' } }],
+              },
+            },
+          ],
+        }),
+      });
+
+    try {
+      if (!cur.exists) {
+        const createRes = await createPoll();
+        if (createRes.status === 409) {
+          await commitIncrement();
+        }
+      } else {
+        const incRes = await commitIncrement();
+        if (incRes.status === 404) {
+          await createPoll();
+        }
+      }
+      // Refresh authoritative counts silently
+      const fresh = await fetch(POLLS_API + '/' + encodeURIComponent(id), { cache: 'no-store' });
+      if (fresh.ok) {
+        S.polls[id] = decodePollDoc(await fresh.json());
+        renderRetentionBar();
+      }
+    } catch (_) {}
+  }
+
+  function dateHash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h);
+  }
+
+  function shuffleWithSeed(arr, seed) {
+    const out = [...arr];
+    let s = seed || 1;
+    for (let i = out.length - 1; i > 0; i--) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const j = s % (i + 1);
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  }
+
+  function getDailyQuizQuestion(dayStr) {
+    const seed = dateHash('leon-daily-' + dayStr);
+    const dynamicPool = [];
+
+    if (S.fpl && Array.isArray(S.fpl.topScorers) && S.fpl.topScorers.length >= 4) {
+      const top4 = S.fpl.topScorers.slice(0, 4);
+      if (top4[0].g > top4[1].g) {
+        const names = top4.map((p) => p.n + ' (' + trPlCode(p.t) + ')');
+        const namesEn = top4.map((p) => p.n + ' (' + p.t + ')');
+        dynamicPool.push({
+          ti: 'መን እዩ ኣብዚ ሕጂ እዋን ኣብ ፕሪምየር ሊግ ብብዝሒ ሸቶታት ዝመርሕ ዘሎ?',
+          en: 'Who currently leads the Premier League in goals?',
+          optsTi: names,
+          optsEn: namesEn,
+          ans: 0,
+        });
+      }
+    }
+    if (S.fpl && Array.isArray(S.fpl.topAssists) && S.fpl.topAssists.length >= 4) {
+      const top4 = S.fpl.topAssists.slice(0, 4);
+      if (top4[0].a > top4[1].a) {
+        const names = top4.map((p) => p.n + ' (' + trPlCode(p.t) + ')');
+        const namesEn = top4.map((p) => p.n + ' (' + p.t + ')');
+        dynamicPool.push({
+          ti: 'መን እዩ ኣብዚ ሕጂ እዋን ኣብ ፕሪምየር ሊግ ብብዝሒ ሓገዝ ሸቶ ዝመርሕ ዘሎ?',
+          en: 'Who currently leads the Premier League in assists?',
+          optsTi: names,
+          optsEn: namesEn,
+          ans: 0,
+        });
+      }
+    }
+    if (S.tables && S.tables.leagues && Array.isArray(S.tables.leagues.PL) && S.tables.leagues.PL.length >= 4) {
+      const top4 = S.tables.leagues.PL.slice(0, 4);
+      if (top4[0].pts > top4[1].pts) {
+        dynamicPool.push({
+          ti: 'ኣየነይቲ ጋንታ እያ ኣብዚ ሕጂ እዋን ንሰሌዳ ፕሪምየር ሊግ ትመርሕ ዘላ?',
+          en: 'Which club currently sits top of the Premier League table?',
+          optsTi: top4.map((r) => CLUBS[normTeamKey(r.team)] || r.team),
+          optsEn: top4.map((r) => r.team),
+          ans: 0,
+        });
+      }
+    }
+
+    const useDynamic = dynamicPool.length > 0 && seed % 2 === 0;
+    const rawQ = useDynamic ? dynamicPool[seed % dynamicPool.length] : VOCAB_QUIZ[seed % VOCAB_QUIZ.length];
+    const indices = shuffleWithSeed([0, 1, 2, 3], seed + 17);
+    const ansIdx = indices.indexOf(rawQ.ans);
+    return {
+      dayStr,
+      q: S.lang === 'ti' ? rawQ.ti : rawQ.en,
+      opts: indices.map((i) => (S.lang === 'ti' ? rawQ.optsTi[i] : rawQ.optsEn[i])),
+      ans: ansIdx,
+    };
+  }
+
+  function loadQuizState() {
+    return readJsonStore(QUIZ_STORE_KEY, { lastDate: '', streak: 0, best: 0, answered: {} });
+  }
+
+  function answerDailyQuiz(choiceIdx) {
+    const dayStr = todayUtcKey();
+    const qst = loadQuizState();
+    if (qst.answered && qst.answered[dayStr]) return;
+    const q = getDailyQuizQuestion(dayStr);
+    const ok = choiceIdx === q.ans;
+    if (!qst.answered) qst.answered = {};
+    qst.answered[dayStr] = { pick: choiceIdx, ok };
+    if (ok) {
+      const yest = prevUtcKey(dayStr);
+      qst.streak = qst.lastDate === yest ? (qst.streak || 0) + 1 : 1;
+      if (qst.streak > (qst.best || 0)) qst.best = qst.streak;
+      qst.lastDate = dayStr;
+    } else {
+      qst.streak = 0;
+      qst.lastDate = dayStr;
+    }
+    writeJsonStore(QUIZ_STORE_KEY, qst);
+    renderRetentionBar();
+  }
+
+  function renderRetentionBar() {
+    const box = $('retBar');
+    if (!box) return;
+    const ti = S.lang === 'ti';
+    const { match, within72h } = pickMatchOfTheDay();
+    if (match && !S.polls[String(match.id)]) loadPoll(match.id);
+
+    const predSt = loadPredState();
+    const dayStr = todayUtcKey();
+    const quizSt = loadQuizState();
+    const todayAns = quizSt.answered && quizSt.answered[dayStr];
+    const showQuiz = S.quizOpen === null ? !within72h : S.quizOpen;
+
+    let predHtml = '';
+    if (match) {
+      const mId = String(match.id);
+      const userPick = predSt.picks && predSt.picks[mId] ? predSt.picks[mId].pick : '';
+      const poll = S.polls[mId] || { home: 0, draw: 0, away: 0 };
+      const tot = (poll.home || 0) + (poll.draw || 0) + (poll.away || 0);
+      const hp = tot ? Math.round((poll.home / tot) * 100) : 0;
+      const dp = tot ? Math.round((poll.draw / tot) * 100) : 0;
+      const ap = tot ? Math.max(0, 100 - hp - dp) : 0;
+      const pickLabel =
+        userPick === 'home'
+          ? trClub(match.home)
+          : userPick === 'away'
+            ? trClub(match.away)
+            : userPick === 'draw'
+              ? ti ? 'ማዕረ' : 'DRAW'
+              : '';
+      const pctText = tot
+        ? hp + '% · ' + dp + '% · ' + ap + '% · ' + tot + (ti ? ' ድምጺ' : tot === 1 ? ' vote' : ' votes')
+        : ti ? 'ቀዳማይ ድምጺ ሃብ' : 'Be first to vote';
+
+      predHtml =
+        '<div class="pred">' +
+        '<div class="pred-l1">' +
+        '<div class="pred-match"><span class="pred-tag">[PREDICT]</span>' +
+        '<span class="sb-st">' + esc(localDayTime(match.utcDate)) + '</span>' +
+        '<span class="pred-tm">' + esc(trClub(match.home)) + ' vs ' + esc(trClub(match.away)) + '</span></div>' +
+        '<div class="pred-meta">' +
+        (pickLabel ? '<span class="pred-badge">' + (ti ? 'ምርጫኻ: ' : 'YOUR PICK: ') + esc(pickLabel) + '</span>' : '') +
+        (predSt.streak > 0 ? '<span class="pred-stk">STREAK: ' + predSt.streak + 'W</span>' : '') +
+        '<button class="q-tog' + (showQuiz ? ' on' : '') + (todayAns ? ' done' : '') + '" type="button" data-qtog="1">' +
+        (todayAns ? '[QUIZ ✓]' : '[QUIZ]') +
+        '</button>' +
+        '</div></div>' +
+        '<div class="pred-l2">' +
+        '<button class="pred-btn' + (userPick === 'home' ? ' pick' : '') + '" type="button" data-pred="home" data-mid="' + esc(mId) + '"' + (userPick ? ' disabled' : '') + '>[' + esc(ti ? 'ዓዲ ገዛ' : 'HOME') + ']</button>' +
+        '<button class="pred-btn' + (userPick === 'draw' ? ' pick' : '') + '" type="button" data-pred="draw" data-mid="' + esc(mId) + '"' + (userPick ? ' disabled' : '') + '>[' + esc(ti ? 'ማዕረ' : 'DRAW') + ']</button>' +
+        '<button class="pred-btn' + (userPick === 'away' ? ' pick' : '') + '" type="button" data-pred="away" data-mid="' + esc(mId) + '"' + (userPick ? ' disabled' : '') + '>[' + esc(ti ? 'ጋሻ' : 'AWAY') + ']</button>' +
+        '<span class="pred-pct">' + esc(pctText) + '</span>' +
+        '</div></div>';
+    } else {
+      predHtml =
+        '<div class="pred"><div class="pred-l1">' +
+        '<div class="pred-match"><span class="pred-tag">[QUIZ]</span><span class="sb-st">' + (ti ? 'ዕለታዊ ሕቶ ኩዕሶ እግሪ' : 'DAILY 60-SEC FOOTBALL QUIZ') + '</span></div>' +
+        '<div class="pred-meta">' +
+        (quizSt.streak > 0 ? '<span class="pred-stk">STREAK: ' + quizSt.streak + 'D</span>' : '') +
+        '<button class="q-tog' + (showQuiz ? ' on' : '') + '" type="button" data-qtog="1">' + (showQuiz ? '[HIDE]' : '[QUIZ]') + '</button>' +
+        '</div></div></div>';
+    }
+
+    let quizHtml = '';
+    if (showQuiz) {
+      const q = getDailyQuizQuestion(dayStr);
+      const keys = ['A', 'B', 'C', 'D'];
+      const optsHtml = q.opts
+        .map((opt, idx) => {
+          let cls = 'quiz-opt';
+          if (todayAns) {
+            if (idx === q.ans) cls += ' ok';
+            else if (idx === todayAns.pick && !todayAns.ok) cls += ' bad';
+          }
+          return (
+            '<button class="' + cls + '" type="button" data-qopt="' + idx + '"' + (todayAns ? ' disabled' : '') + '>' +
+            '<span class="qk">[' + keys[idx] + ']</span><span>' + esc(opt) + '</span></button>'
+          );
+        })
+        .join('');
+      const shareQuiz =
+        quizSt.streak > 0
+          ? ti
+            ? 'LEON Football ዕለታዊ ሕቶ፡ ' + quizSt.streak + ' መዓልቲ ተኸታታሊ ዓወት!'
+            : 'LEON Football Daily Quiz: ' + quizSt.streak + '-day streak!'
+          : ti
+            ? 'LEON Football ዕለታዊ ሕቶ ኩዕሶ እግሪ ተጻዊተ!'
+            : 'Just played the LEON Football Daily Quiz!';
+      const statusMsg = todayAns
+        ? todayAns.ok
+          ? ti ? '✓ ቅኑዕ መልሲ! · ተኸታታሊ: ' + quizSt.streak + ' መዓልቲ' : '✓ CORRECT! · QUIZ STREAK: ' + quizSt.streak + 'D'
+          : ti ? '✕ ጌጋ — ጽባሕ ዳግማይ ፈትን!' : '✕ MISSED — TRY AGAIN TOMORROW!'
+        : ti ? '1 ሕቶ ኣብ መዓልቲ · QUIZ STREAK: ' + (quizSt.streak || 0) + 'D' : '1 QUESTION / DAY · QUIZ STREAK: ' + (quizSt.streak || 0) + 'D';
+
+      quizHtml =
+        '<div class="quiz">' +
+        '<div class="quiz-hd"><span class="pred-tag">[DAILY QUIZ · ' + esc(dayStr) + ']</span><span class="sb-st">' + esc(statusMsg) + '</span></div>' +
+        '<div class="quiz-q">' + esc(q.q) + '</div>' +
+        '<div class="quiz-opts">' + optsHtml + '</div>' +
+        '<div class="quiz-ft">' +
+        (todayAns ? '<button class="shr" type="button" data-sbshr="' + esc(shareQuiz) + '">[SHARE SCORE]</button>' : '<span>' + (ti ? 'ሓደ መልሲ ምረጽ' : 'Tap an answer') + '</span>') +
+        '<span>' + (ti ? 'ዝበለጸ ተኸታታሊ: ' : 'BEST: ') + (quizSt.best || 0) + 'D</span>' +
+        '</div></div>';
+    }
+
+    box.classList.remove('hide');
+    box.innerHTML = predHtml + quizHtml;
+  }
+
   function render() {
     syncLiveBadge();
     renderGlossary();
+    scorePendingPredictions();
+    renderRetentionBar();
     if (S.filter === 'TABLES') {
       renderTables();
     } else if (S.filter === 'PL_STATS') {
@@ -1329,6 +1831,36 @@
       render();
     });
   });
+
+  if ($('retBar')) {
+    $('retBar').addEventListener('click', (e) => {
+      const qtog = e.target.closest('[data-qtog]');
+      if (qtog) {
+        const { within72h } = pickMatchOfTheDay();
+        const cur = S.quizOpen === null ? !within72h : S.quizOpen;
+        S.quizOpen = !cur;
+        renderRetentionBar();
+        return;
+      }
+      const pbtn = e.target.closest('[data-pred]');
+      if (pbtn) {
+        const { match } = pickMatchOfTheDay();
+        if (match && String(match.id) === pbtn.dataset.mid) {
+          castPollVote(match, pbtn.dataset.pred);
+        }
+        return;
+      }
+      const qopt = e.target.closest('[data-qopt]');
+      if (qopt) {
+        answerDailyQuiz(Number(qopt.dataset.qopt));
+        return;
+      }
+      const shr = e.target.closest('[data-sbshr]');
+      if (shr) {
+        shareText(shr.dataset.sbshr, shr);
+      }
+    });
+  }
 
   $('lgBar').addEventListener('click', (e) => {
     const b = e.target.closest('[data-lg]');
