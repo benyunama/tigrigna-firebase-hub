@@ -539,7 +539,7 @@ function buildSingleSentenceTranslatePayload({ modelTag, sentence, maxTokens = 1
     ],
     temperature: 0.0,
     max_tokens: Math.min(320, Math.max(48, Math.round(maxTokens))),
-    repetition_penalty: 1.05,
+    repetition_penalty: 1.12,
   };
 }
 
@@ -559,7 +559,7 @@ function buildBackTranslatePayload({ modelTag, tiSentence, maxTokens = 180 }) {
     ],
     temperature: 0.0,
     max_tokens: Math.min(320, Math.max(48, Math.round(maxTokens))),
-    repetition_penalty: 1.05,
+    repetition_penalty: 1.12,
   };
 }
 
@@ -618,7 +618,7 @@ function buildChatPayload({
     messages,
     temperature: clampOptionalTemperature(temperature, profile, sportsMode),
     max_tokens: resolvedMaxTokens,
-    repetition_penalty: 1.05,
+    repetition_penalty: sportsMode && sportsMode.id === 'translate_news' ? 1.12 : 1.05,
   };
 }
 

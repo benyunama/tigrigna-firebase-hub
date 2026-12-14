@@ -52,6 +52,9 @@ const {
   fetchFootballDataItems,
   checkScoreGuard,
   checkCptPriorLeak,
+  checkRepetitionLoop,
+  shieldEntitiesForTranslation,
+  restoreShieldedEntities,
   checkMatchHallucinationGuard,
   sanitizeTigrignaOutput,
   ensureGeezSentenceEnd,
@@ -69,8 +72,12 @@ const {
   cleanDisplayClubName,
   formatFullPlayerName,
   formatCleanInjurySentence,
+  validateAtomicFormulaLines,
   parseClubEloCsv,
   parseUnderstatLeagueJson,
+  parseFplFixtureEvents,
+  parseFootballChartsProjection,
+  parseFootballChartsGoalTiming,
   extractEspnRosterLineup,
   buildEspnMatchDetail,
   attachEspnDetailsToScoreboard,
@@ -80,7 +87,12 @@ const {
   fetchUefaUclMatches,
   fetchUnderstatPlXg,
   fetchFotMobPlUcl,
+  fetchFootballChartsPl,
+  fetchHighlightlyPlUcl,
+  buildFplMatchScorersStories,
+  buildTitleProjectionStories,
 } = require('./pl-ucl-data-sources');
+const { renderDeterministicTigrigna, transliterateNameToTi } = require('./tigrigna-nlg-templates');
 
 function createMockDb() {
   const collections = new Map();
@@ -1245,9 +1257,10 @@ async function main() {
   );
   assert.equal((await fetchFotMobPlUcl({ fetchImpl: fail403Fetch, logger: silentLog })).ok, false);
   const allFailRes = await fetchAllPlUclSources({ env: {}, fetchImpl: failErrFetch, sleepImpl: async () => {}, logger: silentLog });
-  assert.equal(allFailRes.sourceStatus.length, 8);
+  assert.equal(allFailRes.sourceStatus.length, 12);
   assert.equal(allFailRes.sourceStatus.every((s) => !s.ok), true);
   assert.equal(allFailRes.sources.understat.skipped, true, 'Understat must be disabled/skipped by default');
+  assert.equal(allFailRes.sources.highlightly.skipped, true, 'Highlightly must skip cleanly when HIGHLIGHTLY_API_KEY unset');
 
   // 9f. Hard-gate strict translation: 100% digit exactness + zero phantom stadium (rejects on persistent failure)
   const xgFormulaItem = plUclBuilt.find((s) => s.formula === 'UNDERSTAT_XG_GAP');
@@ -1275,8 +1288,8 @@ async function main() {
     callUpstream: async ({ payload }) => {
       venueAttempts++;
       const u = payload.messages[1].content;
-      if (u.includes('plays at home against Chelsea in the Premier League.')) {
-        return { model: 'full100_sft_v4', reply: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ኣብ ሜዳኣ ምስ ቸልሲ ትጻወት።' };
+      if (u.includes('faces Chelsea in the Premier League.')) {
+        return { model: 'full100_sft_v4', reply: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ምስ ቸልሲ ክትጻወት እያ።' };
       }
       // Persistently injects phantom stadium ቪሰንተ ካልደሮን even on retry
       return { model: 'full100_sft_v4', reply: 'ቀዳመይቲ ኣርሰናል 19 ታሕሳስ 2026 ኣብ ቪሰንተ ካልደሮን ምስ 4ይቲ ቸልሲ ትጻወት።' };
@@ -1379,7 +1392,196 @@ async function main() {
   assert.equal(tblSyncRes.leaguesCount, 2);
   assert.equal(tblDb.scoreboardStore.get('tables').leagues.PD[0].form, 'WWWDW');
 
-  console.log('ALL LEON FOOTBALL single-block, PL/UCL & Match Center unit checks PASSED (10/10).');
+  // 11. Hybrid NLG Templates, FPL_MATCH_SCORERS, TITLE_PROJECTION, Entity Shielding, Anti-Loop & RSS Cleanup
+  // 11a. FPL_MATCH_SCORERS + TITLE_PROJECTION + Atomic 1-fact validation + 100% deterministic Tigrigna NLG parity
+  const mappedFplFx = parseFplFixtureEvents(
+    [
+      {
+        id: 140,
+        event: 15,
+        finished: true,
+        kickoff_time: '2026-12-13T16:30:00Z',
+        team_h: 1,
+        team_a: 6,
+        team_h_score: 2,
+        team_a_score: 1,
+        stats: [
+          { identifier: 'goals_scored', h: [{ value: 1, element: 10 }, { value: 1, element: 11 }], a: [{ value: 1, element: 20 }] },
+          { identifier: 'saves', h: [{ value: 4, element: 12 }], a: [] },
+          { identifier: 'yellow_cards', h: [{ value: 2, element: 10 }], a: [{ value: 1, element: 20 }] },
+        ],
+      },
+    ],
+    {
+      teamById: {
+        1: { id: 1, code: 'ARS', name: 'Arsenal', key: 'arsenal' },
+        6: { id: 6, code: 'CHE', name: 'Chelsea', key: 'chelsea' },
+      },
+      playerById: {
+        10: { id: 10, name: 'Bukayo Saka' },
+        11: { id: 11, name: 'Kai Havertz' },
+        12: { id: 12, name: 'David Raya' },
+        20: { id: 20, name: 'Cole Palmer' },
+      },
+    }
+  );
+  assert.equal(mappedFplFx.length, 1);
+  const fplScorerStories = buildFplMatchScorersStories({ fplFixtures: { data: { matches: mappedFplFx } } }, testNow);
+  assert.equal(fplScorerStories.length, 1);
+  assert.equal(fplScorerStories[0].formula, 'FPL_MATCH_SCORERS');
+  assert.equal(fplScorerStories[0].nlgMode, 'deterministic_template');
+  assert.equal(validateAtomicFormulaLines(fplScorerStories[0].summaryLines).ok, true);
+
+  const parsedFcProj = parseFootballChartsProjection({
+    projection: {
+      league: 'premier',
+      season: '2026-2027',
+      run_date: '2026-12-14',
+      n_sims: 10000,
+      teams: {
+        Arsenal: { title: 0.642, top4: 0.968, bottom3: 0.0, mean_pts: 82.4, pts_now: 34, played: 15 },
+        'Man City': { title: 0.245, top4: 0.881, bottom3: 0.0, mean_pts: 76.1, pts_now: 28, played: 15 },
+        Wolves: { title: 0.0, top4: 0.001, bottom3: 0.724, mean_pts: 29.2, pts_now: 8, played: 15 },
+      },
+    },
+  });
+  const parsedFcGt = parseFootballChartsGoalTiming({
+    time_bins: ['0-15', '15-30', '30-45', '45+', '46-60', '60-75', '75-90', '90+'],
+    stats: { total_goals: 417, most_active_period: '46-60', period_totals: [62, 53, 60, 16, 71, 61, 66, 28], late_goals: 94, match_count: 149 },
+    data: [{ team: 'Chelsea', total: 30, late_share_pct: 23 }],
+  });
+  const projStories = buildTitleProjectionStories({ footballCharts: { data: { projection: parsedFcProj, goalTiming: parsedFcGt } } }, testNow);
+  assert.equal(projStories.length, 2);
+  assert.equal(projStories[0].tag, 'PROJ·PL');
+  assert.equal(projStories[0].nlgMode, 'deterministic_template');
+
+  // Verify ALL deterministic NLG stories have 100% digit parity, 0 Latin leaks, 0 placeholders, 0 loops, and <= 14 words/line
+  const allDeterministic = [...plUclBuilt, ...fplScorerStories, ...projStories].filter((s) => s.nlgMode === 'deterministic_template');
+  assert.ok(allDeterministic.length >= 9, `Expected >= 9 deterministic NLG stories, got ${allDeterministic.length}`);
+  for (const st of allDeterministic) {
+    assert.ok(st.tiBody && st.tiBody.includes('፡ '), `${st.formula} must render Lead፡ Body in Tigrigna`);
+    assert.equal(/[A-Za-z]/.test(st.tiBody), false, `${st.formula} deterministic Tigrigna must contain zero Latin letters: ${st.tiBody}`);
+    assert.equal(/__\w+__/.test(st.tiBody), false, `${st.formula} must have zero leftover placeholders`);
+    assert.equal(checkRepetitionLoop(st.tiBody).looped, false, `${st.formula} must have zero repetition loops`);
+    assert.equal(checkScoreGuard(st.enBody, st.tiBody).needsRetry, false, `${st.formula} must have 100% digit parity:\nEN: ${st.enBody}\nTI: ${st.tiBody}`);
+    assert.equal(validateAtomicFormulaLines(st.summaryLines).ok, true, `${st.formula} must obey <=14-word atomic lines: ${JSON.stringify(st.summaryLines)}`);
+  }
+  // Verify the 5 native Eritrean Tigrigna broadcast phrasing polishes & full Dutch particle names
+  assert.equal(formatFullPlayerName('Jan Paul', 'van Hecke', 'Van Hecke'), 'Jan Paul van Hecke');
+  assert.equal(formatFullPlayerName('João Pedro', 'Junqueira de Jesus', 'João Pedro'), 'João Pedro');
+  const boxTi = allDeterministic.find((s) => s.formula === 'ESPN_BOX_SCORE').tiBody;
+  assert.ok(boxTi.includes('ኩዕሶ ክትሕዝ ከላ፡') && boxTi.includes('ፍተነታት ገይራ ካብኦም') && boxTi.includes('ናብ ሸቶ ቀኒዖም።') && boxTi.includes('ኣብ ዝተኻየደ ጸወታ'));
+  const xgTi = allDeterministic.find((s) => s.formula === 'UNDERSTAT_XG_GAP').tiBody;
+  assert.ok(xgTi.includes('ዝተገመተ ሸቶ') && xgTi.includes('ዝተገመተ ነጥቢ') && !xgTi.includes('ዝተጸበየ'));
+  const projTitleTi = projStories[0].tiBody;
+  assert.ok(
+    projTitleTi.includes('ኣብ ላዕለዎት 4 ናይ ምውዳእ') &&
+      projTitleTi.includes('ዝተገመተ ነጥብን') &&
+      projTitleTi.includes('ኣብ ዝለዓለ ሓደጋ ምውራድ ትርከብ።') &&
+      !projTitleTi.includes('4ን') &&
+      !projTitleTi.includes('ዝተጸበየ')
+  );
+  const fplScorersTi = allDeterministic.find((s) => s.formula === 'FPL_SCORERS_RACE').tiBody;
+  assert.ok(fplScorersTi.includes('ተጻዋታይ ') && fplScorersTi.includes('ኣብ ፕሪምየር ሊግ ይመርሕ ኣሎ።') && !fplScorersTi.includes('ንሊግ ይመርሕ ኣሎ'));
+  const tableRaceTi = allDeterministic.find((s) => s.formula === 'TABLE_RACE').tiBody;
+  assert.ok(!tableRaceTi.includes('ስዕረት ኣመዝጊባ'), 'TABLE_RACE home record must use ኣለዋ');
+  assert.equal(transliterateNameToTi('Anastasios Douvikas'), 'ኣናስታስዮስ ዱቪካስ');
+  assert.equal(renderDeterministicTigrigna(null), null);
+
+  // Football Charts fault-isolation & Highlightly optional skip check
+  assert.equal((await fetchFootballChartsPl({ fetchImpl: fail403Fetch, bypassCache: true, logger: silentLog })).ok, false);
+  assert.equal((await fetchHighlightlyPlUcl({ apiKey: '', fetchImpl: fail403Fetch, logger: silentLog })).skipped, true);
+
+  // 11b. Entity-placeholder shielding & restoration
+  const shieldEx = shieldEntitiesForTranslation('Chelsea face Manchester City in the Premier League on Saturday.');
+  assert.ok(shieldEx.shieldedText.includes('__CLUB_1__') && shieldEx.shieldedText.includes('__CLUB_2__') && shieldEx.shieldedText.includes('__COMP_1__'));
+  assert.equal(/\bChelsea\b|\bManchester City\b|\bPremier League\b/.test(shieldEx.shieldedText), false);
+  const restoredEx = restoreShieldedEntities('__CLUB_2__ ኣብ __COMP_1__ ምስ __CLUB_1__ ክትጻወት እያ።', shieldEx.entries);
+  assert.equal(restoredEx.allRestored, true);
+  assert.equal(restoredEx.text, 'ቸልሲ ኣብ ፕሪምየር ሊግ ምስ ማንቸስተር ሲቲ ክትጻወት እያ።');
+  assert.equal(/__\w+__/.test(restoredEx.text), false);
+
+  // End-to-end shielded LLM translation on FPL_INJURY_ALERT
+  const injStory = plUclBuilt.find((s) => s.formula === 'FPL_INJURY_ALERT');
+  assert.equal(injStory.nlgMode, 'llm_shielded');
+  let sawShieldedPrompt = false;
+  const shieldedRes = await translateWireItem(injStory, {
+    completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+    apiKey: 'tok',
+    modelTag: 'full100_sft_v4',
+    timeoutMs: 10000,
+    callUpstream: async ({ payload }) => {
+      assert.equal(payload.repetition_penalty >= 1.12, true, 'translateWireItem must use repetition_penalty >= 1.12');
+      const u = payload.messages[1].content;
+      if (u.includes('__CLUB_1__')) sawShieldedPrompt = true;
+      if (u.includes('availability update')) return { model: 'full100_sft_v4', reply: 'ሓበሬታ ህላወ __CLUB_1__ ብዛዕባ ሳካ' };
+      if (u.includes('75%')) return { model: 'full100_sft_v4', reply: 'ሳካ ካብ __CLUB_1__ 75% ዕድል ምጽዋት ኣለዎ።' };
+      if (u.includes('faces')) return { model: 'full100_sft_v4', reply: '__CLUB_1__ ብ19 ታሕሳስ 2026 ምስ __CLUB_2__ ክትጻወት እያ።' };
+      return { model: 'full100_sft_v4', reply: 'ሳካ ብ38.2% ኣመሓደርቲ __COMP_1__ ተመሪጹ ኣሎ።' };
+    },
+  });
+  assert.equal(sawShieldedPrompt, true, 'FPL_INJURY_ALERT must shield club/comp entities before LLM call');
+  assert.equal(shieldedRes.hardGateFailed, false);
+  assert.equal(/__\w+__/.test(shieldedRes.tiBody), false, 'Restored output must contain zero placeholder tokens');
+  assert.ok(shieldedRes.tiBody.includes('ኣርሰናል') && shieldedRes.tiBody.includes('ቸልሲ'));
+
+  // 11c. Consecutive repetition-loop detector + general hallucination guard (ስታድዮም, ትግመት, ፖቼቲኖ)
+  assert.equal(
+    checkRepetitionLoop('ኣርሰናል ኣብ ፕሪምየር ሊግ ኣርሰናል ኣብ ፕሪምየር ሊግ ተዓዊታ።').looped,
+    true,
+    'Must detect consecutive 4-word Ge ez clause repeat'
+  );
+  assert.equal(
+    checkRepetitionLoop('ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራታ።').looped,
+    false
+  );
+  assert.equal(
+    checkMatchHallucinationGuard('Chelsea beat Everton 2-0.', 'ጋንታ ፖቼቲኖ ኣብ ስታድዮም ቸልሲ ክትስዕር ትግመት።').reasons.length >= 3,
+    true,
+    'General guard must flag unmentioned ፖቼቲኖ, ስታድዮም, and ትግመት simultaneously'
+  );
+
+  // RSS anti-loop drop test
+  const loopingNewsRes = await translateWireItem(
+    {
+      type: 'NEWS',
+      enTitle: 'Arsenal beat Chelsea in London',
+      summaryLines: ['Arsenal defeated Chelsea at home on Sunday afternoon.'],
+    },
+    {
+      completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+      apiKey: 'tok',
+      modelTag: 'full100_sft_v4',
+      timeoutMs: 10000,
+      callUpstream: async () => ({
+        model: 'full100_sft_v4',
+        reply: 'ኣርሰናል ኣብ ሜዳኣ ንቸልሲ ኣርሰናል ኣብ ሜዳኣ ንቸልሲ ስዒራታ።',
+      }),
+    }
+  );
+  assert.equal(loopingNewsRes.retryTriggered, true);
+  assert.equal(loopingNewsRes.droppedPriorSentences, 1, 'Persistently looping RSS sentence must be dropped');
+  assert.equal(loopingNewsRes.tiBody, '');
+
+  // 11d. RSS live-blog title rejection (- live! / Live:), missed a sitter normalization & ዋንጫ ከፕ cleanup
+  assert.equal(
+    isEditorialClickbaitOrFluff('Arsenal v Chelsea: Premier League - live!', 'Follow every minute of the action from London as both sides battle for three points in the title race.').reject,
+    true
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff('Live: Champions League draw updates', 'European clubs discover their knockout opponents in Nyon as the draw gets underway on Friday morning.').reject,
+    true
+  );
+  assert.equal(
+    scrubRssSnippetBylines('The striker missed a sitter in the second half.'),
+    'The striker missed an easy chance in the second half.'
+  );
+  assert.equal(
+    sanitizeTigrignaOutput('ኣርሰናል ኣብ ዋንጫ ከፕ ዓወት ኣመዝጊባ።'),
+    'ኣርሰናል ኣብ ዋንጫ ዓወት ኣመዝጊባ።'
+  );
+
+  console.log('ALL LEON FOOTBALL Hybrid NLG, PL/UCL, Entity Shielding & Anti-Loop unit checks PASSED (11/11).');
 }
 
 main().catch((err) => {

@@ -238,7 +238,7 @@ async function main() {
 
   if (plUclDryRun) {
     console.log(
-      `[LEON PL+UCL Dry-Run ($0 GPU)] footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)}`
+      `[LEON PL+UCL Dry-Run ($0 GPU)] footballData=${Boolean(env.FOOTBALL_DATA_API_KEY)} | footballChartsKey=${Boolean(env.FOOTBALL_CHARTS_API_KEY)} | highlightly=${Boolean(env.HIGHLIGHTLY_API_KEY)} | bigBalls=${Boolean(env.BIGBALLSDATA_API_KEY)}`
     );
     const res = await fetchAllPlUclSources({ env, logger: log });
     console.log('\n=== PL+UCL SOURCE STATUS ===');
@@ -249,8 +249,10 @@ async function main() {
     const stories = buildPlUclFormulaStories({ sources: res.sources });
     console.log(`\n=== GENERATED PL+UCL FORMULA STORIES (${stories.length}) ===`);
     stories.forEach((st, idx) => {
-      console.log(`\n[${idx + 1}] [${st.tag}] (${st.formula}) id=${st.articleId} url="${st.url}" sourceType=${st.sourceType}`);
-      console.log(`  ${st.enBody}`);
+      const modeTag = st.nlgMode === 'deterministic_template' ? 'NLG:$0-GPU' : 'NLG:LLM-SHIELDED';
+      console.log(`\n[${idx + 1}] [${st.tag}] (${st.formula}) [${modeTag}] id=${st.articleId}`);
+      console.log(`  EN: ${st.enBody}`);
+      console.log(`  TI: ${st.tiBody || '(routed to full100_sft_v4 with entity-placeholder shielding)'}`);
     });
     return;
   }

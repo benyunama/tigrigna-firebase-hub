@@ -10,13 +10,57 @@
  */
 
 const crypto = require('node:crypto');
+const { renderDeterministicTigrigna } = require('./tigrigna-nlg-templates');
 
 const DEFAULT_ADAPTER_TIMEOUT_MS = 9500;
+const FPL_FIXTURES_TIMEOUT_MS = 9000;
+const ESPN_SCHEDULE_TIMEOUT_MS = 9000;
+const FOOTBALL_CHARTS_TIMEOUT_MS = 9000;
+const HIGHLIGHTLY_TIMEOUT_MS = 9000;
 const CLUBELO_TIMEOUT_MS = 4000;
-const MAX_PL_UCL_FORMULA_STORIES = 8;
+const MAX_PL_UCL_FORMULA_STORIES = 14;
+const MAX_ATOMIC_SENTENCE_WORDS = 14;
 const CLUBELO_UPSET_MIN_GAP = 100;
 const UNDERSTAT_XG_MIN_GAP = 4.0;
 const FPL_INJURY_MIN_OWNERSHIP = 15.0;
+
+// In-memory daily cache for Football Charts API (<= 2 requests/day to stay well inside keyless 25/day limit)
+const FOOTBALL_CHARTS_DAILY_CACHE = new Map();
+
+const ESPN_KNOWN_TEAM_IDS = Object.freeze({
+  arsenal: '359',
+  'aston villa': '362',
+  bournemouth: '349',
+  brentford: '337',
+  brighton: '331',
+  chelsea: '363',
+  'crystal palace': '384',
+  everton: '368',
+  fulham: '370',
+  liverpool: '364',
+  'man city': '382',
+  'man united': '360',
+  newcastle: '361',
+  'nottingham forest': '393',
+  tottenham: '367',
+  'west ham': '371',
+  wolves: '380',
+  'real madrid': '86',
+  barcelona: '83',
+  'atletico madrid': '1068',
+  bayern: '132',
+  dortmund: '124',
+  leverkusen: '131',
+  psg: '160',
+  inter: '110',
+  'ac milan': '103',
+  juventus: '111',
+  napoli: '114',
+  atalanta: '105',
+  benfica: '1929',
+  porto: '437',
+  'sporting cp': '2250',
+});
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -274,12 +318,21 @@ function formatFullPlayerName(firstName, secondName, webName) {
   const first = String(firstName || '').replace(/\s+/g, ' ').trim();
   const second = String(secondName || '').replace(/\s+/g, ' ').trim();
   const web = String(webName || '').replace(/\s+/g, ' ').trim();
-  // Keep clean 2-word mononym/known names (e.g. "João Pedro") instead of 4-word legal names
-  if (web && /\s/.test(web) && !web.includes('.') && second.split(/\s+/).length > 1) {
+  const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  // Keep clean 2-word known names (e.g. "João Pedro" vs 4-word legal names),
+  // but NEVER truncate surname-only web_names with particles (e.g. "Van Hecke", "Van Dijk", "De Bruyne").
+  if (
+    web &&
+    /\s/.test(web) &&
+    !web.includes('.') &&
+    second.split(/\s+/).length > 1 &&
+    norm(web) !== norm(second) &&
+    !/^(?:van|von|de|del|della|di|da|du|el|al|mac|mc|st)\s+/i.test(web)
+  ) {
     return web;
   }
   if (first && second) {
-    if (first.toLowerCase() === second.toLowerCase()) return first;
+    if (norm(first) === norm(second)) return first;
     return `${first} ${second}`;
   }
   return web || first || second;
@@ -371,6 +424,23 @@ function validateLlmSafeEnglish(text) {
     if (chk.re.test(s)) violations.push(chk.code);
   }
   return { ok: violations.length === 0, violations };
+}
+
+/**
+ * Validates that formula body sentences obey the atomic 1-fact rule:
+ * each sentence <= 14 words, with zero inner colons or hyphenated clauses (" - ").
+ */
+function validateAtomicFormulaLines(lines = [], { maxWords = MAX_ATOMIC_SENTENCE_WORDS } = {}) {
+  const arr = Array.isArray(lines) ? lines : [];
+  const issues = [];
+  arr.forEach((line, idx) => {
+    const s = String(line || '').trim();
+    const words = s.split(/\s+/).filter(Boolean);
+    if (words.length > maxWords) issues.push(`line_${idx + 1}_too_long(${words.length})`);
+    if (s.includes(':')) issues.push(`line_${idx + 1}_inner_colon`);
+    if (/\s[-–—]\s/.test(s)) issues.push(`line_${idx + 1}_inner_hyphen`);
+  });
+  return { ok: issues.length === 0, issues };
 }
 
 /**
@@ -653,15 +723,18 @@ async function fetchFplPlData({
     const json = await res.json();
     const teamCodeById = new Map();
     const teamNameById = new Map();
+    const teamById = {};
     for (const t of Array.isArray(json?.teams) ? json.teams : []) {
       const code = String(t?.short_name || '').toUpperCase().trim();
       const name = cleanDisplayClubName(t?.name || PL_CLUB_CODE_TO_NAME[code] || code);
       if (t?.id) {
         teamCodeById.set(t.id, code);
         teamNameById.set(t.id, name);
+        teamById[t.id] = { id: Number(t.id), code, name, key: normalizeClubKey(name) };
       }
     }
 
+    const playerById = {};
     const players = (Array.isArray(json?.elements) ? json.elements : [])
       .map((el) => {
         const teamCode = teamCodeById.get(el?.team) || '';
@@ -670,7 +743,8 @@ async function fetchFplPlData({
         const second = String(el?.second_name || '').trim();
         const webName = String(el?.web_name || '').trim();
         const fullName = formatFullPlayerName(first, second, webName);
-        return {
+        const mapped = {
+          id: Number(el?.id) || 0,
           name: fullName,
           webName: webName || fullName,
           fullName,
@@ -693,6 +767,8 @@ async function fetchFplPlData({
             : Number(el.chance_of_playing_next_round),
           news: String(el?.news || '').replace(/\s+/g, ' ').trim(),
         };
+        if (mapped.id && mapped.name) playerById[mapped.id] = mapped;
+        return mapped;
       })
       .filter((p) => p.name && p.team);
 
@@ -739,6 +815,8 @@ async function fetchFplPlData({
         cleanSheets,
         highOwnInjuries,
         topScorerByClub,
+        playerById,
+        teamById,
       },
       warning: null,
     };
@@ -879,6 +957,7 @@ async function fetchEspnPlUcl({
     { slug: 'uefa.champions', comp: 'CL', name: 'UEFA Champions League' },
   ];
   const matches = [];
+  const teamIds = {};
   const warnings = [];
 
   try {
@@ -910,6 +989,8 @@ async function fetchEspnPlUcl({
 
               const homeName = cleanDisplayClubName(homeC?.team?.displayName || homeC?.team?.shortDisplayName || '');
               const awayName = cleanDisplayClubName(awayC?.team?.displayName || awayC?.team?.shortDisplayName || '');
+              if (homeName && homeC?.team?.id) teamIds[normalizeClubKey(homeName)] = String(homeC.team.id);
+              if (awayName && awayC?.team?.id) teamIds[normalizeClubKey(awayName)] = String(awayC.team.id);
               const homeScore = Number.parseInt(homeC?.score, 10);
               const awayScore = Number.parseInt(awayC?.score, 10);
               if (!homeName || !awayName || Number.isNaN(homeScore) || Number.isNaN(awayScore)) return;
@@ -976,7 +1057,7 @@ async function fetchEspnPlUcl({
       ok: matches.length > 0,
       source: 'espn-soccer',
       records: matches.length,
-      data: { matches },
+      data: { matches, teamIds },
       warning: warnings.length > 0 ? warnings.join('; ') : null,
     };
   } catch (err) {
@@ -1535,11 +1616,467 @@ async function fetchFotMobPlUcl({
   }
 }
 
+// ============================================================================
+// 9. Adapter 9: FPL Match Events (`https://fantasy.premierleague.com/api/fixtures/`)
+// ============================================================================
+function parseFplFixtureEvents(rawFixtures, { playerById = {}, teamById = {}, maxRecent = 15 } = {}) {
+  const list = Array.isArray(rawFixtures) ? rawFixtures : [];
+  const finished = list
+    .filter((fx) => fx && fx.finished === true && typeof fx.team_h_score === 'number' && typeof fx.team_a_score === 'number')
+    .sort((a, b) => String(b.kickoff_time || '').localeCompare(String(a.kickoff_time || '')))
+    .slice(0, maxRecent);
+
+  const mapStatEntries = (entries) =>
+    (Array.isArray(entries) ? entries : [])
+      .map((e) => {
+        const pl = playerById[Number(e?.element)];
+        const val = Number(e?.value) || 0;
+        return pl && val > 0 ? { id: pl.id, name: pl.name, count: val } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.count - a.count);
+
+  const out = [];
+  for (const fx of finished) {
+    const hTeam = teamById[Number(fx.team_h)];
+    const aTeam = teamById[Number(fx.team_a)];
+    if (!hTeam || !aTeam) continue;
+
+    const statById = new Map();
+    for (const s of Array.isArray(fx.stats) ? fx.stats : []) {
+      if (s?.identifier) statById.set(String(s.identifier), s);
+    }
+
+    const extractPair = (id) => {
+      const s = statById.get(id);
+      return {
+        home: mapStatEntries(s?.h),
+        away: mapStatEntries(s?.a),
+      };
+    };
+
+    const goals = extractPair('goals_scored');
+    const assists = extractPair('assists');
+    const yellowCards = extractPair('yellow_cards');
+    const redCards = extractPair('red_cards');
+    const saves = extractPair('saves');
+    const bonus = extractPair('bonus');
+
+    const allSaves = [
+      ...saves.home.map((x) => ({ ...x, team: hTeam.name })),
+      ...saves.away.map((x) => ({ ...x, team: aTeam.name })),
+    ].sort((a, b) => b.count - a.count);
+
+    const allReds = [
+      ...redCards.home.map((x) => ({ ...x, team: hTeam.name })),
+      ...redCards.away.map((x) => ({ ...x, team: aTeam.name })),
+    ];
+
+    const allBonus = [
+      ...bonus.home.map((x) => ({ ...x, team: hTeam.name })),
+      ...bonus.away.map((x) => ({ ...x, team: aTeam.name })),
+    ].sort((a, b) => b.count - a.count);
+
+    out.push({
+      id: String(fx.id || ''),
+      event: Number(fx.event) || null,
+      comp: 'PL',
+      utcDate: String(fx.kickoff_time || ''),
+      home: hTeam.name,
+      away: aTeam.name,
+      homeKey: hTeam.key,
+      awayKey: aTeam.key,
+      homeScore: fx.team_h_score,
+      awayScore: fx.team_a_score,
+      goals,
+      assists,
+      yellowCards,
+      redCards,
+      topSaves: allSaves[0] || null,
+      topRedCard: allReds[0] || null,
+      topBonus: allBonus[0] || null,
+    });
+  }
+  return out;
+}
+
+async function fetchFplFixtures({
+  fplData = null,
+  fetchImpl = fetch,
+  timeoutMs = FPL_FIXTURES_TIMEOUT_MS,
+  logger = console,
+} = {}) {
+  try {
+    const res = await fetchWithTimeout('https://fantasy.premierleague.com/api/fixtures/', {
+      fetchImpl,
+      timeoutMs,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      return { ok: false, source: 'fpl-fixtures', records: 0, data: { matches: [] }, warning: `FPL fixtures HTTP ${res.status}` };
+    }
+    const raw = await res.json();
+    const matches = parseFplFixtureEvents(raw, {
+      playerById: fplData?.playerById || {},
+      teamById: fplData?.teamById || {},
+    });
+    return {
+      ok: matches.length > 0,
+      source: 'fpl-fixtures',
+      records: matches.length,
+      data: { matches },
+      warning: matches.length === 0 ? 'No mapped finished FPL fixtures' : null,
+    };
+  } catch (err) {
+    const msg = err?.name === 'AbortError' ? `FPL fixtures timeout (${timeoutMs}ms)` : err?.message || String(err);
+    if (logger?.warn) logger.warn('FPL fixtures adapter warning', { error: msg });
+    return { ok: false, source: 'fpl-fixtures', records: 0, data: { matches: [] }, warning: msg };
+  }
+}
+
+// ============================================================================
+// 10. Adapter 10: ESPN Team Schedule Context (recent form for marquee PL & CL previews)
+// ============================================================================
+function parseEspnTeamScheduleForm(scheduleJson, teamId) {
+  const events = Array.isArray(scheduleJson?.events) ? scheduleJson.events : [];
+  const completed = events
+    .filter((ev) => String(ev?.competitions?.[0]?.status?.type?.state || '').toLowerCase() === 'post')
+    .sort((a, b) => new Date(b?.date || 0).getTime() - new Date(a?.date || 0).getTime())
+    .slice(0, 5);
+
+  let wins = 0;
+  let draws = 0;
+  let losses = 0;
+  let homeWins = 0;
+  let awayWins = 0;
+  for (const ev of completed) {
+    const comps = Array.isArray(ev?.competitions?.[0]?.competitors) ? ev.competitions[0].competitors : [];
+    const me = comps.find((c) => String(c?.team?.id || '') === String(teamId));
+    const opp = comps.find((c) => c !== me);
+    if (!me || !opp) continue;
+    const myScore = Number.parseInt(me?.score?.displayValue ?? me?.score, 10);
+    const oppScore = Number.parseInt(opp?.score?.displayValue ?? opp?.score, 10);
+    if (Number.isNaN(myScore) || Number.isNaN(oppScore)) continue;
+    if (myScore > oppScore) {
+      wins++;
+      if (me.homeAway === 'home') homeWins++;
+      else awayWins++;
+    } else if (myScore < oppScore) {
+      losses++;
+    } else {
+      draws++;
+    }
+  }
+  return { played: wins + draws + losses, wins, draws, losses, homeWins, awayWins };
+}
+
+async function fetchEspnTeamSchedules({
+  targets = [],
+  fetchImpl = fetch,
+  timeoutMs = ESPN_SCHEDULE_TIMEOUT_MS,
+  logger = console,
+} = {}) {
+  const formByKey = {};
+  const warnings = [];
+  const unique = [];
+  const seen = new Set();
+
+  for (const t of Array.isArray(targets) ? targets : []) {
+    if (!t || !t.comp || !t.teamKey || !t.espnId) continue;
+    const k = `${t.comp}:${t.teamKey}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    unique.push({ ...t, cacheKey: k });
+  }
+  if (unique.length === 0) {
+    return { ok: false, source: 'espn-schedules', skipped: true, records: 0, data: { formByKey }, warning: 'No marquee upcoming teams to query' };
+  }
+
+  try {
+    await Promise.all(
+      unique.slice(0, 6).map(async (t) => {
+        const slug = t.comp === 'PL' ? 'eng.1' : 'uefa.champions';
+        try {
+          const res = await fetchWithTimeout(
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/teams/${encodeURIComponent(t.espnId)}/schedule`,
+            { fetchImpl, timeoutMs, headers: { Accept: 'application/json' } }
+          );
+          if (!res.ok) {
+            warnings.push(`ESPN sched ${t.teamKey} HTTP ${res.status}`);
+            return;
+          }
+          const json = await res.json();
+          const parsed = parseEspnTeamScheduleForm(json, t.espnId);
+          if (parsed.played > 0) {
+            formByKey[t.cacheKey] = parsed;
+          }
+        } catch (err) {
+          warnings.push(`ESPN sched ${t.teamKey}: ${err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : err?.message || String(err)}`);
+        }
+      })
+    );
+    const count = Object.keys(formByKey).length;
+    return {
+      ok: count > 0,
+      source: 'espn-schedules',
+      records: count,
+      data: { formByKey },
+      warning: warnings.length > 0 ? warnings.join('; ') : null,
+    };
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (logger?.warn) logger.warn('ESPN schedules adapter warning', { error: msg });
+    return { ok: false, source: 'espn-schedules', records: 0, data: { formByKey }, warning: msg };
+  }
+}
+
+// ============================================================================
+// 11. Adapter 11: Football Charts API (`https://api.football-charts.com/api/v1`)
+//     Daily-cached (in-memory + Firestore `apps/sports/scoreboard/fc_cache`) so
+//     we use <= 2 requests/day (works keyless 25/day or with FOOTBALL_CHARTS_API_KEY).
+// ============================================================================
+function parseFootballChartsProjection(projJson) {
+  const proj = projJson?.projection;
+  const teamsObj = proj?.teams;
+  if (!teamsObj || typeof teamsObj !== 'object') return null;
+
+  const teams = [];
+  for (const [rawTeam, stats] of Object.entries(teamsObj)) {
+    const team = cleanDisplayClubName(rawTeam);
+    if (!team || !stats || typeof stats !== 'object') continue;
+    const titlePct = Number(((Number(stats.title) || 0) * 100).toFixed(1));
+    const top4Pct = Number(((Number(stats.top4) || 0) * 100).toFixed(1));
+    const relPct = Number(((Number(stats.bottom3) || 0) * 100).toFixed(1));
+    const meanPts = Number((Number(stats.mean_pts) || 0).toFixed(1));
+    teams.push({
+      team,
+      teamKey: normalizeClubKey(team),
+      titlePct,
+      top4Pct,
+      relPct,
+      meanPts,
+      ptsNow: Number(stats.pts_now) || 0,
+      played: Number(stats.played) || 0,
+    });
+  }
+  if (teams.length === 0) return null;
+
+  const titleContenders = [...teams].sort((a, b) => b.titlePct - a.titlePct || b.meanPts - a.meanPts);
+  const relegationRisk = [...teams].sort((a, b) => b.relPct - a.relPct || a.meanPts - b.meanPts);
+  return {
+    season: String(proj.season || ''),
+    runDate: String(proj.run_date || ''),
+    nSims: Number(proj.n_sims) || 10000,
+    titleContenders,
+    relegationRisk,
+  };
+}
+
+function parseFootballChartsGoalTiming(gtJson) {
+  const stats = gtJson?.stats;
+  const rows = Array.isArray(gtJson?.data) ? gtJson.data : [];
+  if (!stats || rows.length === 0) return null;
+  const bins = Array.isArray(gtJson.time_bins) ? gtJson.time_bins : [];
+  const totals = Array.isArray(stats.period_totals) ? stats.period_totals : [];
+  const peakIdx = bins.indexOf(stats.most_active_period);
+  const peakCount = peakIdx >= 0 && typeof totals[peakIdx] === 'number' ? totals[peakIdx] : Math.max(0, ...totals);
+
+  const byLate = [...rows]
+    .map((r) => ({
+      team: cleanDisplayClubName(r?.team || ''),
+      total: Number(r?.total) || 0,
+      latePct: Number(r?.late_share_pct) || 0,
+    }))
+    .filter((r) => r.team && r.total >= 10)
+    .sort((a, b) => b.latePct - a.latePct || b.total - a.total);
+
+  return {
+    totalGoals: Number(stats.total_goals) || 0,
+    matches: Number(stats.match_count) || 0,
+    lateGoals: Number(stats.late_goals) || 0,
+    mostActivePeriod: String(stats.most_active_period || ''),
+    peakCount,
+    topLateTeam: byLate[0] || null,
+  };
+}
+
+async function fetchFootballChartsPl({
+  apiKey = '',
+  db = null,
+  now = new Date(),
+  fetchImpl = fetch,
+  timeoutMs = FOOTBALL_CHARTS_TIMEOUT_MS,
+  bypassCache = false,
+  logger = console,
+} = {}) {
+  const dayKey = formatUtcDay(now);
+
+  if (!bypassCache && FOOTBALL_CHARTS_DAILY_CACHE.has(dayKey)) {
+    const cached = FOOTBALL_CHARTS_DAILY_CACHE.get(dayKey);
+    return {
+      ok: Boolean(cached?.projection),
+      source: 'football-charts',
+      cached: true,
+      records: (cached?.projection?.titleContenders?.length || 0) + (cached?.goalTiming ? 1 : 0),
+      data: cached,
+      warning: null,
+    };
+  }
+
+  // Check Firestore daily cache (`apps/sports/scoreboard/fc_cache`) to guarantee <= 2 req/day across Actions runs
+  if (!bypassCache && db) {
+    try {
+      const snap = await db.collection('apps').doc('sports').collection('scoreboard').doc('fc_cache').get();
+      if (snap?.exists) {
+        const doc = snap.data() || {};
+        if (doc.dayKey === dayKey && doc.projection?.titleContenders?.length > 0) {
+          const cachedData = { projection: doc.projection, goalTiming: doc.goalTiming || null };
+          FOOTBALL_CHARTS_DAILY_CACHE.set(dayKey, cachedData);
+          return {
+            ok: true,
+            source: 'football-charts',
+            cached: true,
+            records: cachedData.projection.titleContenders.length + (cachedData.goalTiming ? 1 : 0),
+            data: cachedData,
+            warning: null,
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  const token = String(apiKey || '').trim();
+  const headers = { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  const warnings = [];
+  let projection = null;
+  let goalTiming = null;
+
+  try {
+    const [projRes, gtRes] = await Promise.all([
+      fetchWithTimeout('https://api.football-charts.com/api/v1/leagues/premier/projection/', { fetchImpl, timeoutMs, headers })
+        .catch((err) => ({ ok: false, error: err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : err?.message || String(err) })),
+      fetchWithTimeout('https://api.football-charts.com/api/v1/leagues/premier/goal-timing/', { fetchImpl, timeoutMs, headers })
+        .catch((err) => ({ ok: false, error: err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : err?.message || String(err) })),
+    ]);
+
+    if (projRes?.ok) {
+      projection = parseFootballChartsProjection(await projRes.json());
+    } else {
+      warnings.push(`projection: ${projRes?.error || `HTTP ${projRes?.status}`}`);
+    }
+
+    if (gtRes?.ok) {
+      goalTiming = parseFootballChartsGoalTiming(await gtRes.json());
+    } else {
+      warnings.push(`goal-timing: ${gtRes?.error || `HTTP ${gtRes?.status}`}`);
+    }
+
+    const data = { projection, goalTiming };
+    const records = (projection?.titleContenders?.length || 0) + (goalTiming ? 1 : 0);
+    if (records > 0) {
+      FOOTBALL_CHARTS_DAILY_CACHE.set(dayKey, data);
+      if (db) {
+        try {
+          await db.collection('apps').doc('sports').collection('scoreboard').doc('fc_cache').set({
+            dayKey,
+            updatedAt: now.toISOString(),
+            projection,
+            goalTiming,
+          });
+        } catch (_) {}
+      }
+    }
+
+    return {
+      ok: records > 0,
+      source: 'football-charts',
+      records,
+      data,
+      warning: warnings.length > 0 ? warnings.join('; ') : null,
+    };
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (logger?.warn) logger.warn('Football Charts adapter warning', { error: msg });
+    return { ok: false, source: 'football-charts', records: 0, data: { projection: null, goalTiming: null }, warning: msg };
+  }
+}
+
+// ============================================================================
+// 12. Adapter 12: Highlightly Football API (optional when HIGHLIGHTLY_API_KEY set)
+//     Fault-isolated for marquee PL/CL lineups, match events/VAR, and transfers/injuries.
+// ============================================================================
+async function fetchHighlightlyPlUcl({
+  apiKey = '',
+  now = new Date(),
+  fetchImpl = fetch,
+  timeoutMs = HIGHLIGHTLY_TIMEOUT_MS,
+  logger = console,
+} = {}) {
+  const token = String(apiKey || '').trim();
+  if (!token) {
+    return {
+      ok: false,
+      source: 'highlightly',
+      skipped: true,
+      records: 0,
+      data: { matches: [], events: [] },
+      warning: 'HIGHLIGHTLY_API_KEY not set (optional)',
+    };
+  }
+
+  const dateStr = formatUtcDay(now);
+  const headers = {
+    Accept: 'application/json',
+    'x-rapidapi-key': token,
+    Authorization: `Bearer ${token}`,
+  };
+  const warnings = [];
+  const matches = [];
+
+  try {
+    // 2 calls max per sync (PL + CL on current date) to stay comfortably within 100 req/day free tier
+    await Promise.all(
+      [
+        { comp: 'PL', leagueName: 'Premier League' },
+        { comp: 'CL', leagueName: 'UEFA Champions League' },
+      ].map(async (lg) => {
+        try {
+          const url = `https://sports.highlightly.net/football/matches?leagueName=${encodeURIComponent(lg.leagueName)}&date=${dateStr}&limit=10`;
+          const res = await fetchWithTimeout(url, { fetchImpl, timeoutMs, headers });
+          if (!res.ok) {
+            warnings.push(`Highlightly ${lg.comp} HTTP ${res.status}`);
+            return;
+          }
+          const json = await res.json();
+          const arr = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+          for (const m of arr) {
+            matches.push({ comp: lg.comp, raw: m });
+          }
+        } catch (err) {
+          warnings.push(`Highlightly ${lg.comp}: ${err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : err?.message || String(err)}`);
+        }
+      })
+    );
+    return {
+      ok: matches.length > 0,
+      source: 'highlightly',
+      records: matches.length,
+      data: { matches, events: [] },
+      warning: warnings.length > 0 ? warnings.join('; ') : null,
+    };
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (logger?.warn) logger.warn('Highlightly adapter warning', { error: msg });
+    return { ok: false, source: 'highlightly', records: 0, data: { matches: [], events: [] }, warning: msg };
+  }
+}
+
 /**
- * Parallel orchestrator for all 8 PL + UCL data adapters (strictly fault-isolated).
+ * Parallel orchestrator for all PL + UCL data adapters (strictly fault-isolated).
  */
 async function fetchAllPlUclSources({
   env = process.env,
+  db = null,
   now = new Date(),
   prefetchedMatches = null,
   enableUnderstat = false,
@@ -1560,7 +2097,16 @@ async function fetchAllPlUclSources({
         warning: 'Disabled by default (FotMob table.xg active)',
       });
 
-  const [footballData, fpl, espn, clubElo, bigBalls, uefa, understat, fotMob] = await Promise.all([
+  // Fetch FPL fixtures in parallel with bootstrap-static, then map player IDs once both resolve
+  const rawFplFixturesPromise = fetchWithTimeout('https://fantasy.premierleague.com/api/fixtures/', {
+    fetchImpl,
+    timeoutMs: Math.min(timeoutMs, FPL_FIXTURES_TIMEOUT_MS),
+    headers: { Accept: 'application/json' },
+  })
+    .then(async (res) => (res.ok ? { ok: true, raw: await res.json(), status: res.status } : { ok: false, status: res.status }))
+    .catch((err) => ({ ok: false, error: err?.name === 'AbortError' ? `FPL fixtures timeout (${Math.min(timeoutMs, FPL_FIXTURES_TIMEOUT_MS)}ms)` : err?.message || String(err) }));
+
+  const [footballData, fpl, espn, clubElo, bigBalls, uefa, understat, fotMob, rawFplFx, footballCharts, highlightly] = await Promise.all([
     fetchFootballDataPlUcl({ apiKey: env.FOOTBALL_DATA_API_KEY, now, prefetchedMatches, fetchImpl, sleepImpl, timeoutMs, logger }),
     fetchFplPlData({ now, fetchImpl, timeoutMs, logger }),
     fetchEspnPlUcl({ now, fetchImpl, timeoutMs, logger }),
@@ -1569,9 +2115,62 @@ async function fetchAllPlUclSources({
     fetchUefaUclMatches({ now, fetchImpl, timeoutMs, logger }),
     understatPromise,
     fetchFotMobPlUcl({ now, fetchImpl, timeoutMs, logger }),
+    rawFplFixturesPromise,
+    fetchFootballChartsPl({ apiKey: env.FOOTBALL_CHARTS_API_KEY, db, now, fetchImpl, timeoutMs: Math.min(timeoutMs, FOOTBALL_CHARTS_TIMEOUT_MS), logger }),
+    fetchHighlightlyPlUcl({ apiKey: env.HIGHLIGHTLY_API_KEY, now, fetchImpl, timeoutMs: Math.min(timeoutMs, HIGHLIGHTLY_TIMEOUT_MS), logger }),
   ]);
 
-  const sources = { footballData, fpl, espn, clubElo, bigBalls, uefa, understat, fotMob };
+  let fplFixtures;
+  if (rawFplFx?.ok && fpl?.data) {
+    const mapped = parseFplFixtureEvents(rawFplFx.raw, {
+      playerById: fpl.data.playerById || {},
+      teamById: fpl.data.teamById || {},
+    });
+    fplFixtures = {
+      ok: mapped.length > 0,
+      source: 'fpl-fixtures',
+      records: mapped.length,
+      data: { matches: mapped },
+      warning: mapped.length === 0 ? 'No mapped finished FPL fixtures' : null,
+    };
+  } else {
+    fplFixtures = {
+      ok: false,
+      source: 'fpl-fixtures',
+      records: 0,
+      data: { matches: [] },
+      warning: rawFplFx?.error || (rawFplFx?.status ? `FPL fixtures HTTP ${rawFplFx.status}` : 'FPL bootstrap unavailable for fixture mapping'),
+    };
+  }
+
+  // Enrich top upcoming PL & CL marquee teams with ESPN schedule form (fault-isolated, capped at 6 teams)
+  const baseSources = { footballData, fpl, fplFixtures, espn, clubElo, bigBalls, uefa, understat, fotMob, footballCharts, highlightly };
+  const mergedTeamIds = { ...ESPN_KNOWN_TEAM_IDS, ...(espn?.data?.teamIds || {}) };
+  const scheduleTargets = [];
+  for (const comp of ['PL', 'CL']) {
+    const st = getMergedStandings(baseSources, comp);
+    const up = getMergedUpcomingMatches(baseSources, comp);
+    const rankByKey = new Map((st?.total || []).map((r) => [r.teamKey, r.position]));
+    const marquee = up
+      .filter((fx) => {
+        const hr = rankByKey.get(fx.homeKey) || 99;
+        const ar = rankByKey.get(fx.awayKey) || 99;
+        return comp === 'PL' ? hr <= 8 && ar <= 8 : hr <= 16 && ar <= 16;
+      })
+      .slice(0, 2);
+    for (const fx of marquee) {
+      if (mergedTeamIds[fx.homeKey]) scheduleTargets.push({ comp, teamKey: fx.homeKey, espnId: mergedTeamIds[fx.homeKey] });
+      if (mergedTeamIds[fx.awayKey]) scheduleTargets.push({ comp, teamKey: fx.awayKey, espnId: mergedTeamIds[fx.awayKey] });
+    }
+  }
+  const espnSchedules = await fetchEspnTeamSchedules({
+    targets: scheduleTargets,
+    fetchImpl,
+    timeoutMs: Math.min(timeoutMs, ESPN_SCHEDULE_TIMEOUT_MS),
+    logger,
+  });
+
+  const sources = { ...baseSources, espnSchedules };
   const sourceStatus = Object.values(sources).map((s) => ({
     source: s.source,
     ok: Boolean(s.ok),
@@ -1595,6 +2194,7 @@ function makeFormulaStory({
   lines,
   publishedAt,
   matchStats = null,
+  nlg = null,
   priority = 50,
 }) {
   const cleanLead = String(lead || '').replace(/[.:\s]+$/, '').trim();
@@ -1610,9 +2210,11 @@ function makeFormulaStory({
     return null;
   }
 
+  const articleId = buildFormulaChangeHashId(formula, coreParts);
+  const tiRendered = nlg ? renderDeterministicTigrigna(nlg, articleId) : null;
   const pubDate = publishedAt instanceof Date && !Number.isNaN(publishedAt.getTime()) ? publishedAt : new Date();
   return {
-    articleId: buildFormulaChangeHashId(formula, coreParts),
+    articleId,
     type: 'MATCH',
     sourceType: 'leon-data',
     strictFormula: true,
@@ -1626,6 +2228,13 @@ function makeFormulaStory({
     summaryLines: cleanLines,
     enBody,
     enSummary: enBody,
+    ...(tiRendered
+      ? {
+          tiBody: tiRendered,
+          tiSummary: tiRendered,
+          nlgMode: 'deterministic_template',
+        }
+      : { nlgMode: 'llm_shielded' }),
     ...(matchStats ? { matchStats } : {}),
     _priority: priority,
   };
@@ -1701,7 +2310,7 @@ function getMergedUpcomingMatches(sources, comp) {
   return out;
 }
 
-// Formula 1: ESPN_BOX_SCORE ([MATCH·PL] / [MATCH·UCL])
+// Formula 1: ESPN_BOX_SCORE ([MATCH·PL] / [MATCH·UCL]) — 3 atomic 1-fact sentences
 function buildEspnBoxScoreStories(sources, now = new Date()) {
   const espnMatches = (sources?.espn?.data?.matches || []).filter(
     (m) =>
@@ -1725,59 +2334,223 @@ function buildEspnBoxScoreStories(sources, now = new Date()) {
         const scoreA = Math.abs(a.homeScore - a.awayScore) * 2 + (a.homeScore + a.awayScore);
         const scoreB = Math.abs(b.homeScore - b.awayScore) * 2 + (b.homeScore + b.awayScore);
         return scoreB - scoreA || new Date(b.utcDate).getTime() - new Date(a.utcDate).getTime();
+      })
+      .slice(0, 2);
+
+    compMatches.forEach((best, idx) => {
+      const compLabel = comp === 'PL' ? 'Premier League' : 'Champions League';
+      const tag = comp === 'PL' ? 'MATCH·PL' : 'MATCH·UCL';
+      const dateStr = formatHumanDate(best.utcDate);
+      const hs = best.stats.home;
+      const as = best.stats.away;
+      const hPoss = Math.round(hs.possessionPct);
+      const aPoss = Math.abs(hs.possessionPct + as.possessionPct - 100) <= 1.5 ? 100 - hPoss : Math.round(as.possessionPct);
+
+      let lead;
+      let s1;
+      if (best.homeScore > best.awayScore) {
+        lead = `${best.home} beat ${best.away} ${best.homeScore}-${best.awayScore} in the ${compLabel}`;
+        s1 = `${best.home} beat ${best.away} ${best.homeScore}-${best.awayScore}${dateStr ? ` on ${dateStr}` : ''}.`;
+      } else if (best.awayScore > best.homeScore) {
+        lead = `${best.away} beat ${best.home} ${best.awayScore}-${best.homeScore} in the ${compLabel}`;
+        s1 = `${best.away} beat ${best.home} ${best.awayScore}-${best.homeScore}${dateStr ? ` on ${dateStr}` : ''}.`;
+      } else {
+        lead = `${best.home} and ${best.away} drew ${best.homeScore}-${best.awayScore} in the ${compLabel}`;
+        s1 = `${best.home} and ${best.away} drew ${best.homeScore}-${best.awayScore}${dateStr ? ` on ${dateStr}` : ''}.`;
+      }
+      const s2 = `${best.home} had ${hPoss}% possession and ${hs.totalShots} shots with ${hs.shotsOnTarget} on target.`;
+      const s3 = `${best.away} had ${aPoss}% possession and ${as.totalShots} shots with ${as.shotsOnTarget} on target.`;
+
+      const story = makeFormulaStory({
+        formula: 'ESPN_BOX_SCORE',
+        tag,
+        src: `${compLabel} Match Data`,
+        coreParts: [comp, best.homeKey, best.awayKey, best.homeScore, best.awayScore, hPoss, hs.totalShots, hs.shotsOnTarget, as.totalShots, as.shotsOnTarget],
+        lead,
+        lines: [s1, s2, s3],
+        publishedAt: new Date(best.utcDate || now),
+        matchStats: {
+          h: best.home,
+          a: best.away,
+          hp: hPoss,
+          ap: aPoss,
+          hs: hs.totalShots,
+          as: as.totalShots,
+          hot: hs.shotsOnTarget,
+          aot: as.shotsOnTarget,
+        },
+        nlg: {
+          template: 'ESPN_BOX_SCORE',
+          vars: {
+            comp,
+            home: best.home,
+            away: best.away,
+            homeScore: best.homeScore,
+            awayScore: best.awayScore,
+            dateStr,
+            hPoss,
+            aPoss,
+            hShots: hs.totalShots,
+            aShots: as.totalShots,
+            hOn: hs.shotsOnTarget,
+            aOn: as.shotsOnTarget,
+          },
+        },
+        priority: (comp === 'CL' ? 96 : 95) - idx * 4,
       });
-    const best = compMatches[0];
-    if (!best) continue;
-
-    const compLabel = comp === 'PL' ? 'Premier League' : 'UEFA Champions League';
-    const tag = comp === 'PL' ? 'MATCH·PL' : 'MATCH·UCL';
-    const dateStr = formatHumanDate(best.utcDate);
-    const hs = best.stats.home;
-    const as = best.stats.away;
-    const hPoss = Math.round(hs.possessionPct);
-    const aPoss = Math.abs(hs.possessionPct + as.possessionPct - 100) <= 1.5 ? 100 - hPoss : Math.round(as.possessionPct);
-
-    let lead;
-    let s1;
-    if (best.homeScore > best.awayScore) {
-      lead = `${best.home} beat ${best.away} ${best.homeScore}-${best.awayScore} in ${compLabel}`;
-      s1 = `${best.home} defeated ${best.away} ${best.homeScore}-${best.awayScore} in the ${compLabel}${dateStr ? ` on ${dateStr}` : ''}.`;
-    } else if (best.awayScore > best.homeScore) {
-      lead = `${best.away} beat ${best.home} ${best.awayScore}-${best.homeScore} in ${compLabel}`;
-      s1 = `${best.away} defeated ${best.home} ${best.awayScore}-${best.homeScore} away in the ${compLabel}${dateStr ? ` on ${dateStr}` : ''}.`;
-    } else {
-      lead = `${best.home} and ${best.away} drew ${best.homeScore}-${best.awayScore} in ${compLabel}`;
-      s1 = `${best.home} and ${best.away} drew ${best.homeScore}-${best.awayScore} in the ${compLabel}${dateStr ? ` on ${dateStr}` : ''}.`;
-    }
-    const s2 = `${best.home} had ${hPoss}% ball possession with ${hs.totalShots} total shots and ${hs.shotsOnTarget} shots on target.`;
-    const s3 = `${best.away} had ${aPoss}% ball possession with ${as.totalShots} total shots and ${as.shotsOnTarget} shots on target.`;
-
-    const story = makeFormulaStory({
-      formula: 'ESPN_BOX_SCORE',
-      tag,
-      src: `${compLabel} Match Data`,
-      coreParts: [comp, best.homeKey, best.awayKey, best.homeScore, best.awayScore, hPoss, hs.totalShots, hs.shotsOnTarget, as.totalShots, as.shotsOnTarget],
-      lead,
-      lines: [s1, s2, s3],
-      publishedAt: new Date(best.utcDate || now),
-      matchStats: {
-        h: best.home,
-        a: best.away,
-        hp: hPoss,
-        ap: aPoss,
-        hs: hs.totalShots,
-        as: as.totalShots,
-        hot: hs.shotsOnTarget,
-        aot: as.shotsOnTarget,
-      },
-      priority: comp === 'CL' ? 96 : 95,
+      if (story) stories.push(story);
     });
-    if (story) stories.push(story);
   }
   return stories;
 }
 
-// Formula 2: CLUBELO_UPSET ([UPSET·PL] / [UPSET·UCL])
+// Formula 1b: FPL_MATCH_SCORERS ([MATCH·PL]) — Finished PL match scorers, saves & cards (3 atomic sentences)
+function buildFplMatchScorersStories(sources, now = new Date()) {
+  const matches = sources?.fplFixtures?.data?.matches || [];
+  if (matches.length === 0) return [];
+
+  const formatScorerSentence = (teamName, scorersArr) => {
+    if (!Array.isArray(scorersArr) || scorersArr.length === 0) return '';
+    const top = scorersArr.slice(0, 2);
+    if (top.length === 1) {
+      const p = top[0];
+      return p.count > 1
+        ? `${p.name} scored ${p.count} goals for ${teamName}.`
+        : `${p.name} scored for ${teamName}.`;
+    }
+    return `${top[0].name} and ${top[1].name} scored for ${teamName}.`;
+  };
+
+  const ranked = [...matches]
+    .filter((m) => (m.goals?.home?.length || 0) + (m.goals?.away?.length || 0) > 0 || m.topSaves)
+    .sort((a, b) => {
+      const dateCmp = String(b.utcDate || '').slice(0, 10).localeCompare(String(a.utcDate || '').slice(0, 10));
+      if (dateCmp !== 0) return dateCmp;
+      return (b.homeScore + b.awayScore) - (a.homeScore + a.awayScore);
+    })
+    .slice(0, 3);
+
+  const stories = [];
+  ranked.forEach((m, idx) => {
+    const dateStr = formatHumanDate(m.utcDate);
+    let lead;
+    let s1;
+    if (m.homeScore > m.awayScore) {
+      lead = `${m.home} beat ${m.away} ${m.homeScore}-${m.awayScore} in the Premier League`;
+      s1 = `${m.home} beat ${m.away} ${m.homeScore}-${m.awayScore}${dateStr ? ` on ${dateStr}` : ''}.`;
+    } else if (m.awayScore > m.homeScore) {
+      lead = `${m.away} beat ${m.home} ${m.awayScore}-${m.homeScore} in the Premier League`;
+      s1 = `${m.away} beat ${m.home} ${m.awayScore}-${m.homeScore}${dateStr ? ` on ${dateStr}` : ''}.`;
+    } else {
+      lead = `${m.home} and ${m.away} drew ${m.homeScore}-${m.awayScore} in the Premier League`;
+      s1 = `${m.home} and ${m.away} drew ${m.homeScore}-${m.awayScore}${dateStr ? ` on ${dateStr}` : ''}.`;
+    }
+
+    // Sentence 2: primary goalscorers (winner first, or home side on draw)
+    let s2 = '';
+    let primaryScorers = [];
+    let primaryScorerTeam = '';
+    if (m.awayScore > m.homeScore && m.goals.away.length > 0) {
+      s2 = formatScorerSentence(m.away, m.goals.away);
+      primaryScorers = m.goals.away;
+      primaryScorerTeam = m.away;
+    } else if (m.goals.home.length > 0) {
+      s2 = formatScorerSentence(m.home, m.goals.home);
+      primaryScorers = m.goals.home;
+      primaryScorerTeam = m.home;
+    } else if (m.goals.away.length > 0) {
+      s2 = formatScorerSentence(m.away, m.goals.away);
+      primaryScorers = m.goals.away;
+      primaryScorerTeam = m.away;
+    } else {
+      s2 = 'Neither side scored a goal in the match.';
+    }
+
+    // Sentence 3: opposing scorer, red card, key goalkeeper saves, or yellow cards
+    let s3 = '';
+    let extraKind = '';
+    let extraPlayer = '';
+    let extraTeam = '';
+    let extraCount = 0;
+    let extraScorers = [];
+    const otherTeamScorers = m.awayScore > m.homeScore ? m.goals.home : m.goals.away;
+    const otherTeamName = m.awayScore > m.homeScore ? m.home : m.away;
+    if (m.topRedCard) {
+      s3 = `${m.topRedCard.name} received a red card for ${m.topRedCard.team}.`;
+      extraKind = 'red';
+      extraPlayer = m.topRedCard.name;
+      extraTeam = m.topRedCard.team;
+    } else if (otherTeamScorers.length > 0 && m.homeScore > 0 && m.awayScore > 0) {
+      s3 = formatScorerSentence(otherTeamName, otherTeamScorers);
+      extraKind = 'other_scorers';
+      extraTeam = otherTeamName;
+      extraScorers = otherTeamScorers;
+    } else if (m.topSaves && m.topSaves.count >= 2) {
+      s3 = `${m.topSaves.name} made ${m.topSaves.count} saves for ${m.topSaves.team}.`;
+      extraKind = 'saves';
+      extraPlayer = m.topSaves.name;
+      extraTeam = m.topSaves.team;
+      extraCount = m.topSaves.count;
+    } else {
+      const totalYellows =
+        (m.yellowCards?.home || []).reduce((acc, x) => acc + x.count, 0) +
+        (m.yellowCards?.away || []).reduce((acc, x) => acc + x.count, 0);
+      if (totalYellows > 0) {
+        s3 = `The match featured ${totalYellows} yellow ${totalYellows === 1 ? 'card' : 'cards'} in total.`;
+        extraKind = 'yellows';
+        extraCount = totalYellows;
+      } else if (m.topBonus) {
+        s3 = `${m.topBonus.name} of ${m.topBonus.team} earned ${m.topBonus.count} bonus points.`;
+        extraKind = 'bonus';
+        extraPlayer = m.topBonus.name;
+        extraTeam = m.topBonus.team;
+        extraCount = m.topBonus.count;
+      }
+    }
+
+    const lines = [s1, s2, s3].filter(Boolean);
+    const story = makeFormulaStory({
+      formula: 'FPL_MATCH_SCORERS',
+      tag: 'MATCH·PL',
+      src: 'Premier League Match Events',
+      coreParts: [
+        m.homeKey,
+        m.awayKey,
+        m.homeScore,
+        m.awayScore,
+        m.goals.home.map((g) => `${g.name}:${g.count}`).join(','),
+        m.goals.away.map((g) => `${g.name}:${g.count}`).join(','),
+        m.topSaves?.name || '',
+        m.topSaves?.count || 0,
+      ],
+      lead,
+      lines,
+      publishedAt: new Date(m.utcDate || now),
+      nlg: {
+        template: 'FPL_MATCH_SCORERS',
+        vars: {
+          home: m.home,
+          away: m.away,
+          homeScore: m.homeScore,
+          awayScore: m.awayScore,
+          dateStr,
+          primaryScorers,
+          primaryScorerTeam,
+          extraKind,
+          extraPlayer,
+          extraTeam,
+          extraCount,
+          extraScorers,
+        },
+      },
+      priority: 94 - idx * 3,
+    });
+    if (story) stories.push(story);
+  });
+  return stories;
+}
+
+// Formula 2: CLUBELO_UPSET ([UPSET·PL] / [UPSET·UCL]) — 3 atomic 1-fact sentences
 function buildClubEloUpsetStories(sources, now = new Date()) {
   const ratings = sources?.clubElo?.data?.ratingsByKey || {};
   if (Object.keys(ratings).length === 0) return [];
@@ -1802,7 +2575,7 @@ function buildClubEloUpsetStories(sources, now = new Date()) {
     const gap = lElo.elo - wElo.elo;
     if (gap < CLUBELO_UPSET_MIN_GAP) continue;
 
-    const compLabel = m.comp === 'PL' ? 'Premier League' : 'UEFA Champions League';
+    const compLabel = m.comp === 'PL' ? 'Premier League' : 'Champions League';
     const tag = m.comp === 'PL' ? 'UPSET·PL' : 'UPSET·UCL';
     const dateStr = formatHumanDate(m.utcDate);
 
@@ -1811,12 +2584,17 @@ function buildClubEloUpsetStories(sources, now = new Date()) {
       tag,
       src: `${compLabel} Rating Upset`,
       coreParts: [m.comp, winnerKey, loserKey, wScore, lScore, wElo.elo, lElo.elo],
-      lead: `${winner} upset ${loser} ${wScore}-${lScore} in ${compLabel}`,
+      lead: `${winner} upset ${loser} ${wScore}-${lScore} in the ${compLabel}`,
       lines: [
-        `${winner} defeated ${loser} ${wScore}-${lScore}${homeWon ? '' : ' away'} in the ${compLabel}${dateStr ? ` on ${dateStr}` : ''}.`,
-        `${loser} entered the match with an Elo rating of ${lElo.elo}, which was ${gap} points higher than ${winner} on ${wElo.elo}.`,
+        `${winner} beat ${loser} ${wScore}-${lScore}${dateStr ? ` on ${dateStr}` : ''}.`,
+        `${loser} had an Elo rating of ${lElo.elo} before kickoff.`,
+        `${winner} held an Elo rating of ${wElo.elo}, ${gap} points lower.`,
       ],
       publishedAt: new Date(m.utcDate || now),
+      nlg: {
+        template: 'CLUBELO_UPSET',
+        vars: { comp: m.comp, winner, loser, wScore, lScore, dateStr, wElo: wElo.elo, lElo: lElo.elo, gap },
+      },
       priority: 100 + Math.min(30, Math.floor(gap / 10)),
     });
     if (story) upsets.push({ gap, story });
@@ -1826,7 +2604,7 @@ function buildClubEloUpsetStories(sources, now = new Date()) {
   return upsets.slice(0, 2).map((u) => u.story);
 }
 
-// Formula 3: FPL_SCORERS_RACE ([STAT·PL])
+// Formula 3: FPL_SCORERS_RACE ([STAT·PL]) — 3 atomic 1-fact sentences
 function buildFplScorersRaceStory(sources, now = new Date()) {
   const fpl = sources?.fpl?.data;
   const scorers = fpl?.topScorers?.length >= 2 ? fpl.topScorers : sources?.footballData?.data?.scorers?.PL || [];
@@ -1841,23 +2619,19 @@ function buildFplScorersRaceStory(sources, now = new Date()) {
 
   const lines = [];
   if (gap === 0) {
-    lines.push(
-      `${name1} of ${s1.team} and ${name2} of ${s2.team} are tied for first in the Premier League goalscoring race with ${s1.goals} goals each.`
-    );
+    lines.push(`${name1} of ${s1.team} has ${s1.goals} Premier League goals.`);
+    lines.push(`${name2} of ${s2.team} is tied on ${s2.goals} goals.`);
   } else {
-    lines.push(
-      `${name1} of ${s1.team} leads the Premier League scoring chart with ${s1.goals} goals, ${gap} ${gap === 1 ? 'goal' : 'goals'} ahead of ${name2} of ${s2.team} on ${s2.goals} goals.`
-    );
+    lines.push(`${name1} of ${s1.team} leads the Premier League with ${s1.goals} goals.`);
+    lines.push(`${name2} of ${s2.team} is second with ${s2.goals} goals, ${gap} behind.`);
   }
 
   const topAssist = assists[0];
   if (topAssist) {
-    lines.push(
-      `${topAssist.name} of ${topAssist.team} leads the Premier League in assists with ${topAssist.assists} assists.`
-    );
+    lines.push(`${topAssist.name} of ${topAssist.team} leads the league with ${topAssist.assists} assists.`);
   } else if (scorers[2]) {
     const s3 = scorers[2];
-    lines.push(`${s3.name || s3.player} of ${s3.team} sits third with ${s3.goals} goals.`);
+    lines.push(`${s3.name || s3.player} of ${s3.team} is third with ${s3.goals} goals.`);
   }
 
   return makeFormulaStory({
@@ -1865,14 +2639,32 @@ function buildFplScorersRaceStory(sources, now = new Date()) {
     tag: 'STAT·PL',
     src: 'Premier League Scoring Stats',
     coreParts: [name1, s1.goals, name2, s2.goals, topAssist?.name || '', topAssist?.assists || 0],
-    lead: `Premier League Golden Boot race led by ${name1}`,
+    lead: `${name1} leads Premier League scoring chart`,
     lines,
     publishedAt: now,
+    nlg: {
+      template: 'FPL_SCORERS_RACE',
+      vars: {
+        name1,
+        team1: s1.team,
+        goals1: s1.goals,
+        name2,
+        team2: s2.team,
+        goals2: s2.goals,
+        gap,
+        assistName: topAssist?.name || '',
+        assistTeam: topAssist?.team || '',
+        assists1: topAssist?.assists || 0,
+        name3: !topAssist && scorers[2] ? scorers[2].name || scorers[2].player : '',
+        team3: !topAssist && scorers[2] ? scorers[2].team : '',
+        goals3: !topAssist && scorers[2] ? scorers[2].goals : 0,
+      },
+    },
     priority: 88,
   });
 }
 
-// Formula 4: UCL_SCORERS_RACE ([STAT·UCL])
+// Formula 4: UCL_SCORERS_RACE ([STAT·UCL]) — 3 atomic 1-fact sentences
 function buildUclScorersRaceStory(sources, now = new Date()) {
   const fdScorers = sources?.footballData?.data?.scorers?.CL || [];
   const fmScorers = sources?.fotMob?.data?.CL?.topScorers || [];
@@ -1885,71 +2677,109 @@ function buildUclScorersRaceStory(sources, now = new Date()) {
   const lines = [];
 
   if (gap === 0) {
-    lines.push(
-      `${p1.player} of ${p1.team} and ${p2.player} of ${p2.team} share top spot in the UEFA Champions League scoring chart with ${p1.goals} goals each.`
-    );
+    lines.push(`${p1.player} of ${p1.team} has ${p1.goals} Champions League goals.`);
+    lines.push(`${p2.player} of ${p2.team} is tied on ${p2.goals} goals.`);
   } else {
-    lines.push(
-      `${p1.player} of ${p1.team} leads the UEFA Champions League scoring chart with ${p1.goals} goals, ${gap} ${gap === 1 ? 'goal' : 'goals'} ahead of ${p2.player} of ${p2.team} on ${p2.goals} goals.`
-    );
+    lines.push(`${p1.player} of ${p1.team} leads the Champions League with ${p1.goals} goals.`);
+    lines.push(`${p2.player} of ${p2.team} is second with ${p2.goals} goals, ${gap} behind.`);
   }
 
   if (p1.playedMatches > 0) {
-    lines.push(
-      `${p1.player} has recorded ${p1.goals} goals and ${p1.assists} assists in ${p1.playedMatches} Champions League matches.`
-    );
+    lines.push(`${p1.player} has ${p1.goals} goals and ${p1.assists} assists in ${p1.playedMatches} matches.`);
   } else if (list[2]) {
     const p3 = list[2];
-    lines.push(`${p3.player} of ${p3.team} follows with ${p3.goals} Champions League goals.`);
+    lines.push(`${p3.player} of ${p3.team} has ${p3.goals} Champions League goals.`);
   }
 
   return makeFormulaStory({
     formula: 'UCL_SCORERS_RACE',
     tag: 'STAT·UCL',
-    src: 'UEFA Champions League Scoring Stats',
+    src: 'Champions League Scoring Stats',
     coreParts: [p1.player, p1.goals, p1.assists, p1.playedMatches, p2.player, p2.goals],
-    lead: `Champions League top scorers led by ${p1.player}`,
+    lead: `${p1.player} leads Champions League scoring chart`,
     lines,
     publishedAt: now,
+    nlg: {
+      template: 'UCL_SCORERS_RACE',
+      vars: {
+        name1: p1.player,
+        team1: p1.team,
+        goals1: p1.goals,
+        assists1: p1.assists || 0,
+        playedMatches: p1.playedMatches || 0,
+        name2: p2.player,
+        team2: p2.team,
+        goals2: p2.goals,
+        gap,
+        name3: !p1.playedMatches && list[2] ? list[2].player : '',
+        team3: !p1.playedMatches && list[2] ? list[2].team : '',
+        goals3: !p1.playedMatches && list[2] ? list[2].goals : 0,
+      },
+    },
     priority: 86,
   });
 }
 
-// Formula 5: UNDERSTAT_XG_GAP ([XG·PL])
-function buildUnderstatXgGapStory(sources, now = new Date()) {
+// Formula 5: UNDERSTAT_XG_GAP ([XG·PL]) — up to 2 (top underperformer + top overperformer), 3 atomic sentences
+function buildUnderstatXgGapStories(sources, now = new Date()) {
   const usTeams = sources?.understat?.data?.teams || [];
   const fmTeams = sources?.fotMob?.data?.PL?.xgTable || [];
   const teams = usTeams.length > 0 ? usTeams : fmTeams;
-  if (teams.length === 0) return null;
+  if (teams.length === 0) return [];
 
-  const ranked = [...teams]
-    .filter((t) => Math.abs(t.ptsDiff) >= UNDERSTAT_XG_MIN_GAP)
+  const qualifying = [...teams].filter((t) => Math.abs(t.ptsDiff) >= UNDERSTAT_XG_MIN_GAP);
+  if (qualifying.length === 0) return [];
+
+  const under = qualifying.filter((t) => t.ptsDiff < 0).sort((a, b) => a.ptsDiff - b.ptsDiff)[0];
+  const over = qualifying.filter((t) => t.ptsDiff > 0).sort((a, b) => b.ptsDiff - a.ptsDiff)[0];
+  const picks = [under, over]
+    .filter(Boolean)
     .sort((a, b) => Math.abs(b.ptsDiff) - Math.abs(a.ptsDiff));
 
-  const best = ranked[0];
-  if (!best) return null;
-
-  const over = best.ptsDiff > 0;
-  const absGap = round1(Math.abs(best.ptsDiff));
-  const xGStr = round1(best.xG);
-  const xPtsStr = round1(best.xPTS);
-
-  return makeFormulaStory({
-    formula: 'UNDERSTAT_XG_GAP',
-    tag: 'XG·PL',
-    src: 'Premier League Expected Points',
-    coreParts: [best.teamKey, best.rank, best.points, best.goals, xGStr, xPtsStr, best.xRank],
-    lead: `${best.team} ${over ? 'outperforming' : 'trailing'} Premier League expected points by ${absGap}`,
-    lines: [
-      `${best.team} are ${ordinalEn(best.rank)} in the Premier League with ${best.points} points and ${best.goals} goals scored.`,
-      `Their expected goals stand at ${xGStr} with ${xPtsStr} expected points, which places them ${ordinalEn(best.xRank)} in the expected table by a gap of ${absGap} points.`,
-    ],
-    publishedAt: now,
-    priority: 90,
-  });
+  return picks
+    .map((best, idx) => {
+      const isOver = best.ptsDiff > 0;
+      const absGap = round1(Math.abs(best.ptsDiff));
+      const xGStr = round1(best.xG);
+      const xPtsStr = round1(best.xPTS);
+      return makeFormulaStory({
+        formula: 'UNDERSTAT_XG_GAP',
+        tag: 'XG·PL',
+        src: 'Premier League Expected Points',
+        coreParts: [best.teamKey, best.rank, best.points, best.goals, xGStr, xPtsStr, best.xRank],
+        lead: `${best.team} ${isOver ? 'outperforming' : 'trailing'} expected points by ${absGap}`,
+        lines: [
+          `${best.team} are ${ordinalEn(best.rank)} in the Premier League with ${best.points} points.`,
+          `${best.team} scored ${best.goals} goals from ${xGStr} expected goals.`,
+          `Their ${xPtsStr} expected points rank ${ordinalEn(best.xRank)}, a gap of ${absGap}.`,
+        ],
+        publishedAt: now,
+        nlg: {
+          template: 'UNDERSTAT_XG_GAP',
+          vars: {
+            team: best.team,
+            isOver,
+            rank: best.rank,
+            points: best.points,
+            goals: best.goals,
+            xG: xGStr,
+            xPTS: xPtsStr,
+            xRank: best.xRank,
+            absGap,
+          },
+        },
+        priority: 90 - idx * 4,
+      });
+    })
+    .filter(Boolean);
 }
 
-// Formula 6: TABLE_RACE ([TABLE·PL] / [TABLE·UCL])
+// Backward-compatible single-item wrapper
+function buildUnderstatXgGapStory(sources, now = new Date()) {
+  return buildUnderstatXgGapStories(sources, now)[0] || null;
+}
+
+// Formula 6: TABLE_RACE ([TABLE·PL] / [TABLE·UCL]) — 3 atomic 1-fact sentences
 function buildTableRaceStories(sources, now = new Date()) {
   const stories = [];
   for (const comp of ['PL', 'CL']) {
@@ -1959,36 +2789,24 @@ function buildTableRaceStories(sources, now = new Date()) {
     const p1 = st.total[0];
     const p2 = st.total[1];
     const gap = p1.points - p2.points;
-    const compLabel = comp === 'PL' ? 'Premier League' : 'UEFA Champions League';
+    const compLabel = comp === 'PL' ? 'Premier League' : 'Champions League';
     const tag = comp === 'PL' ? 'TABLE·PL' : 'TABLE·UCL';
 
     const homeRow = st.home.find((r) => r.teamKey === p1.teamKey) || null;
     const lines = [];
+    lines.push(`${p1.team} lead the ${compLabel} with ${p1.points} points in ${p1.playedGames} matches.`);
     if (gap === 0) {
-      lines.push(
-        `${p1.team} lead the ${compLabel} on goal difference ahead of ${p2.team}, with both clubs on ${p1.points} points after ${p1.playedGames} matches.`
-      );
+      lines.push(`${p2.team} are second on ${p2.points} points with ${formatSignedInt(p2.goalDifference)} goal difference.`);
     } else {
-      lines.push(
-        `${p1.team} lead the ${compLabel} with ${p1.points} points after ${p1.playedGames} matches, ${gap} ${gap === 1 ? 'point' : 'points'} ahead of ${p2.team} on ${p2.points} points.`
-      );
-    }
-    if (p1.goalDifference === p2.goalDifference) {
-      lines.push(
-        `Both ${p1.team} and ${p2.team} hold a goal difference of ${formatSignedInt(p1.goalDifference)}.`
-      );
-    } else {
-      lines.push(
-        `${p1.team} hold a goal difference of ${formatSignedInt(p1.goalDifference)} compared to ${formatSignedInt(p2.goalDifference)} for ${p2.team}.`
-      );
+      lines.push(`${p2.team} are second with ${p2.points} points, ${gap} ${gap === 1 ? 'point' : 'points'} behind.`);
     }
     if (homeRow && homeRow.playedGames > 0) {
       const wLbl = homeRow.won === 1 ? 'win' : 'wins';
       const dLbl = homeRow.draw === 1 ? 'draw' : 'draws';
       const lLbl = homeRow.lost === 1 ? 'loss' : 'losses';
-      lines.push(
-        `At home, ${p1.team} have recorded ${homeRow.won} ${wLbl}, ${homeRow.draw} ${dLbl}, and ${homeRow.lost} ${lLbl}.`
-      );
+      lines.push(`At home, ${p1.team} have ${homeRow.won} ${wLbl}, ${homeRow.draw} ${dLbl}, and ${homeRow.lost} ${lLbl}.`);
+    } else {
+      lines.push(`${p1.team} hold a goal difference of ${formatSignedInt(p1.goalDifference)}.`);
     }
 
     const story = makeFormulaStory({
@@ -1999,6 +2817,24 @@ function buildTableRaceStories(sources, now = new Date()) {
       lead: `${p1.team} lead ${compLabel} ahead of ${p2.team}`,
       lines,
       publishedAt: now,
+      nlg: {
+        template: 'TABLE_RACE',
+        vars: {
+          comp,
+          team1: p1.team,
+          team2: p2.team,
+          points1: p1.points,
+          played1: p1.playedGames,
+          points2: p2.points,
+          gap,
+          gd1: formatSignedInt(p1.goalDifference),
+          gd2: formatSignedInt(p2.goalDifference),
+          hasHome: Boolean(homeRow && homeRow.playedGames > 0),
+          homeW: homeRow?.won || 0,
+          homeD: homeRow?.draw || 0,
+          homeL: homeRow?.lost || 0,
+        },
+      },
       priority: comp === 'PL' ? 85 : 82,
     });
     if (story) stories.push(story);
@@ -2006,64 +2842,70 @@ function buildTableRaceStories(sources, now = new Date()) {
   return stories;
 }
 
-// Formula 7: FPL_INJURY_ALERT ([INJ·PL])
-function buildFplInjuryAlertStory(sources, now = new Date()) {
+// Formula 7: FPL_INJURY_ALERT ([INJ·PL]) — up to 2 high-ownership stars, 3 atomic 1-fact sentences
+function buildFplInjuryAlertStories(sources, now = new Date()) {
   const injuries = sources?.fpl?.data?.highOwnInjuries || [];
-  if (injuries.length === 0) return null;
+  if (injuries.length === 0) return [];
 
   const upcomingPl = getMergedUpcomingMatches(sources, 'PL');
-  // Prefer an unavailable/doubtful high-ownership star whose club has an upcoming scheduled PL fixture
-  let chosen = null;
-  let nextFix = null;
-  for (const p of injuries) {
-    const fx = upcomingPl.find((m) => m.homeKey === p.teamKey || m.awayKey === p.teamKey);
-    if (fx) {
-      chosen = p;
-      nextFix = fx;
-      break;
-    }
-  }
-  if (!chosen) chosen = injuries[0];
-
-  const statusText =
-    chosen.status === 's'
-      ? 'is suspended'
-      : chosen.chance !== null && chosen.chance > 0
-        ? `is doubtful with a ${chosen.chance}% chance of playing`
-        : 'is ruled out through injury';
-
-  const lines = [
-    `${chosen.name} of ${chosen.team} ${statusText} ahead of the next Premier League round.`,
-  ];
-
-  const coreParts = [chosen.name, chosen.teamKey, chosen.status, chosen.chance ?? -1, chosen.news.slice(0, 40)];
-
-  if (nextFix) {
-    const isHome = nextFix.homeKey === chosen.teamKey;
-    const opp = isHome ? nextFix.away : nextFix.home;
-    const dateStr = formatHumanDate(nextFix.utcDate);
-    lines.push(
-      `${chosen.team} ${isHome ? 'plays at home against' : 'plays away against'} ${opp}${dateStr ? ` on ${dateStr}` : ''}.`
-    );
-    coreParts.push(opp, String(nextFix.utcDate || '').slice(0, 10));
-  } else {
-    const cleanReport = formatCleanInjurySentence(chosen.news);
-    if (cleanReport) lines.push(cleanReport);
-  }
-
-  return makeFormulaStory({
-    formula: 'FPL_INJURY_ALERT',
-    tag: 'INJ·PL',
-    src: 'Premier League Availability',
-    coreParts,
-    lead: `${chosen.team} availability update on ${chosen.name}`,
-    lines,
-    publishedAt: now,
-    priority: 84,
+  const sorted = [...injuries].sort((a, b) => {
+    const aHasFx = upcomingPl.some((m) => m.homeKey === a.teamKey || m.awayKey === a.teamKey) ? 1 : 0;
+    const bHasFx = upcomingPl.some((m) => m.homeKey === b.teamKey || m.awayKey === b.teamKey) ? 1 : 0;
+    return bHasFx - aHasFx || b.ownership - a.ownership;
   });
+
+  const stories = [];
+  const seenClubs = new Set();
+  for (const chosen of sorted) {
+    if (stories.length >= 2) break;
+    if (seenClubs.has(chosen.teamKey)) continue;
+    seenClubs.add(chosen.teamKey);
+
+    const nextFix = upcomingPl.find((m) => m.homeKey === chosen.teamKey || m.awayKey === chosen.teamKey) || null;
+    const s1 =
+      chosen.status === 's'
+        ? `${chosen.name} of ${chosen.team} is suspended for the next match.`
+        : chosen.chance !== null && chosen.chance > 0
+          ? `${chosen.name} of ${chosen.team} has a ${chosen.chance}% chance of playing.`
+          : `${chosen.name} of ${chosen.team} is ruled out with an injury.`;
+
+    const coreParts = [chosen.name, chosen.teamKey, chosen.status, chosen.chance ?? -1, chosen.news.slice(0, 40)];
+    const lines = [s1];
+
+    if (nextFix) {
+      const isHome = nextFix.homeKey === chosen.teamKey;
+      const opp = isHome ? nextFix.away : nextFix.home;
+      const dateStr = formatHumanDate(nextFix.utcDate);
+      lines.push(`${chosen.team} faces ${opp}${dateStr ? ` on ${dateStr}` : ''}.`);
+      coreParts.push(opp, String(nextFix.utcDate || '').slice(0, 10));
+    } else {
+      const cleanReport = formatCleanInjurySentence(chosen.news);
+      if (cleanReport) lines.push(cleanReport);
+    }
+
+    const ownRounded = round1(chosen.ownership);
+    lines.push(`${chosen.name} is selected by ${ownRounded}% of Premier League fantasy managers.`);
+
+    const story = makeFormulaStory({
+      formula: 'FPL_INJURY_ALERT',
+      tag: 'INJ·PL',
+      src: 'Premier League Availability',
+      coreParts,
+      lead: `${chosen.team} availability update on ${chosen.name}`,
+      lines,
+      publishedAt: now,
+      priority: 84 - stories.length * 4,
+    });
+    if (story) stories.push(story);
+  }
+  return stories;
 }
 
-// Formula 8: PL_BIG_PREVIEW ([MATCH·PL])
+function buildFplInjuryAlertStory(sources, now = new Date()) {
+  return buildFplInjuryAlertStories(sources, now)[0] || null;
+}
+
+// Formula 8: PL_BIG_PREVIEW ([MATCH·PL]) — enriched with ESPN schedule form & FPL scorers (3 atomic sentences)
 function buildPlBigPreviewStory(sources, now = new Date()) {
   const plStandings = getMergedStandings(sources, 'PL');
   const upcomingPl = getMergedUpcomingMatches(sources, 'PL');
@@ -2071,6 +2913,7 @@ function buildPlBigPreviewStory(sources, now = new Date()) {
 
   const rowByKey = new Map(plStandings.total.map((r) => [r.teamKey, r]));
   const scorerByClub = sources?.fpl?.data?.topScorerByClub || {};
+  const formByKey = sources?.espnSchedules?.data?.formByKey || {};
 
   const candidates = [];
   for (const fx of upcomingPl) {
@@ -2087,16 +2930,17 @@ function buildPlBigPreviewStory(sources, now = new Date()) {
   const dateStr = formatHumanDate(fx.utcDate);
 
   const lines = [
-    `${ordinalEn(hRow.position)}-placed ${fx.home} plays at home against ${ordinalEn(aRow.position)}-placed ${fx.away} in the Premier League${dateStr ? ` on ${dateStr}` : ''}.`,
-    `${fx.home} have ${hRow.points} points from ${hRow.playedGames} matches, while ${fx.away} have ${aRow.points} points from ${aRow.playedGames} matches.`,
+    `${fx.home} faces ${fx.away} in the Premier League${dateStr ? ` on ${dateStr}` : ''}.`,
+    `${fx.home} are ${ordinalEn(hRow.position)} with ${hRow.points} points and ${fx.away} are ${ordinalEn(aRow.position)} with ${aRow.points}.`,
   ];
 
+  const hForm = formByKey[`PL:${fx.homeKey}`];
   const hTop = scorerByClub[fx.homeKey];
   const aTop = scorerByClub[fx.awayKey];
-  if (hTop && aTop) {
-    lines.push(
-      `${hTop.name} leads ${fx.home} with ${hTop.goals} league goals, and ${aTop.name} leads ${fx.away} with ${aTop.goals} league goals.`
-    );
+  if (hForm && hForm.played >= 3) {
+    lines.push(`${fx.home} won ${hForm.wins} of their last ${hForm.played} Premier League matches.`);
+  } else if (hTop && aTop) {
+    lines.push(`${hTop.name} has ${hTop.goals} goals while ${aTop.name} has ${aTop.goals} goals.`);
   }
 
   return makeFormulaStory({
@@ -2111,24 +2955,184 @@ function buildPlBigPreviewStory(sources, now = new Date()) {
       aRow.position,
       aRow.points,
       String(fx.utcDate || '').slice(0, 10),
+      hForm?.wins ?? -1,
       hTop?.name || '',
       hTop?.goals || 0,
       aTop?.name || '',
       aTop?.goals || 0,
     ],
-    lead: `${fx.home} plays at home against ${fx.away} in the Premier League`,
+    lead: `${fx.home} faces ${fx.away} in the Premier League`,
     lines,
     publishedAt: now,
+    nlg: {
+      template: 'PL_BIG_PREVIEW',
+      vars: {
+        comp: 'PL',
+        home: fx.home,
+        away: fx.away,
+        dateStr,
+        homePos: hRow.position,
+        homePts: hRow.points,
+        awayPos: aRow.position,
+        awayPts: aRow.points,
+        homePlayed: hRow.playedGames,
+        homeGd: formatSignedInt(hRow.goalDifference),
+        formWins: hForm && hForm.played >= 3 ? hForm.wins : null,
+        formPlayed: hForm && hForm.played >= 3 ? hForm.played : 0,
+        homeScorer: hTop?.name || '',
+        homeScorerGoals: hTop?.goals || 0,
+        awayScorer: aTop?.name || '',
+        awayScorerGoals: aTop?.goals || 0,
+      },
+    },
     priority: 92,
   });
 }
 
+// Formula 9: UCL_BIG_PREVIEW ([MATCH·UCL]) — marquee Champions League upcoming clash (3 atomic sentences)
+function buildUclBigPreviewStory(sources, now = new Date()) {
+  const clStandings = getMergedStandings(sources, 'CL');
+  const upcomingCl = getMergedUpcomingMatches(sources, 'CL');
+  if (!clStandings || upcomingCl.length === 0) return null;
+
+  const rowByKey = new Map(clStandings.total.map((r) => [r.teamKey, r]));
+  const formByKey = sources?.espnSchedules?.data?.formByKey || {};
+  const candidates = [];
+
+  for (const fx of upcomingCl) {
+    const hRow = rowByKey.get(fx.homeKey);
+    const aRow = rowByKey.get(fx.awayKey);
+    if (!hRow || !aRow) continue;
+    if (hRow.position > 16 || aRow.position > 16) continue;
+    candidates.push({ fx, hRow, aRow, combinedRank: hRow.position + aRow.position });
+  }
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => a.combinedRank - b.combinedRank || new Date(a.fx.utcDate).getTime() - new Date(b.fx.utcDate).getTime());
+  const { fx, hRow, aRow } = candidates[0];
+  const dateStr = formatHumanDate(fx.utcDate);
+  const hForm = formByKey[`CL:${fx.homeKey}`];
+
+  const lines = [
+    `${fx.home} faces ${fx.away} in the Champions League${dateStr ? ` on ${dateStr}` : ''}.`,
+    `${fx.home} are ${ordinalEn(hRow.position)} with ${hRow.points} points and ${fx.away} are ${ordinalEn(aRow.position)} with ${aRow.points}.`,
+    hForm && hForm.played >= 2
+      ? `${fx.home} won ${hForm.wins} of their last ${hForm.played} Champions League matches.`
+      : `${fx.home} hold a goal difference of ${formatSignedInt(hRow.goalDifference)} across ${hRow.playedGames} matches.`,
+  ];
+
+  return makeFormulaStory({
+    formula: 'UCL_BIG_PREVIEW',
+    tag: 'MATCH·UCL',
+    src: 'Champions League Match Preview',
+    coreParts: [fx.homeKey, hRow.position, hRow.points, fx.awayKey, aRow.position, aRow.points, String(fx.utcDate || '').slice(0, 10)],
+    lead: `${fx.home} faces ${fx.away} in the Champions League`,
+    lines,
+    publishedAt: now,
+    nlg: {
+      template: 'UCL_BIG_PREVIEW',
+      vars: {
+        comp: 'CL',
+        home: fx.home,
+        away: fx.away,
+        dateStr,
+        homePos: hRow.position,
+        homePts: hRow.points,
+        awayPos: aRow.position,
+        awayPts: aRow.points,
+        homePlayed: hRow.playedGames,
+        homeGd: formatSignedInt(hRow.goalDifference),
+        formWins: hForm && hForm.played >= 2 ? hForm.wins : null,
+        formPlayed: hForm && hForm.played >= 2 ? hForm.played : 0,
+      },
+    },
+    priority: 91,
+  });
+}
+
+// Formula 10: TITLE_PROJECTION ([PROJ·PL]) — Football Charts title/top-4/relegation % + goal timing
+function buildTitleProjectionStories(sources, now = new Date()) {
+  const fc = sources?.footballCharts?.data;
+  if (!fc) return [];
+  const stories = [];
+
+  const proj = fc.projection;
+  if (proj && proj.titleContenders?.length >= 2 && proj.relegationRisk?.length >= 1) {
+    const t1 = proj.titleContenders[0];
+    const t2 = proj.titleContenders[1];
+    const rel = proj.relegationRisk[0];
+    const s = makeFormulaStory({
+      formula: 'TITLE_PROJECTION',
+      tag: 'PROJ·PL',
+      src: 'Football Charts Projections',
+      coreParts: ['title', t1.teamKey, t1.titlePct, t1.top4Pct, t2.teamKey, t2.titlePct, rel.teamKey, rel.relPct],
+      lead: `${t1.team} lead Premier League title projections at ${t1.titlePct}%`,
+      lines: [
+        `${t1.team} have a ${t1.titlePct}% title chance and ${t1.top4Pct}% Top 4 chance.`,
+        `${t2.team} are second at ${t2.titlePct}% with ${t2.meanPts} projected points.`,
+        `${rel.team} carry the highest relegation risk at ${rel.relPct}%.`,
+      ],
+      publishedAt: now,
+      nlg: {
+        template: 'TITLE_PROJECTION',
+        vars: {
+          subKind: 'title',
+          team1: t1.team,
+          titlePct1: t1.titlePct,
+          top4Pct1: t1.top4Pct,
+          team2: t2.team,
+          titlePct2: t2.titlePct,
+          meanPts2: t2.meanPts,
+          relTeam: rel.team,
+          relPct: rel.relPct,
+        },
+      },
+      priority: 93,
+    });
+    if (s) stories.push(s);
+  }
+
+  const gt = fc.goalTiming;
+  if (gt && gt.totalGoals > 0 && gt.matches > 0 && gt.topLateTeam) {
+    const s = makeFormulaStory({
+      formula: 'TITLE_PROJECTION',
+      tag: 'PROJ·PL',
+      src: 'Football Charts Goal Timing',
+      coreParts: ['timing', gt.totalGoals, gt.matches, gt.lateGoals, gt.mostActivePeriod, gt.topLateTeam.team, gt.topLateTeam.latePct],
+      lead: `Premier League late goals reach ${gt.lateGoals} after minute 75`,
+      lines: [
+        `Premier League clubs scored ${gt.totalGoals} goals in ${gt.matches} matches this season.`,
+        `Minutes ${gt.mostActivePeriod} produced the most goals with ${gt.peakCount}.`,
+        `${gt.topLateTeam.team} scored ${gt.topLateTeam.latePct}% of their goals after minute 75.`,
+      ],
+      publishedAt: now,
+      nlg: {
+        template: 'TITLE_PROJECTION',
+        vars: {
+          subKind: 'goal_timing',
+          totalGoals: gt.totalGoals,
+          matches: gt.matches,
+          lateGoals: gt.lateGoals,
+          mostActivePeriod: gt.mostActivePeriod,
+          peakCount: gt.peakCount,
+          lateTeam: gt.topLateTeam.team,
+          latePct: gt.topLateTeam.latePct,
+        },
+      },
+      priority: 83,
+    });
+    if (s) stories.push(s);
+  }
+
+  return stories;
+}
+
 /**
- * Generates up to `maxStories` (default 8) high-signal, numbers-only PL + UCL formula stories
+ * Generates up to `maxStories` (default 14) high-signal, atomic 1-fact PL + UCL formula stories
  * from merged multi-source data, strictly validated for LLM-safe phrasing and change-only dedup.
  */
 function buildPlUclFormulaStories({ sources, maxStories = MAX_PL_UCL_FORMULA_STORIES, now = new Date() } = {}) {
-  const cap = Math.max(1, Math.min(8, Number(maxStories) || MAX_PL_UCL_FORMULA_STORIES));
+  const cap = Math.max(1, Math.min(14, Number(maxStories) || MAX_PL_UCL_FORMULA_STORIES));
   const candidates = [];
 
   const add = (itemOrArr) => {
@@ -2142,17 +3146,20 @@ function buildPlUclFormulaStories({ sources, maxStories = MAX_PL_UCL_FORMULA_STO
     }
   };
 
-  // Run all 8 deterministic formulas
+  // Run all 11 deterministic formulas
   add(buildClubEloUpsetStories(sources, now));
   add(buildEspnBoxScoreStories(sources, now));
+  add(buildFplMatchScorersStories(sources, now));
+  add(buildTitleProjectionStories(sources, now));
   add(buildPlBigPreviewStory(sources, now));
-  add(buildUnderstatXgGapStory(sources, now));
+  add(buildUclBigPreviewStory(sources, now));
+  add(buildUnderstatXgGapStories(sources, now));
   add(buildFplScorersRaceStory(sources, now));
   add(buildUclScorersRaceStory(sources, now));
   add(buildTableRaceStories(sources, now));
-  add(buildFplInjuryAlertStory(sources, now));
+  add(buildFplInjuryAlertStories(sources, now));
 
-  // Prioritize diversity across all 8 formulas first, then fill up to cap by priority
+  // Prioritize diversity across all distinct formulas first, then fill up to cap by priority
   candidates.sort((a, b) => (b._priority || 0) - (a._priority || 0));
   const selected = [];
   const seenIds = new Set();
@@ -2166,7 +3173,7 @@ function buildPlUclFormulaStories({ sources, maxStories = MAX_PL_UCL_FORMULA_STO
     seenFormulas.add(c.formula);
     selected.push(c);
   }
-  // Pass 2: fill remaining slots (e.g., second league TABLE_RACE or ESPN_BOX_SCORE)
+  // Pass 2: fill remaining slots (additional FPL match recaps, second league TABLE_RACE, XG over/under, etc.)
   for (const c of candidates) {
     if (selected.length >= cap) break;
     if (seenIds.has(c.articleId)) continue;
@@ -2179,8 +3186,13 @@ function buildPlUclFormulaStories({ sources, maxStories = MAX_PL_UCL_FORMULA_STO
 
 module.exports = {
   DEFAULT_ADAPTER_TIMEOUT_MS,
+  FPL_FIXTURES_TIMEOUT_MS,
+  ESPN_SCHEDULE_TIMEOUT_MS,
+  FOOTBALL_CHARTS_TIMEOUT_MS,
+  HIGHLIGHTLY_TIMEOUT_MS,
   CLUBELO_TIMEOUT_MS,
   MAX_PL_UCL_FORMULA_STORIES,
+  MAX_ATOMIC_SENTENCE_WORDS,
   CLUBELO_UPSET_MIN_GAP,
   UNDERSTAT_XG_MIN_GAP,
   FPL_INJURY_MIN_OWNERSHIP,
@@ -2190,29 +3202,43 @@ module.exports = {
   formatCleanInjurySentence,
   getSeasonYears,
   validateLlmSafeEnglish,
+  validateAtomicFormulaLines,
   buildFormulaChangeHashId,
   parseClubEloCsv,
   parseUnderstatLeagueJson,
   parseFotMobNextData,
+  parseFplFixtureEvents,
+  parseEspnTeamScheduleForm,
+  parseFootballChartsProjection,
+  parseFootballChartsGoalTiming,
   extractEspnRosterLineup,
   buildEspnMatchDetail,
   attachEspnDetailsToScoreboard,
   fetchFootballDataPlUcl,
   fetchFplPlData,
+  fetchFplFixtures,
   fetchEspnPlUcl,
+  fetchEspnTeamSchedules,
   fetchClubEloRatings,
   fetchBigBallsData,
   fetchUefaUclMatches,
   fetchUnderstatPlXg,
   fetchFotMobPlUcl,
+  fetchFootballChartsPl,
+  fetchHighlightlyPlUcl,
   fetchAllPlUclSources,
   buildEspnBoxScoreStories,
+  buildFplMatchScorersStories,
+  buildTitleProjectionStories,
   buildClubEloUpsetStories,
   buildFplScorersRaceStory,
   buildUclScorersRaceStory,
+  buildUnderstatXgGapStories,
   buildUnderstatXgGapStory,
   buildTableRaceStories,
+  buildFplInjuryAlertStories,
   buildFplInjuryAlertStory,
   buildPlBigPreviewStory,
+  buildUclBigPreviewStory,
   buildPlUclFormulaStories,
 };
