@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>LEON Football Wire — Subscribed Football RSS Feeds</title>
+  </head>
+  <body>
+    <outline text="Football" title="Football">
+      <outline type="rss" text="BBC Sport Football" title="BBC" xmlUrl="https://feeds.bbci.co.uk/sport/football/rss.xml" htmlUrl="https://www.bbc.co.uk/sport/football" />
+      <outline type="rss" text="The Guardian Football" title="GDN" xmlUrl="https://www.theguardian.com/football/rss" htmlUrl="https://www.theguardian.com/football" />
+      <outline type="rss" text="Sky Sports Football" title="SKY" xmlUrl="https://www.skysports.com/rss/0,20514,11095,00.xml" htmlUrl="https://www.skysports.com/football" />
+      <outline type="rss" text="UEFA Champions League" title="UEFA" xmlUrl="https://www.uefa.com/rss/uefachampionsleague/rss.xml" htmlUrl="https://www.uefa.com" />
+      <outline type="rss" text="ESPN Soccer" title="ESPN" xmlUrl="https://www.espn.com/espn/rss/soccer/news" htmlUrl="https://www.espn.com/soccer/" />
+      <outline type="rss" text="France 24 Football" title="F24" xmlUrl="https://www.france24.com/en/sport/rss" htmlUrl="https://www.france24.com/en/sport/" />
+      <outline type="rss" text="Football Italia" title="ITA" xmlUrl="https://www.football-italia.net/rss.xml" htmlUrl="https://football-italia.net" />
+      <outline type="rss" text="Transfermarkt" title="TMKT" xmlUrl="https://www.transfermarkt.co.uk/static/rss/AktuelleNewsCO.UK.rss" htmlUrl="https://www.transfermarkt.co.uk" />
+    </outline>
+  </body>
+</opml>

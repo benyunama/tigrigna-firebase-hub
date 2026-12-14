@@ -292,8 +292,8 @@ exports.syncSportsFeed = onSchedule(
 );
 
 /**
- * Lightweight public HTTP reader for cached LEON Sports articles (`apps/sports/articles`).
- * Supports `?category=all|eritrea|cycling|football|athletics&limit=30`.
+ * Lightweight public HTTP reader for cached LEON // FOOTBALL WIRE articles (`apps/sports/articles`).
+ * Supports `?type=all|MATCH|NEWS&limit=40`.
  */
 exports.getSportsFeed = onRequest(
   {
@@ -308,16 +308,14 @@ exports.getSportsFeed = onRequest(
       return;
     }
 
-    const rawCat = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all';
-    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 30));
+    const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : 'ALL';
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 40));
 
     try {
       const col = admin.firestore().collection('apps').doc('sports').collection('articles');
       let q = col;
-      if (rawCat === 'eritrea') {
-        q = q.where('isEritreaSpotlight', '==', true);
-      } else if (['cycling', 'football', 'athletics'].includes(rawCat)) {
-        q = q.where('category', '==', rawCat);
+      if (rawType === 'MATCH' || rawType === 'NEWS') {
+        q = q.where('type', '==', rawType);
       }
       const snap = await q.orderBy('publishedAt', 'desc').limit(limit).get();
       const articles = snap.docs.map((doc) => serializeArticleDoc(doc.id, doc.data()));
@@ -325,13 +323,13 @@ exports.getSportsFeed = onRequest(
       res.set('Cache-Control', 'public, max-age=120, s-maxage=300');
       res.status(200).json({
         ok: true,
-        category: rawCat,
+        type: rawType,
         count: articles.length,
         articles,
       });
     } catch (err) {
       logger.error('getSportsFeed failed', { error: err?.message || String(err) });
-      res.status(500).json({ ok: false, error: 'Failed to load LEON Sports feed.' });
+      res.status(500).json({ ok: false, error: 'Failed to load LEON Football Wire.' });
     }
   }
 );

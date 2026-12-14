@@ -274,27 +274,20 @@ async function main() {
   console.log(JSON.stringify(summary, null, 2));
 
   if (memStore) {
-    const byCat = {};
+    const byType = {};
     let idx = 0;
-    console.log('\n=== DRY-RUN SELECTED ARTICLES ===');
+    console.log('\n=== DRY-RUN SELECTED WIRE ITEMS ===');
     for (const doc of memStore.values()) {
       idx++;
-      byCat[doc.category] = (byCat[doc.category] || 0) + 1;
-      console.log(
-        `\n[${idx}] ${(doc.sourceType || 'rss').toUpperCase()} | ${doc.category.toUpperCase()} | source=${doc.sourceName} | status=${doc.translationStatus} | retried=${Boolean(doc.retryTriggered)}`
-      );
+      const t = doc.type || 'NEWS';
+      byType[t] = (byType[t] || 0) + 1;
+      console.log(`\n[${idx}] [${t}] [${doc.tag || 'NEWS'}] ${doc.src || ''} | status=${doc.translationStatus}`);
       console.log(`  EN_TITLE:   ${doc.enTitle}`);
-      console.log(`  EN_SNIPPET: ${doc.enSnippet}`);
       if (doc.enSummary) console.log(`  EN_SUMMARY: ${doc.enSummary.replace(/\n/g, ' | ')}`);
       if (doc.tiTitle) console.log(`  TI_TITLE:   ${doc.tiTitle}`);
-      if (Array.isArray(doc.tiBrief) && doc.tiBrief.length) {
-        for (const b of doc.tiBrief) console.log(`  • ${b}`);
-      }
-      if (Array.isArray(doc.missingNumbers) && doc.missingNumbers.length) {
-        console.log(`  MISSING_NUMBERS: ${JSON.stringify(doc.missingNumbers)}`);
-      }
+      if (doc.tiSummary) console.log(`  TI_SUMMARY: ${doc.tiSummary.replace(/\n/g, ' | ')}`);
     }
-    console.log('\nCATEGORY_BREAKDOWN:', JSON.stringify(byCat));
+    console.log('\nTYPE_BREAKDOWN:', JSON.stringify(byType));
   }
 
   if (summary.gpuOffline) {

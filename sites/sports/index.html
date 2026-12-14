@@ -1,118 +1,44 @@
 <!DOCTYPE html>
-<html lang="ti" data-theme="light" data-leon-app="sports">
+<html lang="ti">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0F172A" />
-  <meta name="description" content="LEON Sports — Daily football match reports, scores, league tables, and Tigrigna football news briefs powered by football-data.org and full100_sft_v4." />
-  <meta property="og:site_name" content="LEON Software" />
-  <meta property="og:title" content="LEON Sports — ዜና ኩዕሶ እግሪ" />
-  <meta property="og:description" content="Daily football match reports, scores, league tables, and Tigrigna briefs with 1-tap EN/TI toggle and Ask LEON Sports Q&A." />
-  <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://tigrigna-heritage-hub.web.app/sports" />
-  <meta property="og:image" content="https://tigrigna-heritage-hub.web.app/ai/og-card.jpg" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="LEON Sports — ዜና ኩዕሶ እግሪ" />
-  <meta name="twitter:description" content="Daily football match reports, live tables, and Tigrigna football briefs." />
-  <title>LEON Sports — ዜና ኩዕሶ እግሪ</title>
-  <link rel="stylesheet" href="./leon-theme.css?v=1.3.0" />
-  <link rel="stylesheet" href="./styles.css?v=1.2.0" />
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0a0d0f">
+<meta name="description" content="LEON // FOOTBALL WIRE — Minimal-bandwidth Tigrigna and English football news wire.">
+<meta property="og:site_name" content="LEON Software">
+<meta property="og:title" content="LEON // FOOTBALL WIRE">
+<meta property="og:description" content="Minimal-bandwidth Tigrigna and English football news wire.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tigrigna-heritage-hub.web.app/sports">
+<meta name="twitter:card" content="summary">
+<title>LEON // FOOTBALL WIRE</title>
+<link rel="stylesheet" href="./styles.css?v=2.0">
 </head>
 <body>
-  <header class="sports-header">
-    <div class="brand">
-      <div class="logo-box">L</div>
-      <div class="brand-text">
-        <span class="brand-title">LEON Sports</span>
-        <span class="brand-sub">ዜና ኩዕሶ እግሪ · Football News, Scores &amp; Tables</span>
+<header class="hdr">
+  <div class="hdr-top">
+    <span class="brand"><i class="dot" aria-hidden="true"></i>LEON // FOOTBALL WIRE</span>
+    <div class="ctrls">
+      <div class="seg" role="group" aria-label="Language">
+        <button id="langTi" class="on" type="button">TI</button>
+        <button id="langEn" type="button">EN</button>
       </div>
-    </div>
-    <div class="hdr-actions">
-      <button class="icon-btn" id="btnRefreshFeed" type="button" title="ዜና ኣሐድስ (Refresh)">↻</button>
-      <button class="icon-btn" id="btnShareSports" type="button" title="ኣካፍል (Share)">📤</button>
-      <a class="icon-btn icon-link" href="/ai" title="LEON AI">✨</a>
-      <button class="icon-btn" id="btnTheme" type="button" title="Theme">☾</button>
-    </div>
-  </header>
-
-  <nav id="categoryBar" class="cat-bar" role="tablist" aria-label="Football Sections">
-    <button class="cat-pill active" data-cat="all" type="button">⚽ ኩሉ</button>
-    <button class="cat-pill" data-cat="scores" type="button">📊 ውጽኢታት (Scores)</button>
-    <button class="cat-pill" data-cat="match_reports" type="button">🏟️ ጸብጻብ ጸወታ</button>
-    <button class="cat-pill" data-cat="football_news" type="button">📰 ዜና ኩዕሶ እግሪ</button>
-  </nav>
-
-  <div id="feedNoticeBanner" class="notice-banner hidden" role="status"></div>
-
-  <main class="feed-main">
-    <section id="feedStatusRow" class="feed-meta-row">
-      <span id="feedCountLabel">ዜናታት ይጽዓን ኣሎ…</span>
-      <span id="feedUpdatedLabel"></span>
-    </section>
-
-    <div id="articlesList" class="articles-grid" aria-live="polite"></div>
-
-    <!-- Structured Scores, Fixtures & League Tables (TheSportsDB / football-data.org proxy) -->
-    <section id="scoresView" class="scores-view hidden" aria-live="polite">
-      <div id="leagueBar" class="league-bar">
-        <button class="league-chip active" data-league="pl" type="button">🏴 ፕሪምየር ሊግ</button>
-        <button class="league-chip" data-league="ucl" type="button">⭐ ሻምፕዮንስ ሊግ</button>
-        <button class="league-chip" data-league="laliga" type="button">🇪🇸 ላ ሊጋ</button>
-        <button class="league-chip" data-league="seriea" type="button">🇮🇹 ሴሪ ኣ</button>
-        <button class="league-chip" data-league="bundesliga" type="button">🇩🇪 ቡንደስሊጋ</button>
-      </div>
-      <div class="scores-subtabs">
-        <button class="scores-subtab active" data-ssub="recent" type="button">✅ ዝተዛዘሙ (Results)</button>
-        <button class="scores-subtab" data-ssub="upcoming" type="button">📅 ዝመጹ (Fixtures)</button>
-        <button class="scores-subtab" data-ssub="table" type="button">🏆 ሰንጠረዥ (Table)</button>
-      </div>
-      <div id="scoresBody" class="scores-body"></div>
-    </section>
-
-    <div id="emptyState" class="empty-state hidden">
-      <div class="empty-ico">🏟️</div>
-      <h3>ኣብዚ ምድብ ዜና ኣይተረኽበን</h3>
-      <p>ካልእ ምድብ ምረጽ ወይ ድሕሪ ቁሩብ ደቓይቕ ዳግማይ ኣሐድስ።</p>
-    </div>
-
-    <footer class="sports-footer">
-      <div class="leon-parent-badge"><span class="leon-mark">L</span> Built by LEON · LEON Software</div>
-      <p class="copyright-note">Football match data via football-data.org; all news headlines &amp; short briefs link directly to original publishers via RSS metadata.</p>
-    </footer>
-  </main>
-
-  <!-- Grounded "Ask LEON Sports" Q&A Slide-Up Drawer -->
-  <div id="qaBackdrop" class="qa-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="qaDrawerTitle">
-    <div class="qa-sheet">
-      <div class="qa-head">
-        <div>
-          <strong id="qaDrawerTitle">🎯 Ask LEON Sports</strong>
-          <small id="qaArticleRef">Grounded strictly in this article</small>
-        </div>
-        <button id="btnCloseQa" class="qa-close-btn" type="button" aria-label="Close">✕</button>
-      </div>
-
-      <div id="qaContextPreview" class="qa-context-box"></div>
-
-      <div class="qa-lang-row">
-        <span>ቋንቋ መልሲ:</span>
-        <div class="qa-lang-pills">
-          <button class="qa-lang-btn active" data-qalang="ti" type="button">ትግርኛ</button>
-          <button class="qa-lang-btn" data-qalang="en" type="button">English</button>
-        </div>
-      </div>
-
-      <div id="qaQuickPrompts" class="qa-quick-chips"></div>
-      <div id="qaMessages" class="qa-messages"></div>
-
-      <form id="qaForm" class="qa-form">
-        <input id="qaInput" type="text" maxlength="400" placeholder="ብዛዕባ እዚ ዜና ሕቶኻ ጽሓፍ…" autocomplete="off" />
-        <button id="btnQaSend" class="qa-send-btn" type="submit">➤</button>
-      </form>
+      <button id="btnRef" class="btn" type="button">[REFRESH]</button>
+      <span id="updAt" class="ts">--:--</span>
     </div>
   </div>
-
-  <script src="./leon-config.js?v=1.4.0"></script>
-  <script src="./app.js?v=1.2.0"></script>
+  <nav class="bar" role="tablist" aria-label="Wire filter">
+    <button class="flt on" data-f="ALL" type="button">ALL</button>
+    <button class="flt" data-f="MATCH" type="button">MATCH</button>
+    <button class="flt" data-f="NEWS" type="button">NEWS</button>
+    <span id="meta" class="meta">LOADING...</span>
+  </nav>
+</header>
+<main id="wire" class="wire" aria-live="polite"></main>
+<footer class="ftr">
+  <span>LEON // FOOTBALL WIRE</span>
+  <span>MATCH DATA: FOOTBALL-DATA.ORG · NEWS VIA RSS LINKS</span>
+</footer>
+<script src="./app.js?v=2.0" defer></script>
 </body>
 </html>

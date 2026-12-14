@@ -2,18 +2,23 @@
 
 const assert = require('node:assert/strict');
 const {
-  SPORTS_RSS_FEEDS,
+  DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
+  DEFAULT_FOOTBALL_FEEDS,
+  SPORTS_RSS_FEEDS,
   canonicalizeUrl,
   buildArticleId,
+  deriveShortTag,
+  parseOpmlXml,
+  loadConfiguredFeeds,
   stripHtmlToSnippet,
   scrubRssSnippetBylines,
   titleJaccardOverlap,
   summarizeEnglishForTranslation,
   buildFootballDataBrief,
   fetchFootballDataItems,
-  checkLightweightGuard,
-  selectRoundRobinCandidates,
+  checkScoreGuard,
+  selectWireCandidates,
   isFootballStory,
   parseRssXml,
   runSportsFeedSync,
@@ -55,16 +60,36 @@ function createMockDb() {
 }
 
 async function main() {
-  // 1. Football-only RSS feeds (zero cycling / athletics feeds)
-  assert.ok(SPORTS_RSS_FEEDS.length >= 3);
-  for (const f of SPORTS_RSS_FEEDS) {
-    assert.equal(f.category, 'football', `Expected football-only feed, got ${f.id}:${f.category}`);
-    assert.equal(/cycling|athletics/i.test(f.id), false);
-  }
-  assert.ok(FOOTBALL_DATA_COMPETITIONS.some((c) => c.code === 'PL'));
-  assert.ok(FOOTBALL_DATA_COMPETITIONS.some((c) => c.code === 'CL'));
+  // 1. Feedly OPML parser + live config/feeds.opml loader (skips NFL/YouTube/podcasts)
+  const sampleOpml = `<?xml version="1.0" encoding="UTF-8"?>
+  <opml version="1.0"><body>
+    <outline text="Football" title="Football">
+      <outline type="rss" text="BBC Sport - Football" title="BBC Sport - Football" xmlUrl="https://feeds.bbci.co.uk/sport/football/rss.xml"/>
+      <outline type="rss" text="Pro Football Rumors" title="Pro Football Rumors" xmlUrl="https://www.profootballrumors.com/feed"/>
+      <outline type="rss" text="Guardian Football YouTube" title="Guardian Football YouTube" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=123"/>
+      <outline type="rss" text="Arseblog Arsecast Podcast" title="Arseblog Arsecast" xmlUrl="https://arseblog.com/arsecast/feed/"/>
+      <outline type="rss" text="The Guardian Football" title="The Guardian Football" xmlUrl="https://www.theguardian.com/football/rss"/>
+      <outline type="rss" text="Duplicate BBC" xmlUrl="https://feeds.bbci.co.uk/sport/football/rss.xml"/>
+    </outline>
+  </body></opml>`;
 
-  // 2. URL canonicalization, byline scrubbing, and Football topic filter
+  const parsedOpml = parseOpmlXml(sampleOpml);
+  assert.equal(parsedOpml.length, 2, 'Expected OPML parser to drop NFL, YouTube, podcast, and duplicate feeds');
+  assert.equal(parsedOpml[0].tag, 'BBC');
+  assert.equal(parsedOpml[1].tag, 'GDN');
+
+  const loadedFeeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
+  assert.ok(loadedFeeds.length >= 6, `Expected curated feeds from config/feeds.opml, got ${loadedFeeds.length}`);
+  for (const f of [...DEFAULT_FOOTBALL_FEEDS, ...SPORTS_RSS_FEEDS, ...loadedFeeds]) {
+    assert.equal(/cycling|athletics|nfl/i.test(`${f.id} ${f.url}`), false);
+    assert.ok(f.tag && f.tag.length >= 2 && f.tag.length <= 5);
+  }
+  assert.equal(deriveShortTag('Sky Sports Football', 'https://www.skysports.com/rss'), 'SKY');
+  assert.equal(deriveShortTag('UEFA Champions League', 'https://www.uefa.com/rss'), 'UEFA');
+  assert.ok(FOOTBALL_DATA_COMPETITIONS.some((c) => c.code === 'PL' && c.tag === 'PL'));
+  assert.ok(FOOTBALL_DATA_COMPETITIONS.some((c) => c.code === 'CL' && c.tag === 'UCL'));
+
+  // 2. URL canonicalization, byline scrubbing, HTML cleanup, and football-only filter
   assert.equal(
     canonicalizeUrl('https://www.bbc.com/sport/football/articles/abc123/?utm_source=rss&fbclid=xyz#top'),
     'https://www.bbc.com/sport/football/articles/abc123'
@@ -80,7 +105,7 @@ async function main() {
     'Liverpool & Chelsea draw 2-2.'
   );
 
-  // 3. Structured football-data.org v4 match brief generation & rate-limit header pacing
+  // 3. Structured football-data.org v4 match wire brief (`type: 'MATCH'`, 2-line summary, pacing)
   const finBrief = buildFootballDataBrief(
     {
       id: 5001,
@@ -95,20 +120,21 @@ async function main() {
         { minute: 78, scorer: { name: 'Gabriel Martinelli' } },
       ],
     },
-    { code: 'PL', name: 'Premier League', url: 'https://www.football-data.org/' }
+    { code: 'PL', tag: 'PL', name: 'Premier League', url: 'https://www.football-data.org/' }
   );
-  assert.equal(finBrief.category, 'football');
-  assert.equal(finBrief.sourceType, 'football-data');
+  assert.equal(finBrief.type, 'MATCH');
+  assert.equal(finBrief.tag, 'PL');
+  assert.equal(finBrief.src, 'Premier League');
   assert.ok(finBrief.enTitle.includes('Arsenal beat Chelsea 2-1'));
-  assert.equal(finBrief.summaryBullets.length, 3);
-  assert.ok(finBrief.summaryBullets[2].includes('Bukayo Saka (34\')'));
-  assert.ok(finBrief.enSummary.includes('• '));
+  assert.equal(finBrief.summaryLines.length, 2, 'Expected concise 2-line match wire summary');
+  assert.ok(finBrief.summaryLines[1].includes("Bukayo Saka (34')"));
+  assert.equal(finBrief.enSummary.split('\n').length, 2);
 
   const sleepCalls = [];
   let fdCallCount = 0;
   const fdRes = await fetchFootballDataItems({
     apiKey: 'test-token',
-    competitions: [{ code: 'PL', name: 'Premier League', url: 'https://www.football-data.org/' }],
+    competitions: [{ code: 'PL', tag: 'PL', name: 'Premier League', url: 'https://www.football-data.org/' }],
     sleepImpl: async (ms) => {
       sleepCalls.push(ms);
     },
@@ -160,59 +186,58 @@ async function main() {
     logger: { warn() {}, error() {}, info() {} },
   });
   assert.equal(fdCallCount, 2);
-  assert.equal(sleepCalls.length, 1, 'Expected automatic pacing sleep when x-requests-available-minute <= 1');
+  assert.equal(sleepCalls.length, 1, 'Expected automatic rate-limit pacing sleep when remaining <= 1');
   assert.equal(fdRes.items.length, 2);
-  assert.equal(fdRes.items[0].sourceType, 'football-data');
+  assert.equal(fdRes.items[0].type, 'MATCH');
 
-  // 4. Summarize -> Translate -> Publish (zero upfront drops + clause splitting)
+  // 4. Summarize English RSS into 1 crisp headline + up to 2 short plain sentences
   const sum = summarizeEnglishForTranslation(
     'AFCON 2025: CAS gives title back to Senegal - BBC Sport',
     'Senegal regained their Africa Cup of Nations title after winning an appeal at CAS against CAF following the final in January; Morocco announced it will review the ruling.'
   );
   assert.equal(sum.headline, 'AFCON 2025: CAS gives title back to Senegal');
-  assert.ok(sum.bullets.length >= 2 && sum.bullets.length <= 3);
-  assert.ok(sum.enSummary.includes(sum.headline));
+  assert.ok(sum.lines.length >= 1 && sum.lines.length <= 2);
+  assert.ok(sum.enSummary.length > 0);
 
-  // 5. Lightweight guard triggers ONLY on score/digit mismatch or unmentioned `ኤርትራ` prior
-  assert.equal(checkLightweightGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።').needsRetry, false);
-  assert.equal(checkLightweightGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣርሰናል ንቸልሲ ስዒራታ።').scoreMismatch, true);
-  assert.equal(
-    checkLightweightGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣብ ኤርትራ ኣርሰናል ንቸልሲ 2-1 ስዒራታ።').unmentionedEritrea,
-    true
-  );
+  // 5. Lightweight score/digit guard triggers ONLY on score/digit mismatch
+  assert.equal(checkScoreGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።').needsRetry, false);
+  assert.equal(checkScoreGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣርሰናል ንቸልሲ ስዒራታ።').needsRetry, true);
 
-  // 6. Interleaving structured football-data + Football RSS with title dedup
-  const mixed = selectRoundRobinCandidates([
+  // 6. Wire candidate interleaving (MATCH + NEWS) with title dedup
+  const mixed = selectWireCandidates([
     {
       articleId: 'm1',
-      sourceType: 'football-data',
+      type: 'MATCH',
+      tag: 'PL',
       enTitle: 'Arsenal beat Chelsea 2-1 in Premier League',
       publishedAt: new Date('2026-12-13T12:00:00Z'),
     },
     {
       articleId: 'r1',
-      sourceType: 'rss',
+      type: 'NEWS',
+      tag: 'BBC',
       enTitle: 'Liverpool extend lead at top of Premier League table',
       publishedAt: new Date('2026-12-13T11:00:00Z'),
     },
     {
       articleId: 'r_dup',
-      sourceType: 'rss',
+      type: 'NEWS',
+      tag: 'GDN',
       enTitle: 'Arsenal beat Chelsea 2-1 in Premier League clash',
       publishedAt: new Date('2026-12-13T11:30:00Z'),
     },
   ]);
   assert.equal(mixed.length, 2);
-  assert.equal(mixed[0].sourceType, 'football-data');
-  assert.equal(mixed[1].sourceType, 'rss');
+  assert.equal(mixed[0].type, 'MATCH');
+  assert.equal(mixed[1].type, 'NEWS');
   assert.ok(titleJaccardOverlap('Arsenal beat Chelsea 2-1 in Premier League', 'Arsenal beat Chelsea 2-1 in Premier League clash') >= 0.5);
 
-  // 7. Full runSportsFeedSync: football-data + football RSS, auto-retry-once, ZERO drops (all published 'done')
+  // 7. Full runSportsFeedSync: MATCH + NEWS, score-mismatch auto-retry-once, ZERO drops, compact Firestore schema
   const sampleFootballRss = `<?xml version="1.0" encoding="UTF-8"?>
   <rss version="2.0"><channel>
     <item>
-      <title>Real Madrid sign new midfielder ahead of La Liga restart</title>
-      <description><![CDATA[<p>Real Madrid completed a 4-year deal in Madrid. The midfielder scored 8 goals last season.</p>]]></description>
+      <title>Real Madrid sign midfielder on 4-year deal</title>
+      <description><![CDATA[<p>Real Madrid completed a 4-year contract in Madrid. The midfielder scored 8 goals last season.</p>]]></description>
       <link>https://www.bbc.com/sport/football/real-madrid-signing</link>
       <pubDate>Sun, 13 Dec 2026 09:00:00 GMT</pubDate>
     </item>
@@ -225,17 +250,20 @@ async function main() {
   </channel></rss>`;
 
   const parsedF24 = parseRssXml(sampleFootballRss, {
-    id: 'france24_football',
+    id: 'f24',
+    tag: 'F24',
     sourceName: 'France 24 Football',
-    category: 'football',
     footballOnly: true,
+    url: 'https://www.france24.com/en/sport/rss',
   });
-  assert.equal(parsedF24.length, 1, 'Expected france24_football to filter out non-football cycling item');
+  assert.equal(parsedF24.length, 1, 'Expected footballOnly feed to filter out non-football cycling item');
+  assert.equal(parsedF24[0].type, 'NEWS');
+  assert.equal(parsedF24[0].tag, 'F24');
   assert.equal(parsedF24[0].articleId, buildArticleId('https://www.bbc.com/sport/football/real-madrid-signing'));
 
   const mockDb = createMockDb();
   let llmCalls = 0;
-  let injectedEritreaOnce = false;
+  let droppedDigitOnce = false;
 
   const syncRes = await runSportsFeedSync({
     db: mockDb,
@@ -244,12 +272,12 @@ async function main() {
       LLM_API_KEY: 'tok',
       FOOTBALL_DATA_API_KEY: 'fd-tok',
     },
-    competitions: [{ code: 'PL', name: 'Premier League', url: 'https://www.football-data.org/' }],
+    competitions: [{ code: 'PL', tag: 'PL', name: 'Premier League', url: 'https://www.football-data.org/' }],
     feeds: [
       {
-        id: 'france24_football',
+        id: 'f24',
+        tag: 'F24',
         sourceName: 'France 24 Football',
-        category: 'football',
         footballOnly: true,
         url: 'https://www.france24.com/en/sport/rss',
       },
@@ -293,15 +321,21 @@ async function main() {
       assert.equal(
         userMsg.includes('Translate the following Tigrigna'),
         false,
-        'Heavy TI->EN back-translation gate must be removed'
+        'Heavy TI->EN back-translation gate must remain removed'
       );
-      // Simulate 1 bad first attempt injecting `ኤርትራ` on Real Madrid to verify auto-retry-once-then-publish!
-      if (userMsg.includes('Real Madrid completed a 4-year deal') && !userMsg.includes('Do NOT mention Eritrea') && !injectedEritreaOnce) {
-        injectedEritreaOnce = true;
-        return { model: 'full100_sft_v4', reply: 'ሪያል ማድሪድ ኣብ ኤርትራ ናይ 4 ዓመት ውዕል ፈሪሙ።' };
+      // Simulate 1 dropped digit on first attempt to verify score-guard retry-once-then-publish
+      if (userMsg.includes('scored 8 goals') && !userMsg.includes('keeping every score and number exact') && !droppedDigitOnce) {
+        droppedDigitOnce = true;
+        return { model: 'full100_sft_v4', reply: 'እቲ ተጻዋታይ ኣብ ዝሓለፈ ዓመት ሽቶታት ኣመዝጊቡ።' };
       }
-      if (userMsg.includes('Do NOT mention Eritrea')) {
+      if (userMsg.includes('keeping every score and number exact')) {
+        return { model: 'full100_sft_v4', reply: 'እቲ ተጻዋታይ ኣብ ዝሓለፈ ዓመት 8 ሽቶታት ኣመዝጊቡ።' };
+      }
+      if (userMsg.includes('4-year contract')) {
         return { model: 'full100_sft_v4', reply: 'ሪያል ማድሪድ ኣብ ማድሪድ ናይ 4 ዓመት ውዕል ፈሪሙ።' };
+      }
+      if (userMsg.includes('4-year deal')) {
+        return { model: 'full100_sft_v4', reply: 'ሪያል ማድሪድ ናይ 4 ዓመት ውዕል ፈሪሙ' };
       }
       if (userMsg.includes('Arsenal beat Chelsea 2-1')) {
         return { model: 'full100_sft_v4', reply: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራታ' };
@@ -309,40 +343,37 @@ async function main() {
       if (userMsg.includes('Arsenal defeated Chelsea 2-1')) {
         return { model: 'full100_sft_v4', reply: 'ኣርሰናል ብ13 ታሕሳስ 2026 ኣብ መበል 16 ሰሙን ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራታ።' };
       }
-      if (userMsg.includes('halftime score')) {
+      if (userMsg.includes('Halftime score')) {
         return { model: 'full100_sft_v4', reply: 'ውጽኢት ቀዳማይ እብረ ኣርሰናል 1-0 ቸልሲ ነይሩ።' };
       }
-      if (userMsg.includes('three points')) {
-        return { model: 'full100_sft_v4', reply: 'ኣርሰናል ኣብ ሰንጠረዥ ፕሪምየር ሊግ 3 ነጥቢ ሓፊሳ።' };
-      }
-      if (userMsg.includes('scored 8 goals')) {
-        return { model: 'full100_sft_v4', reply: 'እቲ ተጻዋታይ ኣብ ዝሓለፈ ዓመት 8 ሽቶታት ኣመዝጊቡ።' };
-      }
-      return { model: 'full100_sft_v4', reply: 'ሪያል ማድሪድ ሓድሽ ተጻዋታይ ፈሪሙ' };
+      return { model: 'full100_sft_v4', reply: 'ዜና ኩዕሶ እግሪ።' };
     },
     logger: { warn() {}, error() {}, info() {} },
   });
 
   assert.equal(syncRes.ok, true);
-  assert.equal(syncRes.footballDataFetched, 1);
-  assert.equal(syncRes.rssFetched, 1);
-  assert.equal(syncRes.translated, 2, 'Zero-drop: both football-data and RSS articles must publish');
-  assert.equal(syncRes.retried, 1, 'Expected 1 auto-retry on the simulated Eritrea-prior injection');
+  assert.equal(syncRes.matchFetched, 1);
+  assert.equal(syncRes.newsFetched, 1);
+  assert.equal(syncRes.translated, 2, 'Zero-drop: both MATCH and NEWS items must publish');
+  assert.equal(syncRes.retried, 1, 'Expected 1 auto-retry on the simulated missing-digit attempt');
   assert.equal(syncRes.pending, 0);
 
   const savedDocs = [...mockDb.store.values()];
   assert.equal(savedDocs.length, 2);
   for (const d of savedDocs) {
-    assert.equal(d.category, 'football');
+    assert.ok(d.type === 'MATCH' || d.type === 'NEWS');
+    assert.ok(d.tag && d.src && d.url);
     assert.equal(d.translationStatus, 'done');
-    assert.ok(d.enSummary.length > 0, 'enSummary must be stored for visibility');
-    assert.ok(d.tiDraft.length > 0, 'tiDraft must be stored for visibility');
     assert.ok(d.tiTitle.length > 0);
-    assert.ok(d.tiBrief.length >= 2);
+    assert.ok(d.tiSummary.length > 0);
+    assert.ok(d.enTitle.length > 0);
+    assert.ok(d.enSummary.length > 0);
+    // Compact payload hygiene: no bloated legacy spotlight/draft arrays
+    assert.equal('isEritreaSpotlight' in d, false);
+    assert.equal('tiDraft' in d, false);
   }
-  const madridDoc = savedDocs.find((d) => d.sourceType === 'rss');
-  assert.equal(madridDoc.retryTriggered, true);
-  assert.equal(madridDoc.tiBrief[0].includes('ኤርትራ'), false, 'Retry should replace the unmentioned Eritrea prior');
+  const madridDoc = savedDocs.find((d) => d.type === 'NEWS');
+  assert.ok(madridDoc.tiSummary.includes('8'), 'Retry should restore the dropped digit 8');
 
   // Re-run deduplicates already published items cleanly
   const callsAfterRun1 = llmCalls;
@@ -351,9 +382,9 @@ async function main() {
     env: { LLM_ENDPOINT_URL: 'https://demo.modal.run', LLM_API_KEY: 'tok' },
     feeds: [
       {
-        id: 'france24_football',
+        id: 'f24',
+        tag: 'F24',
         sourceName: 'France 24 Football',
-        category: 'football',
         footballOnly: true,
         url: 'https://www.france24.com/en/sport/rss',
       },
@@ -374,9 +405,9 @@ async function main() {
     env: { LLM_ENDPOINT_URL: 'https://sleeping.modal.run', LLM_API_KEY: 'tok' },
     feeds: [
       {
-        id: 'france24_football',
+        id: 'f24',
+        tag: 'F24',
         sourceName: 'France 24 Football',
-        category: 'football',
         footballOnly: true,
         url: 'https://www.france24.com/en/sport/rss',
       },
@@ -396,11 +427,11 @@ async function main() {
   for (const [id, doc] of offlineDb.store.entries()) {
     const ser = serializeArticleDoc(id, doc);
     assert.equal(ser.translationStatus, 'pending');
-    assert.equal(ser.category, 'football');
-    assert.equal(ser.sourceType, 'rss');
+    assert.equal(ser.type, 'NEWS');
+    assert.equal(ser.tag, 'F24');
   }
 
-  console.log('ALL LEON Sports Football-Only pipeline unit checks PASSED (8/8).');
+  console.log('ALL LEON // FOOTBALL WIRE pipeline unit checks PASSED (8/8).');
 }
 
 main().catch((err) => {
