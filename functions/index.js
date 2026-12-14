@@ -309,7 +309,7 @@ exports.getSportsFeed = onRequest(
     }
 
     const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : 'ALL';
-    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 40));
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 50));
 
     try {
       const col = admin.firestore().collection('apps').doc('sports').collection('articles');
@@ -369,7 +369,7 @@ exports.triggerSportsSync = onRequest(
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const maxArticles = Math.max(1, Math.min(25, Number(body.maxArticles) || 10));
+    const maxArticles = Math.max(1, Math.min(40, Number(body.maxArticles) || 25));
 
     try {
       const summary = await runSportsFeedSync({

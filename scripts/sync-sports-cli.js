@@ -2,25 +2,16 @@
 'use strict';
 
 /**
- * Standalone LEON Sports Spark Sync CLI (`scripts/sync-sports-cli.js`)
- * --------------------------------------------------------------------
- * Runs the exact polished `runSportsFeedSync()` pipeline from `functions/sports-feed.js`
- * and writes cached articles directly to Firestore (`apps/sports/articles/{articleId}`)
- * using `firebase-admin` — zero Blaze plan / Cloud Functions required ($0 Spark).
+ * Standalone LEON Football Spark Sync CLI (`scripts/sync-sports-cli.js`)
+ * ----------------------------------------------------------------------
+ * Runs `runSportsFeedSync()` + `$0 GPU` `syncScoreboardSnapshot()` from `functions/sports-feed.js`
+ * and writes compact articles (`apps/sports/articles/{articleId}`) and the results/fixtures
+ * scoreboard (`apps/sports/scoreboard/latest`) directly to Firestore via `firebase-admin`.
  *
  * Usage:
- *   node scripts/sync-sports-cli.js --max=10
- *   node scripts/sync-sports-cli.js --dry-run --max=6
- *
- * Auth env vars (not needed in --dry-run):
- *   FIREBASE_SERVICE_ACCOUNT_JSON  (raw JSON or Base64-encoded JSON string)
- *   GOOGLE_APPLICATION_CREDENTIALS (local path to service account JSON file)
- *
- * LLM & Football API env vars:
- *   LLM_ENDPOINT_URL       (optional; exits 0 gracefully if unset or GPU sleeping)
- *   LLM_API_KEY
- *   LLM_MODEL_TAG          (default: full100_sft_v4)
- *   FOOTBALL_DATA_API_KEY  (optional football-data.org v4 X-Auth-Token for structured match cards)
+ *   node scripts/sync-sports-cli.js --max=25
+ *   node scripts/sync-sports-cli.js --dry-run --max=10
+ *   node scripts/sync-sports-cli.js --max=40 --purge-existing
  */
 
 const fs = require('node:fs');
@@ -28,13 +19,18 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 
 const FUNCTIONS_DIR = path.resolve(__dirname, '..', 'functions');
-const { runSportsFeedSync } = require(path.join(FUNCTIONS_DIR, 'sports-feed'));
+const {
+  MAX_NEW_ARTICLES_PER_RUN,
+  MAX_ALLOWED_ARTICLES_PER_RUN,
+  runSportsFeedSync,
+  syncScoreboardSnapshot,
+} = require(path.join(FUNCTIONS_DIR, 'sports-feed'));
 
 const COLD_START_WARMUP_TIMEOUT_MS = 150000;
 const DEFAULT_CLI_LLM_TIMEOUT_MS = '90000';
 
 function parseArgs(argv) {
-  let maxArticles = 10;
+  let maxArticles = MAX_NEW_ARTICLES_PER_RUN;
   let dryRun = false;
   let purgeExisting = false;
 
@@ -46,7 +42,7 @@ function parseArgs(argv) {
     } else if (arg.startsWith('--max=')) {
       const parsed = Number(arg.slice('--max='.length));
       if (Number.isFinite(parsed) && parsed >= 1) {
-        maxArticles = Math.min(25, Math.round(parsed));
+        maxArticles = Math.min(MAX_ALLOWED_ARTICLES_PER_RUN, Math.round(parsed));
       }
     }
   }
@@ -126,7 +122,7 @@ async function warmupLlmEndpoint(endpointBase, timeoutMs = COLD_START_WARMUP_TIM
   try {
     const resp = await fetch(statusUrl, {
       method: 'GET',
-      headers: { 'User-Agent': 'LEON-Sports-RSS-Warmup/1.0' },
+      headers: { 'User-Agent': 'LEON-Football-Warmup/2.1' },
       signal: controller.signal,
     });
     const elapsedMs = Date.now() - t0;
@@ -146,24 +142,30 @@ async function warmupLlmEndpoint(endpointBase, timeoutMs = COLD_START_WARMUP_TIM
 }
 
 function createInMemoryDb() {
-  const store = new Map();
+  const collections = new Map();
+  const getCol = (name) => {
+    if (!collections.has(name)) collections.set(name, new Map());
+    return collections.get(name);
+  };
   return {
-    store,
+    collections,
+    store: getCol('articles'),
     collection() {
       return {
         doc() {
           return {
-            collection() {
+            collection(subName) {
+              const map = getCol(subName);
               return {
                 doc(id) {
                   return {
                     async get() {
-                      const data = store.get(id);
+                      const data = map.get(id);
                       return { exists: data !== undefined, data: () => data };
                     },
                     async set(payload, opts) {
-                      const prev = opts && opts.merge ? store.get(id) || {} : {};
-                      store.set(id, { ...prev, ...payload });
+                      const prev = opts && opts.merge ? map.get(id) || {} : {};
+                      map.set(id, { ...prev, ...payload });
                     },
                   };
                 },
@@ -220,41 +222,54 @@ function initFirestoreAdmin(env) {
 async function main() {
   const { maxArticles, dryRun, purgeExisting } = parseArgs(process.argv);
   const env = loadLocalEnvFallback(process.env);
+  const log = {
+    info: (...args) => console.log('[INFO]', ...args),
+    warn: (...args) => console.warn('[WARN]', ...args),
+    error: (...args) => console.error('[ERROR]', ...args),
+  };
 
   console.log(
-    `[LEON Sports Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)}`
+    `[LEON Football Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)}`
   );
 
   let db;
   let TimestampClass = null;
-  let memStore = null;
+  let memDb = null;
 
   if (dryRun) {
-    const mem = createInMemoryDb();
-    db = mem;
-    memStore = mem.store;
+    memDb = createInMemoryDb();
+    db = memDb;
   } else {
-    if (!env.LLM_ENDPOINT_URL) {
-      console.log('[LEON Sports Sync] LLM_ENDPOINT_URL is unset — exiting 0 cleanly without failing scheduled run.');
-      return;
-    }
-    console.log(`[LEON Sports Sync] Warming up GPU endpoint via GET /status (timeout=${COLD_START_WARMUP_TIMEOUT_MS}ms)...`);
-    const warmup = await warmupLlmEndpoint(env.LLM_ENDPOINT_URL, COLD_START_WARMUP_TIMEOUT_MS);
-    if (!warmup.ok) {
-      console.log(
-        `[LEON Sports Sync] GPU endpoint unreachable during warmup (${warmup.reason}, ${warmup.elapsedMs}ms) — exiting 0 gracefully.`
-      );
-      return;
-    }
-    console.log(`[LEON Sports Sync] GPU endpoint READY (HTTP ${warmup.status}, warmup=${warmup.elapsedMs}ms).`);
-
     const initialized = initFirestoreAdmin(env);
     db = initialized.db;
     TimestampClass = initialized.TimestampClass;
 
+    if (!env.LLM_ENDPOINT_URL) {
+      if (env.FOOTBALL_DATA_API_KEY) {
+        const sb = await syncScoreboardSnapshot({ db, TimestampClass, apiKey: env.FOOTBALL_DATA_API_KEY, logger: log });
+        console.log('[LEON Football Sync] Scoreboard-only update (GPU unset):', JSON.stringify(sb));
+      }
+      console.log('[LEON Football Sync] LLM_ENDPOINT_URL is unset — exiting 0 cleanly without failing scheduled run.');
+      return;
+    }
+
+    console.log(`[LEON Football Sync] Warming up GPU endpoint via GET /status (timeout=${COLD_START_WARMUP_TIMEOUT_MS}ms)...`);
+    const warmup = await warmupLlmEndpoint(env.LLM_ENDPOINT_URL, COLD_START_WARMUP_TIMEOUT_MS);
+    if (!warmup.ok) {
+      if (env.FOOTBALL_DATA_API_KEY) {
+        const sb = await syncScoreboardSnapshot({ db, TimestampClass, apiKey: env.FOOTBALL_DATA_API_KEY, logger: log });
+        console.log('[LEON Football Sync] Scoreboard updated while GPU sleeping:', JSON.stringify(sb));
+      }
+      console.log(
+        `[LEON Football Sync] GPU endpoint unreachable during warmup (${warmup.reason}, ${warmup.elapsedMs}ms) — exiting 0 gracefully.`
+      );
+      return;
+    }
+    console.log(`[LEON Football Sync] GPU endpoint READY (HTTP ${warmup.status}, warmup=${warmup.elapsedMs}ms).`);
+
     if (purgeExisting) {
       const deletedCount = await purgeExistingArticles(db);
-      console.log(`[LEON Sports Sync] Purged ${deletedCount} existing articles from apps/sports/articles.`);
+      console.log(`[LEON Football Sync] Purged ${deletedCount} existing articles from apps/sports/articles.`);
     }
   }
 
@@ -263,39 +278,35 @@ async function main() {
     TimestampClass,
     env,
     maxArticles,
-    logger: {
-      info: (...args) => console.log('[INFO]', ...args),
-      warn: (...args) => console.warn('[WARN]', ...args),
-      error: (...args) => console.error('[ERROR]', ...args),
-    },
+    logger: log,
   });
 
-  console.log('\n=== LEON SPORTS SYNC SUMMARY ===');
+  console.log('\n=== LEON FOOTBALL SYNC SUMMARY ===');
   console.log(JSON.stringify(summary, null, 2));
 
-  if (memStore) {
+  if (memDb) {
     const byType = {};
     let idx = 0;
-    console.log('\n=== DRY-RUN SELECTED WIRE ITEMS ===');
-    for (const doc of memStore.values()) {
+    console.log('\n=== DRY-RUN SELECTED ARTICLES ===');
+    for (const doc of memDb.store.values()) {
       idx++;
       const t = doc.type || 'NEWS';
       byType[t] = (byType[t] || 0) + 1;
       console.log(`\n[${idx}] [${t}] [${doc.tag || 'NEWS'}] ${doc.src || ''} | status=${doc.translationStatus}`);
       console.log(`  EN_TITLE:   ${doc.enTitle}`);
-      if (doc.enSummary) console.log(`  EN_SUMMARY: ${doc.enSummary.replace(/\n/g, ' | ')}`);
+      if (doc.enSummary) console.log(`  EN_SUMMARY: ${doc.enSummary}`);
       if (doc.tiTitle) console.log(`  TI_TITLE:   ${doc.tiTitle}`);
-      if (doc.tiSummary) console.log(`  TI_SUMMARY: ${doc.tiSummary.replace(/\n/g, ' | ')}`);
+      if (doc.tiSummary) console.log(`  TI_SUMMARY: ${doc.tiSummary}`);
     }
     console.log('\nTYPE_BREAKDOWN:', JSON.stringify(byType));
   }
 
   if (summary.gpuOffline) {
-    console.log('[LEON Sports Sync] GPU endpoint offline/sleeping — saved pending items and exiting 0 cleanly.');
+    console.log('[LEON Football Sync] GPU endpoint offline/sleeping — saved pending items and exiting 0 cleanly.');
   }
 }
 
 main().catch((err) => {
-  console.error('[LEON Sports Sync] Fatal error:', err && err.message ? err.message : err);
+  console.error('[LEON Football Sync] Fatal error:', err && err.message ? err.message : err);
   process.exit(1);
 });

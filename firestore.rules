@@ -192,16 +192,26 @@ rules_version = '2';
 //
 // Collection: apps/sports/articles/{articleId}
 //   Path Constraints:
-//     - articleId: string (deterministic hash ID managed by Admin SDK / Cloud Functions)
-//   Fields (public cached LEON Sports RSS feed — NO PII; Admin SDK writes only):
-//     - articleId, category, isEritreaSpotlight, sourceName, sourceUrl,
-//       publishedAt, enTitle, enSnippet, tiTitle, tiBrief, tiTranslation,
-//       translationStatus, modelTag, translatedAt, createdAt
+//     - articleId: string (deterministic hash ID managed by Admin SDK / sync CLI)
+//   Fields (public cached LEON Football feed — NO PII; Admin SDK writes only):
+//     - type, tag, src, publishedAt, enTitle, enSummary, tiTitle, tiSummary,
+//       url, translationStatus, modelTag
 //   Access Pattern:
 //     - read (get / list): public read-only so web clients can read cached
-//       sports articles directly
+//       football articles directly
 //     - write (create / update / delete): strictly denied for all clients
-//       (populated and updated exclusively via Admin SDK / Cloud Functions)
+//       (populated and updated exclusively via Admin SDK / sync CLI)
+//
+// Collection: apps/sports/scoreboard/{docId}
+//   Path Constraints:
+//     - docId: string (snapshot document ID managed by Admin SDK / sync CLI)
+//   Fields (public cached LEON Football results & fixtures snapshot — NO PII; Admin SDK writes only):
+//     - updatedAt, sourceUrl, results, fixtures
+//   Access Pattern:
+//     - read (get / list): public read-only so web clients can read cached
+//       football results and fixtures directly
+//     - write (create / update / delete): strictly denied for all clients
+//       (populated and updated exclusively via Admin SDK / sync CLI)
 //
 // ===============================================================
 
@@ -706,6 +716,13 @@ service cloud.firestore {
       // Public read-only cached LEON Sports RSS articles (no PII)
       allow read: if true;
       // Writes are strictly Admin SDK / Cloud Functions only
+      allow write: if false;
+    }
+
+    match /apps/sports/scoreboard/{docId} {
+      // Public read-only cached LEON Football results & fixtures snapshot (no PII)
+      allow read: if true;
+      // Writes are strictly Admin SDK / sync CLI only
       allow write: if false;
     }
 

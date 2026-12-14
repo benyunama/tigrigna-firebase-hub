@@ -4,41 +4,48 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0a0d0f">
-<meta name="description" content="LEON // FOOTBALL WIRE — Minimal-bandwidth Tigrigna and English football news wire.">
+<meta name="description" content="LEON FOOTBALL — Minimal-bandwidth Tigrigna and English football news, match reports, results, and fixtures.">
 <meta property="og:site_name" content="LEON Software">
-<meta property="og:title" content="LEON // FOOTBALL WIRE">
-<meta property="og:description" content="Minimal-bandwidth Tigrigna and English football news wire.">
+<meta property="og:title" content="LEON FOOTBALL">
+<meta property="og:description" content="Minimal-bandwidth Tigrigna and English football news, results, and fixtures.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tigrigna-heritage-hub.web.app/sports">
 <meta name="twitter:card" content="summary">
-<title>LEON // FOOTBALL WIRE</title>
-<link rel="stylesheet" href="./styles.css?v=2.0">
+<title>LEON FOOTBALL</title>
+<link rel="stylesheet" href="./styles.css?v=3.0">
 </head>
 <body>
 <header class="hdr">
   <div class="hdr-top">
-    <span class="brand"><i class="dot" aria-hidden="true"></i>LEON // FOOTBALL WIRE</span>
+    <span class="brand"><i class="dot" aria-hidden="true"></i>LEON FOOTBALL</span>
     <div class="ctrls">
       <div class="seg" role="group" aria-label="Language">
         <button id="langTi" class="on" type="button">TI</button>
         <button id="langEn" type="button">EN</button>
       </div>
+      <div class="seg" role="group" aria-label="View density">
+        <button id="viewFull" class="on" type="button">FULL</button>
+        <button id="viewComp" type="button">COMPACT</button>
+      </div>
       <button id="btnRef" class="btn" type="button">[REFRESH]</button>
       <span id="updAt" class="ts">--:--</span>
     </div>
   </div>
-  <nav class="bar" role="tablist" aria-label="Wire filter">
+  <nav class="bar" role="tablist" aria-label="Football views">
     <button class="flt on" data-f="ALL" type="button">ALL</button>
+    <button class="flt" data-f="RESULTS" type="button">RESULTS</button>
+    <button class="flt" data-f="FIXTURES" type="button">FIXTURES</button>
     <button class="flt" data-f="MATCH" type="button">MATCH</button>
     <button class="flt" data-f="NEWS" type="button">NEWS</button>
     <span id="meta" class="meta">LOADING...</span>
   </nav>
+  <div id="lgBar" class="bar lg-bar hide" role="tablist" aria-label="League filter"></div>
 </header>
 <main id="wire" class="wire" aria-live="polite"></main>
 <footer class="ftr">
-  <span>LEON // FOOTBALL WIRE</span>
-  <span>MATCH DATA: FOOTBALL-DATA.ORG · NEWS VIA RSS LINKS</span>
+  <span>LEON FOOTBALL</span>
+  <span>MATCH DATA: <a href="https://www.football-data.org/" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a> · NEWS VIA RSS LINKS</span>
 </footer>
-<script src="./app.js?v=2.0" defer></script>
+<script src="./app.js?v=3.0" defer></script>
 </body>
 </html>

@@ -1,21 +1,26 @@
 'use strict';
 
 /**
- * LEON // FOOTBALL WIRE — Football-Only Minimal-Bandwidth Sync Pipeline (`syncSportsFeed`)
+ * LEON FOOTBALL — Football-Only Minimal-Bandwidth Sync & Scoreboard Pipeline (`syncSportsFeed`)
  *
  * ARCHITECTURE:
  *   1. Feedly OPML Loader (`config/feeds.opml`):
- *      Reads `<outline xmlUrl="...">` entries automatically when present (skipping NFL/YouTube
- *      entries cleanly) and falls back to default verified football feeds if absent.
- *   2. Structured Match Wire (`type: 'MATCH'`):
- *      Pulls finished results & key fixtures from `football-data.org` v4 (`FOOTBALL_DATA_API_KEY`
- *      via `X-Auth-Token`, paced automatically for 10 req/min), builds crisp 1-headline + 2-line
- *      factual English match briefs, and translates via `full100_sft_v4`.
- *   3. Football RSS Wire (`type: 'NEWS'`):
- *      Condenses RSS title + snippet into 1 crisp headline + 2 short plain English sentences,
- *      translates via `full100_sft_v4`, runs at most 1 non-blocking retry ONLY if scores/digits
- *      mismatch, and ALWAYS publishes (`translationStatus: 'done'`).
- *   4. Ultra-Compact Firestore Docs:
+ *      Reads `<outline xmlUrl="...">` entries automatically when present (skipping NFL/YouTube/
+ *      podcast entries cleanly) and falls back to default verified football feeds if absent.
+ *   2. Structured Scoreboard Snapshot (`apps/sports/scoreboard/latest`, $0 GPU):
+ *      Pulls finished results (past 4 days) & upcoming/live fixtures (next 5 days) from
+ *      `football-data.org` v4 `/v4/matches` using `FOOTBALL_DATA_API_KEY` (`X-Auth-Token`,
+ *      honoring 10 req/min headers) and saves one ultra-compact Firestore doc with canonical
+ *      `https://www.football-data.org/` attribution.
+ *   3. Structured Match Briefs (`type: 'MATCH'`):
+ *      Turns recent finished matches & key fixtures into crisp 1-headline + 2-3 sentence factual
+ *      English match briefs and translates via `full100_sft_v4` with an explicit anti-invention
+ *      rule (never invent stadiums, scorers, or unstated facts).
+ *   4. Football RSS Briefs (`type: 'NEWS'`):
+ *      Extracts 1 crisp headline + 3-4 informative plain English sentences from the RSS
+ *      description, translates via `full100_sft_v4`, runs at most 1 non-blocking retry ONLY if
+ *      scores/digits mismatch, and ALWAYS publishes (`translationStatus: 'done'`).
+ *   5. Ultra-Compact Firestore Docs:
  *      Minimal byte footprint (`publishedAt`, `type`, `tag`, `src`, `tiTitle`, `tiSummary`,
  *      `enTitle`, `enSummary`, `url`, `translationStatus`, `modelTag`).
  *
@@ -33,22 +38,23 @@ const {
   checkNumberRetention,
   splitIntoSentences,
   cleanHeadlineForTranslation,
-  translateSingleSentence,
-  executeBrief3Bullets,
+  postUpstreamCompletion,
 } = require('./gateway-utils');
 
-const MAX_NEW_ARTICLES_PER_RUN = 12;
-const MAX_SNIPPET_CHARS = 520;
+const MAX_NEW_ARTICLES_PER_RUN = 25;
+const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
+const MAX_SNIPPET_CHARS = 950;
 const RSS_FETCH_TIMEOUT_MS = 10000;
 const FOOTBALL_DATA_TIMEOUT_MS = 12000;
+const FOOTBALL_DATA_SITE_URL = 'https://www.football-data.org/';
 const DEFAULT_OPML_PATH = path.resolve(__dirname, '..', 'config', 'feeds.opml');
 
 const FOOTBALL_DATA_COMPETITIONS = [
-  { code: 'PL', tag: 'PL', name: 'Premier League', url: 'https://www.football-data.org/' },
-  { code: 'CL', tag: 'UCL', name: 'Champions League', url: 'https://www.football-data.org/' },
-  { code: 'PD', tag: 'LIGA', name: 'La Liga', url: 'https://www.football-data.org/' },
-  { code: 'SA', tag: 'SERA', name: 'Serie A', url: 'https://www.football-data.org/' },
-  { code: 'BL1', tag: 'BUND', name: 'Bundesliga', url: 'https://www.football-data.org/' },
+  { code: 'PL', tag: 'PL', name: 'Premier League', url: FOOTBALL_DATA_SITE_URL },
+  { code: 'CL', tag: 'UCL', name: 'Champions League', url: FOOTBALL_DATA_SITE_URL },
+  { code: 'PD', tag: 'LIGA', name: 'La Liga', url: FOOTBALL_DATA_SITE_URL },
+  { code: 'SA', tag: 'SERA', name: 'Serie A', url: FOOTBALL_DATA_SITE_URL },
+  { code: 'BL1', tag: 'BL1', name: 'Bundesliga', url: FOOTBALL_DATA_SITE_URL },
 ];
 
 const DEFAULT_FOOTBALL_FEEDS = [
@@ -96,6 +102,117 @@ const DEFAULT_FOOTBALL_FEEDS = [
   },
 ];
 
+// Canonical Tigrigna glossary for zero-hallucination Results & Fixtures TI/EN toggling
+const FOOTBALL_TI_GLOSSARY = Object.freeze({
+  leagues: Object.freeze({
+    PL: { code: 'PL', en: 'Premier League', ti: 'ፕሪምየር ሊግ' },
+    CL: { code: 'UCL', en: 'Champions League', ti: 'ሻምፕዮንስ ሊግ' },
+    PD: { code: 'LIGA', en: 'La Liga', ti: 'ላ ሊጋ' },
+    SA: { code: 'SERA', en: 'Serie A', ti: 'ሴሪ ኣ' },
+    BL1: { code: 'BL1', en: 'Bundesliga', ti: 'ቡንደስሊጋ' },
+    FL1: { code: 'L1', en: 'Ligue 1', ti: 'ሊግ 1' },
+    ELC: { code: 'CHMP', en: 'Championship', ti: 'ቻምፕዮንሺፕ' },
+    DED: { code: 'ERE', en: 'Eredivisie', ti: 'ኤረዲቪዚ' },
+    PPL: { code: 'PPL', en: 'Primeira Liga', ti: 'ፕሪሜራ ሊጋ' },
+    BSA: { code: 'BSA', en: 'Brasileirão', ti: 'ብራዚሌራኦ' },
+    WC: { code: 'WC', en: 'World Cup', ti: 'ዋንጫ ዓለም' },
+    EC: { code: 'EURO', en: 'Euro', ti: 'ዋንጫ ኤውሮጳ' },
+  }),
+  statuses: Object.freeze({
+    FINISHED: { en: 'FT', ti: 'ውጽኢት' },
+    IN_PLAY: { en: 'LIVE', ti: 'ቀጥታ' },
+    PAUSED: { en: 'LIVE', ti: 'ቀጥታ' },
+    TIMED: { en: 'UPCOMING', ti: 'ቀጻሊ' },
+    SCHEDULED: { en: 'UPCOMING', ti: 'ቀጻሊ' },
+    POSTPONED: { en: 'PPD', ti: 'ዝተሰጋገረ' },
+    HT: { en: 'HT', ti: '1ይ እብረ' },
+  }),
+  clubs: Object.freeze({
+    arsenal: 'ኣርሰናል',
+    'aston villa': 'ኣስቶን ቪላ',
+    bournemouth: 'ቦርንማውዝ',
+    brentford: 'ብሬንትፎርድ',
+    brighton: 'ብራይተን',
+    'brighton hove': 'ብራይተን',
+    chelsea: 'ቸልሲ',
+    'crystal palace': 'ክሪስታል ፓላስ',
+    everton: 'ኤቨርተን',
+    fulham: 'ፉልሃም',
+    ipswich: 'ኢፕስዊች',
+    leicester: 'ሌስተር ሲቲ',
+    liverpool: 'ሊቨርፑል',
+    'man city': 'ማን ሲቲ',
+    'manchester city': 'ማን ሲቲ',
+    'man united': 'ማን ዩናይትድ',
+    'man utd': 'ማን ዩናይትድ',
+    'manchester united': 'ማን ዩናይትድ',
+    newcastle: 'ኒውካስል',
+    nottingham: 'ኖቲንግሃም',
+    'nottm forest': 'ኖቲንግሃም',
+    southampton: 'ሳውዝሃምፕተን',
+    tottenham: 'ቶተንሃም',
+    'west ham': 'ዌስት ሃም',
+    wolves: 'ዎልቭስ',
+    wolverhampton: 'ዎልቭስ',
+    'real madrid': 'ሪያል ማድሪድ',
+    barca: 'ባርሴሎና',
+    'barça': 'ባርሴሎና',
+    barcelona: 'ባርሴሎና',
+    atleti: 'ኣትለቲኮ ማድሪድ',
+    'atletico madrid': 'ኣትለቲኮ ማድሪድ',
+    'atlético madrid': 'ኣትለቲኮ ማድሪድ',
+    athletic: 'ኣትለቲክ ቢልባኦ',
+    'athletic club': 'ኣትለቲክ ቢልባኦ',
+    'real sociedad': 'ሪያል ሶሴዳድ',
+    villarreal: 'ቪያሪያል',
+    sevilla: 'ሰቪያ',
+    betis: 'ሪያል ቤቲስ',
+    'real betis': 'ሪያል ቤቲስ',
+    valencia: 'ቫለንስያ',
+    girona: 'ጂሮና',
+    inter: 'ኢንተር ሚላን',
+    'inter milan': 'ኢንተር ሚላን',
+    milan: 'ኤሲ ሚላን',
+    'ac milan': 'ኤሲ ሚላን',
+    juventus: 'ጁቬንቱስ',
+    napoli: 'ናፖሊ',
+    roma: 'ሮማ',
+    lazio: 'ላዝዮ',
+    atalanta: 'ኣታላንታ',
+    fiorentina: 'ፊዮረንቲና',
+    bologna: 'ቦሎኛ',
+    bayern: 'ባየርን ሙኒክ',
+    'bayern munich': 'ባየርን ሙኒክ',
+    dortmund: 'ዶርትሙንድ',
+    'borussia dortmund': 'ዶርትሙንድ',
+    leverkusen: 'ሌቨርኩሰን',
+    'bayer leverkusen': 'ሌቨርኩሰን',
+    'rb leipzig': 'ላይፕዚግ',
+    leipzig: 'ላይፕዚግ',
+    frankfurt: 'ፍራንክፈርት',
+    stuttgart: 'ሽቱትጋርት',
+    psg: 'ፒኤስጂ',
+    'paris sg': 'ፒኤስጂ',
+    'paris saint-germain': 'ፒኤስጂ',
+    marseille: 'ማርሰይ',
+    lyon: 'ሊዮን',
+    monaco: 'ሞናኮ',
+    lille: 'ሊል',
+    benfica: 'ቤንፊካ',
+    porto: 'ፖርቶ',
+    'sporting cp': 'ስፖርቲንግ',
+    ajax: 'ኣያክስ',
+    psv: 'ፒኤስቪ',
+    celtic: 'ሴልቲክ',
+  }),
+});
+
+const MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT =
+  'You are a formal Eritrean Tigrigna football journalist. Translate the provided football match sentence accurately into natural Eritrean Tigrigna. Preserve every team name, competition name, score, minute, and date exactly. NEVER invent stadium names, venues, scorers, managers, or any facts not explicitly present in the English input. Output only the Tigrigna translation.';
+
+const NEWS_TRANSLATOR_SYSTEM_PROMPT =
+  'You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output only the Tigrigna translation.';
+
 // Exclude American Football (NFL), video channels, and podcasts when importing arbitrary OPML files
 const NON_SOCCER_OPML_RE =
   /\b(?:nfl|profootballrumors|profootballtalk|profootballfocus|pff\.com|footballperspective|youtube\.com\/feeds|podcast|arsecast)\b/i;
@@ -123,41 +240,50 @@ function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function decodeXmlEntities(raw) {
-  let out = String(raw || '');
-  out = out.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
-  out = out
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ');
-  out = out.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-    const cp = parseInt(hex, 16);
-    return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
-  });
-  out = out.replace(/&#(\d+);/g, (_, dec) => {
-    const cp = parseInt(dec, 10);
-    return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
-  });
-  return out;
+function translateLeagueLabel(compCode, lang = 'ti') {
+  const key = String(compCode || '').trim().toUpperCase();
+  const entry = FOOTBALL_TI_GLOSSARY.leagues[key];
+  if (!entry) return key || 'FB';
+  return lang === 'ti' ? entry.ti : entry.en;
+}
+
+function translateStatusLabel(status, lang = 'ti') {
+  const key = String(status || '').trim().toUpperCase();
+  const entry = FOOTBALL_TI_GLOSSARY.statuses[key] || FOOTBALL_TI_GLOSSARY.statuses.SCHEDULED;
+  return lang === 'ti' ? entry.ti : entry.en;
+}
+
+function translateClubName(name, lang = 'ti') {
+  const raw = String(name || '').trim();
+  if (!raw || lang !== 'ti') return raw;
+  const norm = raw
+    .toLowerCase()
+    .replace(/\b(?:fc|cf|sc|ac|afc|bc|sv|tsg|vfb|vfl|1\.)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return FOOTBALL_TI_GLOSSARY.clubs[norm] || FOOTBALL_TI_GLOSSARY.clubs[raw.toLowerCase()] || raw;
+}
+
+function normalizeAttributionUrl(rawUrl, isMatch = false) {
+  const s = String(rawUrl || '').trim();
+  if (isMatch || !s || /^football-data:\/\//i.test(s) || /^https?:\/\/api\.football-data\.org\b/i.test(s)) {
+    return FOOTBALL_DATA_SITE_URL;
+  }
+  return s;
 }
 
 function canonicalizeUrl(rawUrl) {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('football-data://')) return trimmed;
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
-    parsed.hash = '';
+    const parsed = new URL(s);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
     for (const key of [...parsed.searchParams.keys()]) {
-      if (TRACKING_QUERY_PARAMS.has(key.toLowerCase()) || key.toLowerCase().startsWith('utm_')) {
+      if (TRACKING_QUERY_PARAMS.has(key.toLowerCase())) {
         parsed.searchParams.delete(key);
       }
     }
+    parsed.hash = '';
     parsed.pathname = parsed.pathname.replace(/\/+$/, '') || '/';
     return parsed.toString();
   } catch {
@@ -165,33 +291,55 @@ function canonicalizeUrl(rawUrl) {
   }
 }
 
-function buildArticleId(canonicalUrl) {
-  return crypto.createHash('sha256').update(String(canonicalUrl || '')).digest('hex');
+function buildArticleId(url) {
+  return crypto.createHash('sha256').update(String(url || '').trim().toLowerCase()).digest('hex').slice(0, 24);
+}
+
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) ? String.fromCodePoint(n) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const n = Number.parseInt(hex, 16);
+      return Number.isFinite(n) ? String.fromCodePoint(n) : '';
+    });
 }
 
 function deriveShortTag(title, url) {
-  const t = String(title || '').trim();
-  if (/^[A-Z0-9]{2,5}$/.test(t)) return t;
-  const hay = `${t} ${url || ''}`.toLowerCase();
+  const hay = `${title || ''} ${url || ''}`.toLowerCase();
   if (hay.includes('bbci.co.uk') || hay.includes('bbc')) return 'BBC';
-  if (hay.includes('theguardian')) return 'GDN';
-  if (hay.includes('skysports')) return 'SKY';
-  if (hay.includes('uefa.com')) return 'UEFA';
+  if (hay.includes('theguardian') || hay.includes('guardian')) return 'GDN';
+  if (hay.includes('skysports') || hay.includes('sky sports')) return 'SKY';
+  if (hay.includes('uefa.com') || hay.includes('uefa')) return 'UEFA';
   if (hay.includes('espn')) return 'ESPN';
-  if (hay.includes('france24')) return 'F24';
-  if (hay.includes('football-italia')) return 'ITA';
+  if (hay.includes('france24') || hay.includes('france 24')) return 'F24';
+  if (hay.includes('football-italia') || hay.includes('italia')) return 'ITA';
   if (hay.includes('transfermarkt')) return 'TMKT';
   if (hay.includes('football365')) return 'F365';
+  if (hay.includes('mirror')) return 'MIR';
   if (hay.includes('standard.co.uk')) return 'STD';
-  if (hay.includes('mirror.co.uk')) return 'MIR';
+  if (hay.includes('fourfourtwo')) return '442';
   if (hay.includes('worldsoccer')) return 'WSOC';
-  const letters = t.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 4);
+  if (hay.includes('dailymail')) return 'MAIL';
+  const letters = String(title || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 4);
   return letters || 'NEWS';
 }
 
 /**
- * Parses a Feedly / standard OPML XML file into clean football feed descriptors.
- * Filters out non-soccer (NFL, YouTube, podcast) entries automatically.
+ * Parses an OPML XML file (e.g. Feedly export in `config/feeds.opml`) and extracts
+ * clean `<outline xmlUrl="...">` football RSS/Atom subscriptions while skipping NFL,
+ * YouTube video channels, podcasts, and duplicates.
  */
 function parseOpmlXml(xmlString) {
   const xml = String(xmlString || '');
@@ -233,9 +381,6 @@ function parseOpmlXml(xmlString) {
   return feeds;
 }
 
-/**
- * Loads feeds from `config/feeds.opml` when present; otherwise returns `DEFAULT_FOOTBALL_FEEDS`.
- */
 function loadConfiguredFeeds(opmlPath = DEFAULT_OPML_PATH) {
   try {
     if (opmlPath && fs.existsSync(opmlPath)) {
@@ -267,9 +412,10 @@ function stripHtmlToSnippet(rawHtml, maxChars = MAX_SNIPPET_CHARS) {
 
 function extractTagContent(block, tagNames) {
   for (const tag of tagNames) {
-    const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i');
+    const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`<${escapedTag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escapedTag}>`, 'i');
     const m = block.match(re);
-    if (m && m[1] && m[1].trim()) return m[1].trim();
+    if (m && m[1] && m[1].trim()) return m[1];
   }
   return '';
 }
@@ -303,6 +449,7 @@ function scrubRssSnippetBylines(rawSnippet) {
     (match) => (match.startsWith('.') || match.startsWith('!') || match.startsWith('?') ? match[0] : '')
   );
   out = out.replace(/\s+By\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){0,3}\s*\.?\s*$/i, '');
+  out = out.replace(/\s*Continue reading\.{0,3}\s*$/i, '');
   return out.replace(/\s+/g, ' ').trim();
 }
 
@@ -328,10 +475,10 @@ function titleJaccardOverlap(titleA, titleB) {
 }
 
 /**
- * Condenses raw RSS title + snippet into 1 crisp headline + up to 2 short plain
- * English sentences for clean, low-bandwidth translation.
+ * Extracts a crisp headline + 3-4 informative plain English sentences from the full RSS
+ * description/snippet so translated NEWS items read like complete football briefs.
  */
-function summarizeEnglishForTranslation(rawTitle, rawSnippet) {
+function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 4 } = {}) {
   const headline = cleanHeadlineForTranslation(String(rawTitle || '').replace(/\s+/g, ' ').trim())
     .replace(/[.…]+$/, '')
     .trim();
@@ -341,19 +488,22 @@ function summarizeEnglishForTranslation(rawTitle, rawSnippet) {
     const clean = String(sent || '').trim();
     if (!clean) return [];
     const words = clean.split(/\s+/).filter(Boolean);
-    if (words.length <= 26) return [clean];
-    const semiParts = clean.split(/\s*[;:]\s+/).map((p) => p.trim()).filter((p) => p.split(/\s+/).length >= 5);
+    if (words.length <= 28) return [/[.!?]$/.test(clean) ? clean : `${clean}.`];
+    const semiParts = clean
+      .split(/\s*[;:]\s+/)
+      .map((p) => p.trim())
+      .filter((p) => p.split(/\s+/).length >= 5);
     if (semiParts.length >= 2) {
       return semiParts.slice(0, 2).map((p) => (/[.!?]$/.test(p) ? p : `${p}.`));
     }
-    const midBreak = clean.match(/^(.{45,150}?)(?:,\s+(?:and|but|while|as)\s+|\s+after\s+)(.{30,})$/i);
+    const midBreak = clean.match(/^(.{45,170}?)(?:,\s+(?:and|but|while|as)\s+|\s+after\s+)(.{30,})$/i);
     if (midBreak) {
       const a = midBreak[1].trim().replace(/[,;]+$/, '');
       const bRaw = midBreak[2].trim();
       const b = bRaw.charAt(0).toUpperCase() + bRaw.slice(1);
       return [/[.!?]$/.test(a) ? a : `${a}.`, /[.!?]$/.test(b) ? b : `${b}.`];
     }
-    return [clean];
+    return [/[.!?]$/.test(clean) ? clean : `${clean}.`];
   };
 
   const baseSents = splitIntoSentences(cleanSnippet || headline);
@@ -364,12 +514,12 @@ function summarizeEnglishForTranslation(rawTitle, rawSnippet) {
     }
   }
 
-  let lines = expanded.slice(0, 2);
+  let lines = expanded.slice(0, maxSentences);
   if (lines.length === 0 && headline) {
     lines = [/[.!?]$/.test(headline) ? headline : `${headline}.`];
   }
 
-  const enSummary = lines.join('\n');
+  const enSummary = lines.join(' ');
   return { headline, lines, enSummary };
 }
 
@@ -379,9 +529,221 @@ function formatHumanUtcDate(utcIso) {
   return `${d.getUTCDate()} ${MONTH_NAMES_EN[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
+function formatIsoDayOffset(baseDate, offsetDays) {
+  const d = new Date(baseDate.getTime());
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
+}
+
 /**
- * Turns a `football-data.org` v4 match into a concise factual English brief
- * (1 headline + 2 short lines) with `type: 'MATCH'`.
+ * Shared rate-limit-aware `football-data.org` v4 JSON fetcher (10 req/min free tier).
+ */
+async function fetchFootballDataJson(url, { apiKey, label = 'football-data', fetchImpl = fetch, sleepImpl = defaultSleep, timeoutMs = FOOTBALL_DATA_TIMEOUT_MS, logger = console }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let res = await fetchImpl(url, {
+      method: 'GET',
+      headers: { 'X-Auth-Token': apiKey, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+
+    const availHeader =
+      res.headers && typeof res.headers.get === 'function' ? res.headers.get('x-requests-available-minute') : null;
+    const resetHeader =
+      res.headers && typeof res.headers.get === 'function' ? res.headers.get('x-requestcounter-reset') : null;
+
+    if (res.status === 429) {
+      const waitSec = Math.min(65, Math.max(5, Number(resetHeader) || 15));
+      if (logger?.warn) {
+        logger.warn('football-data.org 429 rate-limit backoff', { label, waitSec });
+      }
+      await sleepImpl(waitSec * 1000);
+      res = await fetchImpl(url, {
+        method: 'GET',
+        headers: { 'X-Auth-Token': apiKey, Accept: 'application/json' },
+      });
+    } else if (availHeader !== null && Number(availHeader) <= 1) {
+      const waitSec = Math.min(62, Math.max(2, (Number(resetHeader) || 6) + 1));
+      await sleepImpl(waitSec * 1000);
+    }
+
+    if (!res.ok) throw new Error(`football-data HTTP ${res.status} (${label})`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Normalizes a raw `football-data.org` v4 match object into a minimal scoreboard entry.
+ */
+function normalizeScoreboardMatch(match) {
+  const home = String(match?.homeTeam?.shortName || match?.homeTeam?.tla || match?.homeTeam?.name || '').trim();
+  const away = String(match?.awayTeam?.shortName || match?.awayTeam?.tla || match?.awayTeam?.name || '').trim();
+  if (!home || !away) return null;
+
+  const comp = String(match?.competition?.code || 'FB').trim().toUpperCase();
+  const ft = match?.score?.fullTime || {};
+  const ht = match?.score?.halfTime || {};
+  const status = String(match?.status || 'SCHEDULED').trim().toUpperCase();
+
+  return {
+    id: Number(match?.id) || 0,
+    comp,
+    utcDate: String(match?.utcDate || '').trim(),
+    status,
+    matchday: match?.matchday ? Number(match.matchday) : null,
+    home,
+    away,
+    homeScore: typeof ft.home === 'number' ? ft.home : null,
+    awayScore: typeof ft.away === 'number' ? ft.away : null,
+    htHome: typeof ht.home === 'number' ? ht.home : null,
+    htAway: typeof ht.away === 'number' ? ht.away : null,
+  };
+}
+
+/**
+ * Fetches structured Results (past 4 days FINISHED) and Fixtures (next 5 days
+ * TIMED/SCHEDULED/IN_PLAY/PAUSED) from `football-data.org` `/v4/matches` ($0 GPU).
+ */
+async function fetchScoreboardSnapshot({
+  apiKey,
+  now = new Date(),
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+  timeoutMs = FOOTBALL_DATA_TIMEOUT_MS,
+  logger = console,
+} = {}) {
+  const token = String(apiKey || '').trim();
+  if (!token) {
+    return { ok: false, reason: 'no_api_key', snapshot: null, errors: [], requestsMade: 0 };
+  }
+
+  const today = formatIsoDayOffset(now, 0);
+  const past4 = formatIsoDayOffset(now, -4);
+  const next5 = formatIsoDayOffset(now, 5);
+  const errors = [];
+  let requestsMade = 0;
+
+  let rawResults = [];
+  let rawFixtures = [];
+
+  try {
+    requestsMade++;
+    const resJson = await fetchFootballDataJson(
+      `https://api.football-data.org/v4/matches?dateFrom=${past4}&dateTo=${today}&status=FINISHED`,
+      { apiKey: token, label: 'scoreboard:FINISHED', fetchImpl, sleepImpl, timeoutMs, logger }
+    );
+    rawResults = Array.isArray(resJson?.matches) ? resJson.matches : [];
+  } catch (err) {
+    errors.push({ feed: 'football-data:scoreboard:results', error: err?.message || String(err) });
+    if (logger?.warn) {
+      logger.warn('football-data scoreboard results warning', { error: err?.message || String(err) });
+    }
+  }
+
+  try {
+    requestsMade++;
+    const fixJson = await fetchFootballDataJson(
+      `https://api.football-data.org/v4/matches?dateFrom=${today}&dateTo=${next5}`,
+      { apiKey: token, label: 'scoreboard:FIXTURES', fetchImpl, sleepImpl, timeoutMs, logger }
+    );
+    rawFixtures = Array.isArray(fixJson?.matches) ? fixJson.matches : [];
+  } catch (err) {
+    errors.push({ feed: 'football-data:scoreboard:fixtures', error: err?.message || String(err) });
+    if (logger?.warn) {
+      logger.warn('football-data scoreboard fixtures warning', { error: err?.message || String(err) });
+    }
+  }
+
+  const liveOrUpcoming = new Set(['IN_PLAY', 'PAUSED', 'TIMED', 'SCHEDULED']);
+  const seenRes = new Set();
+  const results = [];
+  for (const m of rawResults) {
+    const norm = normalizeScoreboardMatch(m);
+    if (!norm || norm.status !== 'FINISHED') continue;
+    if (norm.id && seenRes.has(norm.id)) continue;
+    if (norm.id) seenRes.add(norm.id);
+    results.push(norm);
+  }
+  results.sort((a, b) => String(b.utcDate).localeCompare(String(a.utcDate)));
+
+  const seenFix = new Set();
+  const fixtures = [];
+  for (const m of rawFixtures) {
+    const norm = normalizeScoreboardMatch(m);
+    if (!norm || !liveOrUpcoming.has(norm.status)) continue;
+    if (norm.id && seenFix.has(norm.id)) continue;
+    if (norm.id) seenFix.add(norm.id);
+    fixtures.push(norm);
+  }
+  const isLiveStatus = (st) => st === 'IN_PLAY' || st === 'PAUSED';
+  fixtures.sort((a, b) => {
+    const aLive = isLiveStatus(a.status) ? 0 : 1;
+    const bLive = isLiveStatus(b.status) ? 0 : 1;
+    if (aLive !== bLive) return aLive - bLive;
+    return String(a.utcDate).localeCompare(String(b.utcDate));
+  });
+
+  const snapshot = {
+    updatedAt: now.toISOString(),
+    sourceUrl: FOOTBALL_DATA_SITE_URL,
+    results: results.slice(0, 60),
+    fixtures: fixtures.slice(0, 60),
+  };
+
+  return { ok: true, snapshot, errors, requestsMade };
+}
+
+async function syncScoreboardSnapshot({
+  db,
+  TimestampClass,
+  apiKey,
+  now = new Date(),
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+  timeoutMs = FOOTBALL_DATA_TIMEOUT_MS,
+  logger = console,
+} = {}) {
+  const res = await fetchScoreboardSnapshot({ apiKey, now, fetchImpl, sleepImpl, timeoutMs, logger });
+  if (!res.ok || !res.snapshot) {
+    return {
+      ok: false,
+      written: false,
+      resultsCount: 0,
+      fixturesCount: 0,
+      bytes: 0,
+      errors: res.errors || [],
+    };
+  }
+
+  const payload = {
+    updatedAt: TimestampClass ? TimestampClass.fromDate(now) : res.snapshot.updatedAt,
+    sourceUrl: FOOTBALL_DATA_SITE_URL,
+    results: res.snapshot.results,
+    fixtures: res.snapshot.fixtures,
+  };
+  const bytes = Buffer.byteLength(JSON.stringify(res.snapshot), 'utf8');
+
+  if (db) {
+    await db.collection('apps').doc('sports').collection('scoreboard').doc('latest').set(payload);
+  }
+
+  return {
+    ok: true,
+    written: Boolean(db),
+    resultsCount: res.snapshot.results.length,
+    fixturesCount: res.snapshot.fixtures.length,
+    bytes,
+    errors: res.errors,
+    snapshot: res.snapshot,
+  };
+}
+
+/**
+ * Turns a `football-data.org` v4 match into a factual 2-3 sentence English brief
+ * (`type: 'MATCH'`) with attribution strictly to `https://www.football-data.org/`.
  */
 function buildFootballDataBrief(match, competition) {
   const home = String(match?.homeTeam?.shortName || match?.homeTeam?.name || '').trim();
@@ -436,17 +798,17 @@ function buildFootballDataBrief(match, competition) {
         })
         .filter(Boolean);
       if (scorers.length > 0) {
-        lines.push(`Goalscorers: ${scorers.join(', ')}.`);
+        lines.push(`Goalscorers were ${scorers.join(', ')}.`);
       }
     }
-    if (lines.length < 2 && typeof ht.home === 'number' && typeof ht.away === 'number') {
-      lines.push(`Halftime score was ${home} ${ht.home}-${ht.away} ${away}.`);
+    if (typeof ht.home === 'number' && typeof ht.away === 'number') {
+      lines.push(`The halftime score was ${home} ${ht.home}-${ht.away} ${away}.`);
     }
-    if (lines.length < 2) {
+    if (lines.length < 3) {
       lines.push(
         ft.home === ft.away
-          ? `Both sides took one point in ${compName}.`
-          : `${ft.home > ft.away ? home : away} earned three points in ${compName}.`
+          ? `Both teams took one point in ${compName}${matchday ? ` Matchday ${matchday}` : ''}.`
+          : `${ft.home > ft.away ? home : away} earned three points in ${compName}${matchday ? ` Matchday ${matchday}` : ''}.`
       );
     }
   } else {
@@ -454,21 +816,25 @@ function buildFootballDataBrief(match, competition) {
     lines.push(
       `${home} face ${away} in ${compName}${matchday ? ` Matchday ${matchday}` : ''}${dateStr ? ` on ${dateStr}` : ''}${timeStr ? ` at ${timeStr} UTC` : ''}.`
     );
-    lines.push(`${home} play at home against ${away} in this ${compName} fixture.`);
+    lines.push(`${home} are the home side against ${away} in this scheduled ${compName} fixture.`);
+    if (matchday) {
+      lines.push(`This match is part of ${compName} Matchday ${matchday}.`);
+    }
   }
 
+  const finalLines = lines.slice(0, 3);
   const canonicalIdUrl = `football-data://${compCode}/${match.id || `${isoDay}-${home}-${away}`}`;
   return {
     articleId: buildArticleId(canonicalIdUrl),
     type: 'MATCH',
     tag,
     src: compName,
-    url: competition?.url || 'https://www.football-data.org/',
+    url: FOOTBALL_DATA_SITE_URL,
     publishedAt: validPubDate,
     enTitle,
-    enSummary: lines.slice(0, 2).join('\n'),
+    enSummary: finalLines.join(' '),
     summaryHeadline: enTitle,
-    summaryLines: lines.slice(0, 2),
+    summaryLines: finalLines,
   };
 }
 
@@ -492,52 +858,12 @@ async function fetchFootballDataItems({
   const errors = [];
   let requestsMade = 0;
 
-  const pacedFetchJson = async (url, label) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      requestsMade++;
-      let res = await fetchImpl(url, {
-        method: 'GET',
-        headers: { 'X-Auth-Token': token, Accept: 'application/json' },
-        signal: controller.signal,
-      });
-
-      const availHeader = res.headers && typeof res.headers.get === 'function'
-        ? res.headers.get('x-requests-available-minute')
-        : null;
-      const resetHeader = res.headers && typeof res.headers.get === 'function'
-        ? res.headers.get('x-requestcounter-reset')
-        : null;
-
-      if (res.status === 429) {
-        const waitSec = Math.min(65, Math.max(5, Number(resetHeader) || 15));
-        if (logger?.warn) {
-          logger.warn('football-data.org 429 rate-limit backoff', { label, waitSec });
-        }
-        await sleepImpl(waitSec * 1000);
-        requestsMade++;
-        res = await fetchImpl(url, {
-          method: 'GET',
-          headers: { 'X-Auth-Token': token, Accept: 'application/json' },
-        });
-      } else if (availHeader !== null && Number(availHeader) <= 1) {
-        const waitSec = Math.min(62, Math.max(2, (Number(resetHeader) || 6) + 1));
-        await sleepImpl(waitSec * 1000);
-      }
-
-      if (!res.ok) throw new Error(`football-data HTTP ${res.status} (${label})`);
-      return await res.json();
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
   for (const comp of competitions) {
     try {
-      const finJson = await pacedFetchJson(
+      requestsMade++;
+      const finJson = await fetchFootballDataJson(
         `https://api.football-data.org/v4/competitions/${encodeURIComponent(comp.code)}/matches?status=FINISHED`,
-        `${comp.code}:FINISHED`
+        { apiKey: token, label: `${comp.code}:FINISHED`, fetchImpl, sleepImpl, timeoutMs, logger }
       );
       const latestFinished = (Array.isArray(finJson?.matches) ? finJson.matches : [])
         .slice(-maxPerCompetition)
@@ -554,9 +880,10 @@ async function fetchFootballDataItems({
     }
 
     try {
-      const schJson = await pacedFetchJson(
+      requestsMade++;
+      const schJson = await fetchFootballDataJson(
         `https://api.football-data.org/v4/competitions/${encodeURIComponent(comp.code)}/matches?status=SCHEDULED`,
-        `${comp.code}:SCHEDULED`
+        { apiKey: token, label: `${comp.code}:SCHEDULED`, fetchImpl, sleepImpl, timeoutMs, logger }
       );
       const nextUpcoming = (Array.isArray(schJson?.matches) ? schJson.matches : []).slice(0, 1);
       for (const m of nextUpcoming) {
@@ -592,11 +919,15 @@ function parseRssXml(xmlString, feedMeta) {
   for (const block of blocks) {
     const rawTitle = extractTagContent(block, ['title']);
     const rawDesc = extractTagContent(block, ['description', 'summary']);
+    const rawEncoded = extractTagContent(block, ['content:encoded', 'content']);
+    const descClean = scrubRssSnippetBylines(stripHtmlToSnippet(rawDesc, MAX_SNIPPET_CHARS));
+    const encodedClean = scrubRssSnippetBylines(stripHtmlToSnippet(rawEncoded, MAX_SNIPPET_CHARS));
+    const enSnippet = encodedClean.length > descClean.length + 40 ? encodedClean : descClean;
+
     const rawDate = extractTagContent(block, ['pubDate', 'published', 'updated', 'dc:date']);
     const rawLink = extractAtomLink(block) || extractTagContent(block, ['guid']);
 
     const enTitle = stripHtmlToSnippet(rawTitle, 220);
-    const enSnippet = scrubRssSnippetBylines(stripHtmlToSnippet(rawDesc, MAX_SNIPPET_CHARS));
     const url = canonicalizeUrl(rawLink);
 
     if (!enTitle || !url) continue;
@@ -607,7 +938,7 @@ function parseRssXml(xmlString, feedMeta) {
     seenIds.add(articleId);
 
     const publishedAt = parsePubDate(rawDate);
-    const summarized = summarizeEnglishForTranslation(enTitle, enSnippet);
+    const summarized = summarizeEnglishForTranslation(enTitle, enSnippet, { maxSentences: 4 });
 
     items.push({
       articleId,
@@ -633,7 +964,7 @@ async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_
     const res = await fetchImpl(feedMeta.url, {
       method: 'GET',
       headers: {
-        'User-Agent': 'LEON-Football-Wire/2.0 (+https://tigrigna-heritage-hub.web.app/sports)',
+        'User-Agent': 'LEON-Football/2.1 (+https://tigrigna-heritage-hub.web.app/sports)',
         Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
       },
       signal: controller.signal,
@@ -702,75 +1033,93 @@ function checkScoreGuard(sourceEn, tiText) {
 }
 
 /**
- * Summarize -> Translate (`full100_sft_v4`) -> Optional 1-Retry on Score Mismatch -> Always Publish.
+ * Translates headline + 3-4 NEWS sentences (or 2-3 MATCH sentences with strict anti-invention
+ * rule) via `full100_sft_v4`, with at most 1 non-blocking score-mismatch retry. Always publishes.
  */
-async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream }) {
+async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
+  const isMatch = item.type === 'MATCH';
+  const maxLines = isMatch ? 3 : 4;
   const summaryLines =
     Array.isArray(item.summaryLines) && item.summaryLines.length > 0
-      ? item.summaryLines.slice(0, 2)
-      : summarizeEnglishForTranslation(item.enTitle, item.enSummary || item.enTitle).lines;
+      ? item.summaryLines.slice(0, maxLines)
+      : summarizeEnglishForTranslation(item.enTitle, item.enSummary || item.enTitle, { maxSentences: maxLines }).lines;
   const srcHeadline = item.summaryHeadline || item.enTitle;
+  const systemPrompt = isMatch ? MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT : NEWS_TRANSLATOR_SYSTEM_PROMPT;
 
-  const briefRes = await executeBrief3Bullets({
-    title: srcHeadline,
-    text: summaryLines.join(' '),
-    modelTag,
-    completionsUrl,
-    apiKey,
-    timeoutMs,
-    ...(callUpstream ? { callUpstream } : {}),
-  });
-
-  const servedModel = briefRes.model || modelTag;
-  const rawHeadline = briefRes.brief.headline || '';
-  const rawLines = Array.isArray(briefRes.brief.bullets) ? briefRes.brief.bullets.slice(0, 2) : [];
+  let servedModel = modelTag;
+  const callTranslate = async (userContent, maxTokens = 200) => {
+    const payload = {
+      model: modelTag,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+      temperature: 0.0,
+      max_tokens: maxTokens,
+      repetition_penalty: 1.05,
+    };
+    const res = await callUpstream({ completionsUrl, apiKey, payload, timeoutMs });
+    if (res?.model) servedModel = res.model;
+    return String(res?.reply || '').trim();
+  };
 
   let retryTriggered = false;
-  const finalLines = [];
 
-  for (let i = 0; i < rawLines.length; i++) {
-    const firstTi = rawLines[i];
-    const srcLine = summaryLines[i] || srcHeadline;
-    const g1 = checkScoreGuard(srcLine, firstTi);
-    let best = firstTi;
-    if (g1.needsRetry) {
-      retryTriggered = true;
-      const retryPrompt = `Translate this football sentence accurately into Tigrigna, keeping every score and number exact:\n\n${srcLine}`;
-      const rRes = await translateSingleSentence({
-        sentence: retryPrompt,
-        modelTag,
-        completionsUrl,
-        apiKey,
-        timeoutMs,
-        ...(callUpstream ? { callUpstream } : {}),
-      });
-      const rTi = String(rRes.reply || '').trim();
-      if (rTi && hasSufficientGeez(rTi) && checkScoreGuard(srcLine, rTi).mismatchCount < g1.mismatchCount) {
-        best = rTi;
-      }
+  // 1. Headline translation + Ge'ez & score guard
+  const preparedHead = cleanHeadlineForTranslation(srcHeadline);
+  const headInstruction = isMatch
+    ? `Translate this football match headline into natural Eritrean Tigrigna without inventing any stadium, scorer, or unstated fact:\n\n${preparedHead}`
+    : `Translate this football headline into natural Eritrean Tigrigna:\n\n${preparedHead}`;
+  let finalHeadline = (await callTranslate(headInstruction, 140)).replace(/።+$/, '').trim();
+
+  if (!hasSufficientGeez(finalHeadline)) {
+    const geezHead = (
+      await callTranslate(`Translate this English football headline into Tigrigna only. Output only Ge'ez script.\n\n${preparedHead}`, 140)
+    )
+      .replace(/።+$/, '')
+      .trim();
+    if (hasSufficientGeez(geezHead)) {
+      finalHeadline = geezHead;
     }
-    finalLines.push(best);
   }
 
-  let finalHeadline = rawHeadline;
   if (finalHeadline) {
     const hg = checkScoreGuard(srcHeadline, finalHeadline);
     if (hg.needsRetry) {
       retryTriggered = true;
-      const retryHeadPrompt = `Translate this football headline accurately into Tigrigna, keeping every score and number exact:\n\n${srcHeadline}`;
-      const rhRes = await translateSingleSentence({
-        sentence: retryHeadPrompt,
-        modelTag,
-        completionsUrl,
-        apiKey,
-        timeoutMs,
-        ...(callUpstream ? { callUpstream } : {}),
-      });
-      const rHead = String(rhRes.reply || '').replace(/።+$/, '').trim();
+      const rHead = (
+        await callTranslate(
+          `Translate this football headline accurately into Tigrigna, keeping every score and number exact and inventing nothing:\n\n${srcHeadline}`,
+          140
+        )
+      )
+        .replace(/።+$/, '')
+        .trim();
       if (rHead && hasSufficientGeez(rHead) && checkScoreGuard(srcHeadline, rHead).mismatchCount < hg.mismatchCount) {
         finalHeadline = rHead;
       }
     }
+  }
+
+  // 2. Sentence-by-sentence body translation (3-4 sentences for NEWS, 2-3 for MATCH)
+  const finalLines = [];
+  for (const srcLine of summaryLines) {
+    const lineInstruction = isMatch
+      ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
+      : `Translate this football news sentence accurately into natural Eritrean Tigrigna:\n\n${srcLine}`;
+    let best = await callTranslate(lineInstruction, 200);
+    const g1 = checkScoreGuard(srcLine, best);
+    if (g1.needsRetry) {
+      retryTriggered = true;
+      const rTi = await callTranslate(
+        `Translate this football sentence accurately into Tigrigna, keeping every score and number exact and inventing nothing:\n\n${srcLine}`,
+        200
+      );
+      if (rTi && hasSufficientGeez(rTi) && checkScoreGuard(srcLine, rTi).mismatchCount < g1.mismatchCount) {
+        best = rTi;
+      }
+    }
+    if (best) finalLines.push(best);
   }
 
   if (!finalHeadline && finalLines.length > 0) {
@@ -780,9 +1129,9 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
 
   return {
     tiTitle: finalHeadline,
-    tiSummary: finalLines.join('\n').trim(),
+    tiSummary: finalLines.join(' ').trim(),
     enTitle: srcHeadline,
-    enSummary: summaryLines.join('\n').trim(),
+    enSummary: summaryLines.join(' ').trim(),
     retryTriggered,
     modelTag: servedModel,
   };
@@ -797,7 +1146,11 @@ function isGpuUnavailableError(err) {
 }
 
 /**
- * Main Football Wire Sync Orchestrator (OPML + football-data.org + zero-drop publishing).
+ * Main LEON Football Sync Orchestrator:
+ *   1. Scoreboard snapshot (`apps/sports/scoreboard/latest`, $0 GPU)
+ *   2. Structured `football-data.org` match briefs (`type: 'MATCH'`)
+ *   3. Feedly OPML football RSS briefs (`type: 'NEWS'`)
+ *   4. Zero-drop translation & compact Firestore persistence
  */
 async function runSportsFeedSync({
   db,
@@ -807,6 +1160,7 @@ async function runSportsFeedSync({
   opmlPath = DEFAULT_OPML_PATH,
   competitions = FOOTBALL_DATA_COMPETITIONS,
   maxArticles = MAX_NEW_ARTICLES_PER_RUN,
+  now = new Date(),
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
   callUpstream,
@@ -815,13 +1169,36 @@ async function runSportsFeedSync({
   const activeFeeds = Array.isArray(feeds) ? feeds : loadConfiguredFeeds(opmlPath);
   const { endpointBase, apiKey, modelTag, timeoutMs } = resolveRuntimeConfig(env);
   const completionsUrl = endpointBase ? buildCompletionsUrl(endpointBase) : '';
-  const limit = Math.max(1, Math.min(25, Number(maxArticles) || MAX_NEW_ARTICLES_PER_RUN));
+  const limit = Math.max(1, Math.min(MAX_ALLOWED_ARTICLES_PER_RUN, Number(maxArticles) || MAX_NEW_ARTICLES_PER_RUN));
 
   const allFetched = [];
   const feedErrors = [];
-
-  // 1. Structured football-data.org v4 match wire
   const fdApiKey = String(env.FOOTBALL_DATA_API_KEY || '').trim();
+
+  // 1. $0 GPU Results & Fixtures Scoreboard Snapshot
+  let scoreboardSummary = { written: false, resultsCount: 0, fixturesCount: 0, bytes: 0 };
+  if (fdApiKey) {
+    const sbRes = await syncScoreboardSnapshot({
+      db,
+      TimestampClass,
+      apiKey: fdApiKey,
+      now,
+      fetchImpl,
+      sleepImpl,
+      logger,
+    });
+    scoreboardSummary = {
+      written: sbRes.written,
+      resultsCount: sbRes.resultsCount,
+      fixturesCount: sbRes.fixturesCount,
+      bytes: sbRes.bytes,
+    };
+    if (Array.isArray(sbRes.errors) && sbRes.errors.length > 0) {
+      feedErrors.push(...sbRes.errors);
+    }
+  }
+
+  // 2. Structured football-data.org v4 match briefs
   let matchFetched = 0;
   if (fdApiKey) {
     const fdRes = await fetchFootballDataItems({
@@ -836,7 +1213,7 @@ async function runSportsFeedSync({
     feedErrors.push(...fdRes.errors);
   }
 
-  // 2. OPML / Football RSS wire
+  // 3. OPML / Football RSS wire
   let newsFetched = 0;
   await Promise.all(
     activeFeeds.map(async (feedMeta) => {
@@ -890,7 +1267,6 @@ async function runSportsFeedSync({
     const { item, docRef, isNew } = entry;
     const publishedTs = TimestampClass ? TimestampClass.fromDate(item.publishedAt) : item.publishedAt.toISOString();
 
-    // Compact Firestore payload (minimal transfer bytes)
     const compactBase = {
       type: item.type,
       tag: item.tag,
@@ -898,7 +1274,7 @@ async function runSportsFeedSync({
       publishedAt: publishedTs,
       enTitle: item.enTitle,
       enSummary: item.enSummary,
-      url: item.url,
+      url: normalizeAttributionUrl(item.url, item.type === 'MATCH'),
       modelTag,
     };
 
@@ -909,7 +1285,7 @@ async function runSportsFeedSync({
           apiKey,
           modelTag,
           timeoutMs,
-          callUpstream,
+          ...(callUpstream ? { callUpstream } : {}),
         });
 
         await docRef.set(
@@ -964,6 +1340,7 @@ async function runSportsFeedSync({
   return {
     ok: true,
     feedsLoaded: activeFeeds.length,
+    scoreboard: scoreboardSummary,
     fetched: allFetched.length,
     matchFetched,
     newsFetched,
@@ -985,17 +1362,18 @@ function serializeArticleDoc(id, data) {
     if (val instanceof Date) return val.toISOString();
     return String(val);
   };
+  const type = data.type || (data.sourceType === 'football-data' ? 'MATCH' : 'NEWS');
   return {
     id: data.articleId || id,
-    type: data.type || (data.sourceType === 'football-data' ? 'MATCH' : 'NEWS'),
+    type,
     tag: data.tag || 'NEWS',
     src: data.src || data.sourceName || '',
     publishedAt: toIso(data.publishedAt),
     tiTitle: data.tiTitle || '',
-    tiSummary: data.tiSummary || (Array.isArray(data.tiBrief) ? data.tiBrief.join('\n') : ''),
+    tiSummary: data.tiSummary || (Array.isArray(data.tiBrief) ? data.tiBrief.join(' ') : ''),
     enTitle: data.enTitle || '',
     enSummary: data.enSummary || data.enSnippet || '',
-    url: data.url || data.sourceUrl || '',
+    url: normalizeAttributionUrl(data.url || data.sourceUrl || '', type === 'MATCH'),
     translationStatus: data.translationStatus || 'pending',
     modelTag: data.modelTag || '',
   };
@@ -1003,10 +1381,19 @@ function serializeArticleDoc(id, data) {
 
 module.exports = {
   MAX_NEW_ARTICLES_PER_RUN,
+  MAX_ALLOWED_ARTICLES_PER_RUN,
+  FOOTBALL_DATA_SITE_URL,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
   DEFAULT_FOOTBALL_FEEDS,
   SPORTS_RSS_FEEDS: DEFAULT_FOOTBALL_FEEDS,
+  FOOTBALL_TI_GLOSSARY,
+  MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT,
+  NEWS_TRANSLATOR_SYSTEM_PROMPT,
+  translateLeagueLabel,
+  translateStatusLabel,
+  translateClubName,
+  normalizeAttributionUrl,
   canonicalizeUrl,
   buildArticleId,
   decodeXmlEntities,
@@ -1018,6 +1405,9 @@ module.exports = {
   titleWordSet,
   titleJaccardOverlap,
   summarizeEnglishForTranslation,
+  normalizeScoreboardMatch,
+  fetchScoreboardSnapshot,
+  syncScoreboardSnapshot,
   buildFootballDataBrief,
   fetchFootballDataItems,
   checkScoreGuard,
