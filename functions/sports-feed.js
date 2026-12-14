@@ -1127,14 +1127,11 @@ function buildFootballDataBrief(match, competition) {
       );
     }
   } else {
-    enTitle = `${home} host ${away} in ${compName}${matchday ? ` Matchday ${matchday}` : ''}`;
+    enTitle = `${home} plays at home against ${away} in ${compName}`;
     lines.push(
-      `${home} face ${away} in ${compName}${matchday ? ` Matchday ${matchday}` : ''}${dateStr ? ` on ${dateStr}` : ''}${timeStr ? ` at ${timeStr} UTC` : ''}.`
+      `${home} plays at home against ${away} in ${compName}${dateStr ? ` on ${dateStr}` : ''}${timeStr ? ` at ${timeStr}` : ''}.`
     );
-    lines.push(`${home} are the home side against ${away} in this scheduled ${compName} fixture.`);
-    if (matchday) {
-      lines.push(`This match is part of ${compName} Matchday ${matchday}.`);
-    }
+    lines.push(`${home} and ${away} meet in ${compName}${matchday ? ` Matchday ${matchday}` : ''}.`);
   }
 
   const finalLines = lines.slice(0, 3);
@@ -1457,11 +1454,11 @@ function buildFormulaStories({
     const timeStr = utcDate.slice(11, 16);
     const matchday = m?.matchday ? Number(m.matchday) : null;
     const lines = [
-      `A top-six ${lg.name} clash takes place on ${dayDate} as ${ordinalEn(hRow.position)}-placed ${hRow.team} face ${ordinalEn(aRow.position)}-placed ${aRow.team}.`,
+      `A top-six ${lg.name} clash takes place on ${dayDate} as ${ordinalEn(hRow.position)}-placed ${hRow.team} plays at home against ${ordinalEn(aRow.position)}-placed ${aRow.team}.`,
       `${hRow.team} enter the match on ${hRow.points} points from ${hRow.playedGames} games, while ${aRow.team} have ${aRow.points} points from ${aRow.playedGames} games.`,
     ];
     if (timeStr) {
-      lines.push(`Kickoff is scheduled for ${timeStr} UTC${matchday ? ` in ${lg.name} Matchday ${matchday}` : ''}.`);
+      lines.push(`Kickoff is scheduled for ${timeStr} in ${lg.name}.`);
     }
     buckets.BIG_FIXTURE.push(
       makeStory({
@@ -1854,6 +1851,64 @@ const CPT_PRIOR_LEAK_TOKENS = Object.freeze([
  * Surgical per-sentence CPT-prior guard: if the English source does not mention Eritrea,
  * Asmara, or Biniam, flags unmentioned Stage-1 CPT prior tokens in a translated Tigrigna sentence.
  */
+const PHANTOM_STADIUM_PATTERNS = Object.freeze([
+  { ti: 'ቪሰንተ ካልደሮን', en: /\bcalder[oó]n\b/i },
+  { ti: 'ካልደሮን', en: /\bcalder[oó]n\b/i },
+  { ti: 'Vicente Calderon', en: /\bcalder[oó]n\b/i },
+  { ti: 'ካምፕ ኖው', en: /\bcamp\s+nou\b/i },
+  { ti: 'በርናበው', en: /\bbernab[eé]u\b/i },
+  { ti: 'ሳንትያጎ በርናበው', en: /\bbernab[eé]u\b/i },
+  { ti: 'ኦልድ ትራፎርድ', en: /\bold\s+trafford\b/i },
+  { ti: 'ኣንፊልድ', en: /\banfield\b/i },
+  { ti: 'ስታምፎርድ ብሪጅ', en: /\bstamford\s+bridge\b/i },
+  { ti: 'ኤሚሬትስ', en: /\bemirates\b/i },
+  { ti: 'ዋይት ሃርት ሌን', en: /\bwhite\s+hart\s+lane\b/i },
+]);
+
+// Canonical Tigrigna major club tokens mapped to their allowed English source regex
+const CANONICAL_CLUB_SWAP_CHECKS = Object.freeze([
+  { ti: 'ኣትለቲኮ ማድሪድ', en: /\b(?:atletico|atl[eé]tico|atleti)\b/i },
+  { ti: 'ሪያል ሶሴዳድ', en: /\bsociedad\b/i },
+  { ti: 'ሪያል ማድሪድ', en: /\breal\s+madrid\b/i },
+  { ti: 'ባርሴሎና', en: /\b(?:barcelona|bar[cç]a)\b/i },
+  { ti: 'ኣርሰናል', en: /\barsenal\b/i },
+  { ti: 'ቸልሲ', en: /\bchelsea\b/i },
+  { ti: 'ሊቨርፑል', en: /\bliverpool\b/i },
+  { ti: 'ማን ዩናይትድ', en: /\b(?:man(?:chester)?\s*(?:united|utd))\b/i },
+  { ti: 'ማን ሲቲ', en: /\b(?:man(?:chester)?\s*city)\b/i },
+  { ti: 'ባየርን ሙኒክ', en: /\bbayern\b/i },
+  { ti: 'ጁቬንቱስ', en: /\bjuventus\b/i },
+  { ti: 'ኢንተር ሚላን', en: /\binter\b/i },
+  { ti: 'ኤሲ ሚላን', en: /\bmilan\b/i },
+  { ti: 'ፒኤስጂ', en: /\b(?:psg|paris\s+sg|paris\s+saint-germain)\b/i },
+  { ti: 'ቶተንሃም', en: /\b(?:tottenham|spurs)\b/i },
+  { ti: 'ዶርትሙንድ', en: /\bdortmund\b/i },
+]);
+
+/**
+ * Guards `MATCH` / formula briefs against hallucinated phantom stadiums (e.g. Vicente Calderón)
+ * and unmentioned club swaps (e.g. injecting Atlético Madrid / Real Sociedad into Espanyol vs Celta).
+ */
+function checkMatchHallucinationGuard(sourceEn, tiSentence) {
+  const src = String(sourceEn || '');
+  const ti = String(tiSentence || '');
+  if (!ti) return { violated: false, reasons: [] };
+
+  const reasons = [];
+  for (const st of PHANTOM_STADIUM_PATTERNS) {
+    if (ti.includes(st.ti) && !st.en.test(src)) {
+      reasons.push(`phantom_venue:${st.ti}`);
+    }
+  }
+  for (const club of CANONICAL_CLUB_SWAP_CHECKS) {
+    if (ti.includes(club.ti) && !club.en.test(src)) {
+      reasons.push(`swapped_club:${club.ti}`);
+    }
+  }
+
+  return { violated: reasons.length > 0, reasons };
+}
+
 function checkCptPriorLeak(sourceEn, tiSentence) {
   const src = String(sourceEn || '');
   const ti = String(tiSentence || '');
@@ -1969,7 +2024,30 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
       }
     }
 
-    // 2. Non-blocking 1-shot score/digit guard (never accept a retry that introduces a CPT prior)
+    // 1b. MATCH phantom-venue & club-swap guard (retry once strictly, then drop corrupted sentence)
+    if (isMatch) {
+      const mh1 = checkMatchHallucinationGuard(srcLine, best);
+      if (mh1.violated) {
+        retryTriggered = true;
+        const rMatch = await callTranslate(
+          `Translate ONLY the exact clubs, scores, and table numbers in the English sentence below literally into Eritrean Tigrigna. NEVER invent stadium names and NEVER substitute different clubs. Output only the Tigrigna translation:\n\n${srcLine}`,
+          200
+        );
+        if (
+          rMatch &&
+          hasSufficientGeez(rMatch) &&
+          !checkCptPriorLeak(srcLine, rMatch).leaked &&
+          !checkMatchHallucinationGuard(srcLine, rMatch).violated
+        ) {
+          best = rMatch;
+        } else {
+          droppedPriorSentences++;
+          continue;
+        }
+      }
+    }
+
+    // 2. Non-blocking 1-shot score/digit guard (never accept a retry that introduces a CPT prior or venue/club swap)
     const g1 = checkScoreGuard(srcLine, best);
     if (g1.needsRetry) {
       retryTriggered = true;
@@ -1981,6 +2059,7 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
         rTi &&
         hasSufficientGeez(rTi) &&
         !checkCptPriorLeak(srcLine, rTi).leaked &&
+        (!isMatch || !checkMatchHallucinationGuard(srcLine, rTi).violated) &&
         checkScoreGuard(srcLine, rTi).mismatchCount < g1.mismatchCount
       ) {
         best = rTi;
@@ -2152,30 +2231,19 @@ async function runSportsFeedSync({
       matchFetched = formulaStories.length;
       allFetched.push(...formulaStories);
     } else {
-      // Fallback to raw finished match briefs if standings returned empty
+      // Fallback ONLY to recent FINISHED match results (never routine upcoming fixture stubs)
       const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
-      const derivedMatches = [];
+      const derivedFinished = [];
       for (const m of [...(sbRes.rawResults || [])].reverse().slice(0, MAX_FORMULA_STORIES_PER_RUN)) {
         const code = String(m?.competition?.code || '').toUpperCase();
         const comp = compByCode.get(code);
         if (!comp) continue;
         const brief = buildFootballDataBrief(m, comp);
-        if (brief) derivedMatches.push(brief);
+        if (brief) derivedFinished.push(brief);
       }
-      if (derivedMatches.length > 0) {
-        matchFetched = derivedMatches.length;
-        allFetched.push(...derivedMatches);
-      } else {
-        const fdRes = await fetchFootballDataItems({
-          apiKey: fdApiKey,
-          competitions,
-          fetchImpl,
-          sleepImpl,
-          logger,
-        });
-        matchFetched = fdRes.items.length;
-        allFetched.push(...fdRes.items);
-        feedErrors.push(...fdRes.errors);
+      if (derivedFinished.length > 0) {
+        matchFetched = derivedFinished.length;
+        allFetched.push(...derivedFinished);
       }
     }
   }
@@ -2446,6 +2514,7 @@ module.exports = {
   fetchFootballDataItems,
   checkScoreGuard,
   checkCptPriorLeak,
+  checkMatchHallucinationGuard,
   sanitizeTigrignaOutput,
   ensureGeezSentenceEnd,
   selectWireCandidates,

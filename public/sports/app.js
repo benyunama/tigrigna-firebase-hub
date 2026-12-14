@@ -5,7 +5,8 @@
   const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v44';
+  const CACHE_KEY = 'leon_fb_v45';
+  const SITE_URL = 'https://leonfootball.web.app';
   const CACHE_TTL = 300000;
 
   const LEAGUES = {
@@ -231,10 +232,40 @@
     return mon + ' ' + String(d.getDate()).padStart(2, '0') + ' ' + hhmm(iso);
   }
 
+  function shortDayMon(iso) {
+    const d = iso ? new Date(iso) : null;
+    if (!d || Number.isNaN(d.getTime())) return '';
+    const mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][d.getMonth()];
+    return String(d.getDate()).padStart(2, '0') + ' ' + mon;
+  }
+
   function shortDate(iso) {
     const d = iso ? new Date(iso) : null;
     if (!d || Number.isNaN(d.getTime())) return '';
     return d.toISOString().slice(0, 10) + ' ' + hhmm(iso);
+  }
+
+  function shareText(text, btnEl) {
+    const payload = String(text || '').trim() + '\n' + SITE_URL;
+    if (navigator.share) {
+      navigator.share({ title: 'LEON FOOTBALL', text: payload }).catch(() => {});
+      return;
+    }
+    const flash = (lbl) => {
+      if (!btnEl) return;
+      const orig = btnEl.textContent;
+      btnEl.textContent = lbl;
+      setTimeout(() => {
+        btnEl.textContent = orig;
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(payload).then(() => flash('[COPIED]')).catch(() => {
+        window.open('https://wa.me/?text=' + encodeURIComponent(payload), '_blank', 'noopener,noreferrer');
+      });
+    } else {
+      window.open('https://wa.me/?text=' + encodeURIComponent(payload), '_blank', 'noopener,noreferrer');
+    }
   }
 
   function esc(str) {
@@ -300,6 +331,9 @@
             : m.matchday
               ? 'MD ' + m.matchday
               : '';
+        const shareLine =
+          lgBadge(m.comp) + ' ' + trClub(m.home) + ' ' + scoreCell + ' ' + trClub(m.away) +
+          (htText ? ' (' + htText + ')' : '');
         return (
           '<tr>' +
           '<td class="sb-comp">' + esc(lgBadge(m.comp)) + '</td>' +
@@ -308,6 +342,7 @@
           '<td class="sb-sc' + (!hasScore ? ' vs' : '') + '">' + esc(scoreCell) + '</td>' +
           '<td class="sb-tm">' + esc(trClub(m.away)) + '</td>' +
           '<td class="sb-ht">' + esc(htText) + '</td>' +
+          '<td><button class="sb-shr" type="button" data-sbshr="' + esc(shareLine) + '">[SHARE]</button></td>' +
           '</tr>'
         );
       })
@@ -321,7 +356,7 @@
       '</span>' +
       '</div>' +
       '<div class="sb-wrap"><table class="sb-tbl">' +
-      '<thead><tr><th>COMP</th><th>' + (isRes ? 'STATUS' : 'TIME') + '</th><th class="sb-home">HOME</th><th class="sb-sc">' + (isRes ? 'SCORE' : 'KO') + '</th><th>AWAY</th><th class="sb-ht">' + (isRes ? 'HT' : 'ROUND') + '</th></tr></thead>' +
+      '<thead><tr><th>COMP</th><th>' + (isRes ? 'STATUS' : 'TIME') + '</th><th class="sb-home">HOME</th><th class="sb-sc">' + (isRes ? 'SCORE' : 'KO') + '</th><th>AWAY</th><th class="sb-ht">' + (isRes ? 'HT' : 'ROUND') + '</th><th></th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>';
   }
 
@@ -377,18 +412,23 @@
         const nextLang = useEn ? 'TI' : 'EN';
         const canToggle = Boolean(it.tiBody && it.enBody);
 
+        const tagEl =
+          it.type === 'NEWS' && link
+            ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="Source: ' + esc(it.src) + '">' + esc(badge) + '</a>'
+            : '<span class="tg' + (it.type === 'MATCH' ? ' match' : '') + '">' + esc(badge) + '</span>';
+
         return (
           '<article class="item">' +
           '<div class="item-top">' +
           '<span class="tm">' + esc(hhmm(it.publishedAt)) + '</span>' +
-          '<span class="tg' + (it.type === 'MATCH' ? ' match' : '') + '">' + esc(badge) + '</span>' +
+          tagEl +
           '</div>' +
           '<div class="blk">' +
           '<p class="body">' + formatBodyHtml(text, it.type === 'NEWS', useEn) + '</p>' +
           '<div class="act">' +
+          '<button class="shr" type="button" data-shr="' + esc(it.id) + '">[SHARE]</button>' +
           (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
-          (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">[↗ ' + esc(it.src) + ']</a>' : '<span>' + esc(it.src) + '</span>') +
-          '<span>' + esc(shortDate(it.publishedAt)) + '</span>' +
+          '<span>' + esc(shortDayMon(it.publishedAt)) + '</span>' +
           '</div>' +
           '</div>' +
           '</article>'
@@ -534,6 +574,22 @@
   });
 
   $('wire').addEventListener('click', (e) => {
+    const sbShr = e.target.closest('[data-sbshr]');
+    if (sbShr) {
+      shareText(sbShr.dataset.sbshr, sbShr);
+      return;
+    }
+    const shr = e.target.closest('[data-shr]');
+    if (shr) {
+      const it = S.items.find((x) => x.id === shr.dataset.shr);
+      if (it) {
+        const lang = S.itemLang[it.id] || S.lang;
+        const useEn = lang === 'en' || !it.tiBody;
+        const body = useEn ? it.enBody || it.tiBody : it.tiBody;
+        shareText(body, shr);
+      }
+      return;
+    }
     const tog = e.target.closest('[data-tog]');
     if (!tog) return;
     const id = tog.dataset.tog;

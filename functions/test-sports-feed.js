@@ -42,6 +42,7 @@ const {
   fetchFootballDataItems,
   checkScoreGuard,
   checkCptPriorLeak,
+  checkMatchHallucinationGuard,
   sanitizeTigrignaOutput,
   ensureGeezSentenceEnd,
   selectWireCandidates,
@@ -491,7 +492,78 @@ async function main() {
   const titleStory = formulaOut.find((s) => s.formula === 'TITLE_RACE');
   assert.ok(titleStory.enBody.includes('Arsenal') && titleStory.enBody.includes('38 points') && titleStory.enBody.includes('2 points ahead'));
   const bigFixStory = formulaOut.find((s) => s.formula === 'BIG_FIXTURE');
-  assert.ok(bigFixStory.enBody.includes('1st-placed Arsenal') && bigFixStory.enBody.includes('2nd-placed Liverpool'));
+  assert.ok(bigFixStory.enBody.includes('1st-placed Arsenal plays at home against 2nd-placed Liverpool'));
+  assert.equal(/\bhosts?\b|UTC|This match is part of Matchday/i.test(bigFixStory.enBody), false);
+
+  // 5c. Scheduled match phrasing (`plays at home against`, zero `host`/`UTC`/`part of Matchday`) + Phantom-Venue & Club-Swap Guard
+  const schedBrief = buildFootballDataBrief(
+    {
+      id: 8099,
+      status: 'SCHEDULED',
+      matchday: 16,
+      utcDate: '2026-12-16T20:00:00Z',
+      homeTeam: { shortName: 'Espanyol' },
+      awayTeam: { shortName: 'Celta' },
+      score: { fullTime: { home: null, away: null } },
+    },
+    { code: 'PD', tag: 'LIGA', name: 'La Liga' }
+  );
+  assert.ok(schedBrief.enBody.includes('Espanyol plays at home against Celta'));
+  assert.equal(/\bhosts?\b|UTC|This match is part of Matchday/i.test(schedBrief.enBody), false);
+
+  assert.equal(
+    checkMatchHallucinationGuard(
+      'Espanyol plays at home against Celta in La Liga.',
+      'ኣትለቲኮ ማድሪድ ኣብ ቪሰንተ ካልደሮን ምስ ሪያል ሶሴዳድ ክጻወት እዩ።'
+    ).violated,
+    true,
+    'Must flag both phantom stadium (ቪሰንተ ካልደሮን) and swapped clubs (ኣትለቲኮ ማድሪድ / ሪያል ሶሴዳድ)'
+  );
+  assert.equal(
+    checkMatchHallucinationGuard(
+      'Arsenal defeated Chelsea 2-1 in Premier League.',
+      'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራታ።'
+    ).violated,
+    false,
+    'Valid clubs present in source must pass cleanly'
+  );
+
+  let matchGuardCalls = 0;
+  const guardedMatchRes = await translateWireItem(
+    {
+      type: 'MATCH',
+      enTitle: 'Espanyol vs Celta',
+      summaryLines: [
+        'Espanyol plays at home against Celta in La Liga on 16 December 2026.',
+        'Espanyol have 20 points from 15 matches while Celta have 18 points.',
+      ],
+    },
+    {
+      completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+      apiKey: 'tok',
+      modelTag: 'full100_sft_v4',
+      timeoutMs: 10000,
+      callUpstream: async ({ payload }) => {
+        const u = payload.messages[1].content;
+        if (u.includes('16 December 2026')) {
+          matchGuardCalls++;
+          // First attempt hallucinates Atlético Madrid at Vicente Calderón; retry succeeds cleanly
+          if (matchGuardCalls === 1) {
+            return { model: 'full100_sft_v4', reply: 'ኣትለቲኮ ማድሪድ ኣብ ቪሰንተ ካልደሮን ብ16 ታሕሳስ 2026 ክጻወት እዩ።' };
+          }
+          assert.ok(u.includes('NEVER invent stadium names'));
+          return { model: 'full100_sft_v4', reply: 'ኤስፓኞል ብ16 ታሕሳስ 2026 ኣብ ላ ሊጋ ኣብ ሜዳኡ ምስ ሴልታ ክጻወት እዩ።' };
+        }
+        // Sentence 2 persistently hallucinates Real Sociedad even on retry -> must be dropped
+        return { model: 'full100_sft_v4', reply: 'ሪያል ሶሴዳድ ካብ 15 ጸወታታት 20 ነጥቢ ኣለዋ።' };
+      },
+    }
+  );
+  assert.equal(guardedMatchRes.retryTriggered, true);
+  assert.equal(guardedMatchRes.droppedPriorSentences, 1, 'Persistently swapped club sentence must be dropped');
+  assert.equal(guardedMatchRes.tiBody.includes('ቪሰንተ ካልደሮን'), false);
+  assert.equal(guardedMatchRes.tiBody.includes('ሪያል ሶሴዳድ'), false);
+  assert.ok(guardedMatchRes.tiBody.includes('ኤስፓኞል'));
   const comebackStory = formulaOut.find((s) => s.formula === 'MATCH_HIGHLIGHT');
   assert.ok(comebackStory.enBody.includes('comeback') && comebackStory.enBody.includes('2-0 at halftime'));
 
