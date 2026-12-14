@@ -43,7 +43,8 @@ const {
 
 const MAX_NEW_ARTICLES_PER_RUN = 25;
 const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
-const MAX_SNIPPET_CHARS = 950;
+const MAX_SNIPPET_CHARS = 450;
+const MAX_BRIEF_CHARS = 400;
 const RSS_FETCH_TIMEOUT_MS = 10000;
 const FOOTBALL_DATA_TIMEOUT_MS = 12000;
 const FOOTBALL_DATA_SITE_URL = 'https://www.football-data.org/';
@@ -395,19 +396,39 @@ function loadConfiguredFeeds(opmlPath = DEFAULT_OPML_PATH) {
 }
 
 function stripHtmlToSnippet(rawHtml, maxChars = MAX_SNIPPET_CHARS) {
-  const decoded = decodeXmlEntities(rawHtml);
-  const noTags = decoded
+  let work = decodeXmlEntities(rawHtml)
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ');
+
+  // Guardian-style RSS feeds put a duplicate <ul> bullet teaser ahead of <p> paragraphs:
+  // strip the leading/duplicate <ul> block when <p> paragraphs are present.
+  if (/<p\b/i.test(work) && /<ul\b[\s\S]*?<\/ul>/i.test(work)) {
+    work = work.replace(/<ul\b[\s\S]*?<\/ul>/gi, ' ');
+  }
+
+  // Convert block and list closing tags into sentence breaks before stripping remaining HTML
+  const punctuated = work
+    .replace(/<\/(?:li|p|h[1-6]|div|blockquote)>/gi, '. ')
+    .replace(/<br\s*\/?>/gi, '. ')
     .replace(/<[^>]+>/g, ' ');
-  const collapsed = decodeXmlEntities(noTags)
+
+  const collapsed = decodeXmlEntities(punctuated)
     .replace(/\s+/g, ' ')
     .replace(/\s+([.,!?;:])/g, '$1')
+    .replace(/([.!?])\s*\./g, '$1')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^\s*[.,;:]+\s*/, '')
     .trim();
+
   if (collapsed.length <= maxChars) return collapsed;
+
   const cut = collapsed.slice(0, maxChars);
+  const lastSentenceEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  if (lastSentenceEnd >= maxChars * 0.45) {
+    return cut.slice(0, lastSentenceEnd + 1).trim();
+  }
   const lastSpace = cut.lastIndexOf(' ');
-  return `${(lastSpace > maxChars * 0.6 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+  return `${(lastSpace > maxChars * 0.6 ? cut.slice(0, lastSpace) : cut).trim()}.`;
 }
 
 function extractTagContent(block, tagNames) {
@@ -512,10 +533,10 @@ function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
 }
 
 /**
- * Builds a single cohesive 2-3 sentence factual English brief directly from the RSS
- * description/body (never copying clickbait headline phrasing into the content block).
+ * Builds a single cohesive 2-3 sentence factual English brief (~400 chars max) directly
+ * from the cleaned RSS description/body (never copying clickbait headline phrasing).
  */
-function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 3 } = {}) {
+function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 3, maxChars = MAX_BRIEF_CHARS } = {}) {
   const headline = cleanHeadlineForTranslation(String(rawTitle || '').replace(/\s+/g, ' ').trim())
     .replace(/[.…]+$/, '')
     .trim();
@@ -551,9 +572,18 @@ function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 3
     }
   }
 
-  let lines = expanded.slice(0, maxSentences);
+  const lines = [];
+  let charCount = 0;
+  for (const sent of expanded) {
+    if (lines.length >= maxSentences) break;
+    const nextLen = charCount + (lines.length > 0 ? 1 : 0) + sent.length;
+    if (lines.length > 0 && nextLen > maxChars) break;
+    lines.push(sent);
+    charCount = nextLen;
+  }
+
   if (lines.length === 0 && cleanSnippet) {
-    lines = [/[.!?]$/.test(cleanSnippet) ? cleanSnippet : `${cleanSnippet}.`];
+    lines.push(/[.!?]$/.test(cleanSnippet) ? cleanSnippet : `${cleanSnippet}.`);
   }
 
   const enBody = lines.join(' ');
@@ -1076,11 +1106,51 @@ function checkScoreGuard(sourceEn, tiText) {
   };
 }
 
+const SOURCE_ERITREA_ALLOW_RE = /\b(?:eritrea|eritrean|eritreans|asmara|biniam)\b/i;
+const CPT_PRIOR_LEAK_TOKENS = Object.freeze([
+  'ኤርትራ',
+  'ኤርትራዊ',
+  'ኤርትራውያን',
+  'ኣስመራ',
+  'ቢንያም',
+  'ኤሪቴል',
+  'ባይክ ኤይድ',
+]);
+
+/**
+ * Surgical per-sentence CPT-prior guard: if the English source does not mention Eritrea,
+ * Asmara, or Biniam, flags unmentioned Stage-1 CPT prior tokens in a translated Tigrigna sentence.
+ */
+function checkCptPriorLeak(sourceEn, tiSentence) {
+  const src = String(sourceEn || '');
+  const ti = String(tiSentence || '');
+  if (!ti || SOURCE_ERITREA_ALLOW_RE.test(src)) {
+    return { leaked: false, matchedTokens: [] };
+  }
+  const matchedTokens = CPT_PRIOR_LEAK_TOKENS.filter((tok) => ti.includes(tok));
+  return { leaked: matchedTokens.length > 0, matchedTokens };
+}
+
+function ensureGeezSentenceEnd(tiSentence) {
+  let s = String(tiSentence || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (hasSufficientGeez(s)) {
+    s = s.replace(/\.+$/, '').trim();
+    if (!/[።፧?!]$/.test(s)) {
+      s = `${s}።`;
+    }
+  }
+  return s;
+}
+
 /**
  * Translates a single cohesive 2-3 sentence football content block (`tiBody` / `tiSummary`)
- * via `full100_sft_v4` — NO separate clickbait headline translation call.
- * Uses strict anti-invention instructions for MATCH briefs and at most 1 non-blocking
- * retry ONLY when scores/digits mismatch. Always publishes.
+ * sentence-by-sentence via `full100_sft_v4` — NO separate clickbait headline call.
+ * Applies:
+ *   - Per-sentence surgical CPT-prior guard (1 targeted retry; drops only that sentence if it
+ *     still leaks an unmentioned Eritrea prior while keeping remaining clean sentences).
+ *   - Lightweight non-blocking 1-shot retry if scores/digits mismatch.
+ *   - Clean Ge'ez sentence-ending punctuation (`።`).
  */
 async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
   const isMatch = item.type === 'MATCH';
@@ -1108,13 +1178,34 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   };
 
   let retryTriggered = false;
+  let droppedPriorSentences = 0;
   const finalLines = [];
+  const keptEnLines = [];
 
   for (const srcLine of summaryLines) {
     const lineInstruction = isMatch
       ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
       : `Translate this football news sentence accurately into natural Eritrean Tigrigna:\n\n${srcLine}`;
     let best = await callTranslate(lineInstruction, 200);
+
+    // 1. Surgical per-sentence CPT-prior guard (1 retry, then drop ONLY that sentence if still leaked)
+    const prior1 = checkCptPriorLeak(srcLine, best);
+    if (prior1.leaked) {
+      retryTriggered = true;
+      const rPrior = await callTranslate(
+        `Translate ONLY the exact facts in the English sentence below literally into Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${srcLine}`,
+        200
+      );
+      const prior2 = checkCptPriorLeak(srcLine, rPrior);
+      if (rPrior && hasSufficientGeez(rPrior) && !prior2.leaked) {
+        best = rPrior;
+      } else {
+        droppedPriorSentences++;
+        continue;
+      }
+    }
+
+    // 2. Non-blocking 1-shot score/digit guard (never accept a retry that introduces a CPT prior)
     const g1 = checkScoreGuard(srcLine, best);
     if (g1.needsRetry) {
       retryTriggered = true;
@@ -1122,15 +1213,25 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
         `Translate this football sentence accurately into Tigrigna, keeping every score and number exact and inventing nothing:\n\n${srcLine}`,
         200
       );
-      if (rTi && hasSufficientGeez(rTi) && checkScoreGuard(srcLine, rTi).mismatchCount < g1.mismatchCount) {
+      if (
+        rTi &&
+        hasSufficientGeez(rTi) &&
+        !checkCptPriorLeak(srcLine, rTi).leaked &&
+        checkScoreGuard(srcLine, rTi).mismatchCount < g1.mismatchCount
+      ) {
         best = rTi;
       }
     }
-    if (best) finalLines.push(best);
+
+    const formatted = ensureGeezSentenceEnd(best);
+    if (formatted) {
+      finalLines.push(formatted);
+      keptEnLines.push(srcLine);
+    }
   }
 
   const tiBody = finalLines.join(' ').trim();
-  const enBody = summaryLines.join(' ').trim();
+  const enBody = (keptEnLines.length > 0 ? keptEnLines : summaryLines).join(' ').trim();
 
   return {
     tiBody,
@@ -1138,6 +1239,7 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     enBody,
     enSummary: enBody,
     retryTriggered,
+    droppedPriorSentences,
     modelTag: servedModel,
   };
 }
@@ -1369,6 +1471,17 @@ async function runSportsFeedSync({
         continue;
       }
 
+      // If all sentences were dropped by the per-sentence CPT-prior guard, skip saving cleanly
+      if (tr && !tr.tiBody && tr.droppedPriorSentences > 0) {
+        if (logger?.warn) {
+          logger.warn('Skipped article after all sentences leaked CPT prior on retry', {
+            articleId: item.articleId,
+            droppedPriorSentences: tr.droppedPriorSentences,
+          });
+        }
+        continue;
+      }
+
       if (lastErr) {
         if (isGpuUnavailableError(lastErr)) {
           consecutiveGpuErrors++;
@@ -1459,7 +1572,10 @@ function serializeArticleDoc(id, data) {
 module.exports = {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
+  MAX_SNIPPET_CHARS,
+  MAX_BRIEF_CHARS,
   MIN_RSS_BODY_CHARS,
+  CPT_PRIOR_LEAK_TOKENS,
   FOOTBALL_DATA_SITE_URL,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
@@ -1490,6 +1606,8 @@ module.exports = {
   buildFootballDataBrief,
   fetchFootballDataItems,
   checkScoreGuard,
+  checkCptPriorLeak,
+  ensureGeezSentenceEnd,
   selectWireCandidates,
   isFootballStory,
   parseRssXml,

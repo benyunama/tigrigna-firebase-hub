@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
+  MAX_BRIEF_CHARS,
   MIN_RSS_BODY_CHARS,
   FOOTBALL_DATA_SITE_URL,
   DEFAULT_OPML_PATH,
@@ -30,9 +31,12 @@ const {
   buildFootballDataBrief,
   fetchFootballDataItems,
   checkScoreGuard,
+  checkCptPriorLeak,
+  ensureGeezSentenceEnd,
   selectWireCandidates,
   isFootballStory,
   parseRssXml,
+  translateWireItem,
   runSportsFeedSync,
   serializeArticleDoc,
 } = require('./sports-feed');
@@ -147,6 +151,80 @@ async function main() {
   assert.equal(isFootballStory('Arsenal beat Bayern Munich 2-1 in Champions League', 'Saka scored.'), true);
   assert.equal(isFootballStory('Tour de France Stage 5 sprint', 'Cyclists climbed the Alps.'), false);
   assert.equal(stripHtmlToSnippet('<p>Liverpool &amp; Chelsea draw <strong>2-2</strong>.</p>', 100), 'Liverpool & Chelsea draw 2-2.');
+
+  // 4b. Guardian-style <ul><li>...</li></ul><p>...</p> HTML cleanup & ~400-char brief cap
+  const guardianHtml =
+    '<ul><li>USMNT beat Jamaica 4-0 in Fort Lauderdale</li><li>Teenagers lead comfortable friendly win</li></ul>' +
+    '<p>The United States defeated Jamaica 4-0 in Fort Lauderdale on Saturday night</p>' +
+    '<p>Two goals in each half sealed a dominant victory for the hosts.<br/>They next play Mexico in March.</p>';
+  const cleanedGuardian = stripHtmlToSnippet(guardianHtml, 450);
+  assert.equal(
+    cleanedGuardian.includes('Teenagers lead comfortable friendly win'),
+    false,
+    'Duplicate leading <ul> block must be stripped when <p> paragraphs are present'
+  );
+  assert.ok(cleanedGuardian.includes('Saturday night. Two goals in each half'));
+  assert.ok(cleanedGuardian.includes('hosts. They next play Mexico in March.'));
+  assert.equal(/\.\./.test(cleanedGuardian), false, 'Normalized HTML must have zero double periods');
+
+  // Standalone <ul> without <p> converts </li> into clean sentence boundaries
+  const listOnlyHtml = '<ul><li>Inter beat Torino 2-0</li><li>Napoli draw 1-1 with Milan</li></ul>';
+  assert.equal(stripHtmlToSnippet(listOnlyHtml, 200), 'Inter beat Torino 2-0. Napoli draw 1-1 with Milan.');
+
+  const longBrief = summarizeEnglishForTranslation(
+    'USMNT beat Jamaica 4-0',
+    'The United States defeated Jamaica 4-0 in Fort Lauderdale on Saturday night in an international friendly match. Two goals in each half sealed a dominant performance for the home side in front of a lively crowd. The coaching staff praised the midfield discipline and attacking pace shown throughout the ninety minutes. Another long fourth sentence about future training camps and squad rotation should be excluded cleanly.'
+  );
+  assert.ok(longBrief.lines.length >= 2 && longBrief.lines.length <= 3);
+  assert.ok(longBrief.enBody.length <= MAX_BRIEF_CHARS, `Expected <= ${MAX_BRIEF_CHARS} chars, got ${longBrief.enBody.length}`);
+
+  // 4c. Per-sentence CPT-prior guard: targeted retry + single-sentence drop preserving clean USMNT/Jamaica sentences
+  assert.equal(checkCptPriorLeak('The United States beat Jamaica 4-0.', 'ሃገራዊት ጋንታ ኤርትራ ኣብ መጻረዪ ዋንጫ ዓለም ተዓዊታ።').leaked, true);
+  assert.equal(checkCptPriorLeak('Eritrea beat Sudan 2-0 in Asmara.', 'ሃገራዊት ጋንታ ኤርትራ ኣብ ኣስመራ ንሱዳን 2-0 ስዒራታ።').leaked, false);
+  assert.equal(ensureGeezSentenceEnd('ኣመሪካ ንጃማይካ 4-0 ስዒራታ.'), 'ኣመሪካ ንጃማይካ 4-0 ስዒራታ።');
+
+  let s1Attempts = 0;
+  const usmntRes = await translateWireItem(
+    {
+      type: 'NEWS',
+      enTitle: 'USMNT beat Jamaica 4-0',
+      summaryLines: [
+        'The United States defeated Jamaica 4-0 in Fort Lauderdale.',
+        'Two goals in each half sealed the win for the hosts.',
+        'They next play Mexico in March.',
+      ],
+    },
+    {
+      completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+      apiKey: 'tok',
+      modelTag: 'full100_sft_v4',
+      timeoutMs: 10000,
+      callUpstream: async ({ payload }) => {
+        const userMsg = payload.messages[1].content;
+        // Sentence 1 leaks Eritrea once, then succeeds cleanly on targeted retry
+        if (userMsg.includes('Fort Lauderdale')) {
+          s1Attempts++;
+          if (s1Attempts === 1) {
+            return { model: 'full100_sft_v4', reply: 'ሃገራዊት ጋንታ ኤርትራ ንጃማይካ 4-0 ስዒራታ።' };
+          }
+          assert.ok(userMsg.includes('Do NOT mention Eritrea'), 'Targeted retry prompt must explicitly forbid Eritrea');
+          return { model: 'full100_sft_v4', reply: 'ሕቡራት መንግስታት ኣመሪካ ኣብ ፎርት ላውረንደል ንጃማይካ 4-0 ስዒራታ' };
+        }
+        // Sentence 2 persistently leaks Eritrea even on retry -> MUST drop ONLY sentence 2
+        if (userMsg.includes('Two goals in each half')) {
+          return { model: 'full100_sft_v4', reply: 'ሃገራዊት ጋንታ ኤርትራ ኣብ መጻረዪ ዋንጫ ዓለም ተዓዊታ።' };
+        }
+        // Sentence 3 translates cleanly
+        return { model: 'full100_sft_v4', reply: 'ብመጋቢት ምስ ሜክሲኮ ክጻወቱ እዮም.' };
+      },
+    }
+  );
+  assert.equal(usmntRes.retryTriggered, true);
+  assert.equal(usmntRes.droppedPriorSentences, 1, 'Expected only the persistently corrupted sentence 2 to be dropped');
+  assert.equal(usmntRes.tiBody.includes('ኤርትራ'), false, 'Published brief must contain zero leaked Eritrea tokens');
+  assert.ok(usmntRes.tiBody.includes('4-0 ስዒራታ።'), 'Sentence 1 should be retained with proper Ge-ez punctuation');
+  assert.ok(usmntRes.tiBody.includes('ሜክሲኮ ክጻወቱ እዮም።'), 'Sentence 3 should be preserved with proper Ge-ez punctuation');
+  assert.equal(usmntRes.enBody.includes('Two goals in each half'), false, 'EN body should stay aligned with kept sentences');
 
   const newsBrief = summarizeEnglishForTranslation(
     'CLICKBAIT TITLE THAT SHOULD NOT BE IN BODY',
