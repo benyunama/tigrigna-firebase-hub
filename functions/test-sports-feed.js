@@ -4,8 +4,10 @@ const assert = require('node:assert/strict');
 const {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
+  MAX_RSS_AGE_HOURS,
   MAX_BRIEF_CHARS,
   MIN_RSS_BODY_CHARS,
+  MIN_RSS_BODY_WORDS,
   FOOTBALL_DATA_SITE_URL,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
@@ -26,6 +28,8 @@ const {
   titleJaccardOverlap,
   isEditorialClickbaitOrFluff,
   extractTitleProperNouns,
+  normalizeLeadCasing,
+  stripModelLabelPrefix,
   needsInlineLead,
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
@@ -85,7 +89,9 @@ async function main() {
   // 1. Capacity constants, Feedly OPML parser & live config/feeds.opml loader
   assert.equal(MAX_NEW_ARTICLES_PER_RUN, 25);
   assert.equal(MAX_ALLOWED_ARTICLES_PER_RUN, 40);
-  assert.equal(MIN_RSS_BODY_CHARS, 45);
+  assert.equal(MAX_RSS_AGE_HOURS, 72);
+  assert.equal(MIN_RSS_BODY_CHARS, 100);
+  assert.equal(MIN_RSS_BODY_WORDS, 15);
   assert.equal(FOOTBALL_DATA_SITE_URL, 'https://www.football-data.org/');
 
   const sampleOpml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -106,10 +112,13 @@ async function main() {
   assert.equal(parsedOpml[1].tag, 'GDN');
 
   const loadedFeeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
-  assert.equal(loadedFeeds.length, 32, `Expected all 32 verified Feedly football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
+  assert.equal(loadedFeeds.length, 18, `Expected 18 curated European football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
   const loadedTags = new Set(loadedFeeds.map((f) => f.tag));
-  for (const expectedTag of ['BBC', 'GDN', 'ESPN', 'SKY', 'UEFA', '101G', 'F365', '442', 'FOOTY', 'SPIEL', 'ITA', 'TMKT']) {
-    assert.ok(loadedTags.has(expectedTag), `Missing expected Feedly tag ${expectedTag}`);
+  for (const expectedTag of ['BBC', 'GDN', 'ESPN', 'SKY', 'UEFA', '101G', 'F365', '442', 'ITA', 'TMKT', 'STD']) {
+    assert.ok(loadedTags.has(expectedTag), `Missing expected European football tag ${expectedTag}`);
+  }
+  for (const removedTag of ['SLENS', 'WSC', 'BPF', 'WSOC', 'FOOTY', 'FFS', 'WST', 'SETPC', 'SPIEL']) {
+    assert.equal(loadedTags.has(removedTag), false, `Pruned feed ${removedTag} must NOT remain in config/feeds.opml`);
   }
   for (const f of [...DEFAULT_FOOTBALL_FEEDS, ...SPORTS_RSS_FEEDS, ...loadedFeeds]) {
     assert.equal(/cycling|athletics|nfl/i.test(`${f.id} ${f.url}`), false);
@@ -119,21 +128,69 @@ async function main() {
   assert.ok(FOOTBALL_DATA_COMPETITIONS.some((c) => c.code === 'PL' && c.tag === 'PL'));
   assert.ok(FOOTBALL_DATA_COMPETITIONS.some((c) => c.code === 'CL' && c.tag === 'UCL'));
 
-  // 2. Upfront Clickbait, Opinion & Non-News Editorial Filter
-  const goodDesc = 'Paris Saint-Germain won 3-0 against Paris FC on Sunday evening to move eleven points clear at the top of Ligue 1.';
+  // 2. Upfront Clickbait, Betting, Promo, Tabloid, Non-European & Length Filter (Title + Body)
+  const goodDesc = 'Paris Saint-Germain won 3-0 against Paris FC on Sunday evening to move eleven points clear at the top of Ligue 1 with goals from Vitinha and Barcola.';
   assert.equal(isEditorialClickbaitOrFluff('Can Arsenal still win the Premier League?', goodDesc).reason, 'question_title');
   assert.equal(isEditorialClickbaitOrFluff("'We must defend better' - manager reacts after defeat", goodDesc).reason, 'quote_teaser');
-  assert.equal(isEditorialClickbaitOrFluff('Football Daily podcast: weekend review', goodDesc).reason, 'non_news_format');
+  assert.equal(isEditorialClickbaitOrFluff('Football Daily podcast: weekend review', goodDesc).reason, 'promo_or_magazine');
   assert.equal(isEditorialClickbaitOrFluff('WATCH: Best Premier League goals of the month', goodDesc).reason, 'non_news_format');
   assert.equal(isEditorialClickbaitOrFluff('Premier League live blog: Sunday action', goodDesc).reason, 'non_news_format');
   assert.equal(isEditorialClickbaitOrFluff('Monday transfer gossip and rumours', goodDesc).reason, 'non_news_format');
-  assert.equal(isEditorialClickbaitOrFluff('Weekend football betting odds and tips', goodDesc).reason, 'non_news_format');
+  assert.equal(isEditorialClickbaitOrFluff('Weekend football betting odds and tips', goodDesc).reason, 'betting_spam');
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'France vs Senegal World Cup Preview',
+      'France enter as heavy favorites at -165 while Senegal sit at +410 according to BetOnline ahead of the group stage opener in June.'
+    ).reason,
+    'betting_spam',
+    'Body-level American odds (-165, +410) and BetOnline must be blocked'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff('World Soccer December edition', 'In this issue: Romário. Ronaldo. Rivaldo. Subscribe now for our annual special magazine.').reason,
+    'promo_or_magazine',
+    'Magazine promo ("In this issue...") must be blocked'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff('Arsenal transfer update', 'Striker widely expected to leave in January window soon.').reason,
+    'short_description',
+    'Descriptions under 100 chars / 15 words must be blocked'
+  );
+  assert.equal(isEditorialClickbaitOrFluff('Man Utd star drops a bombshell ahead of January window', goodDesc).reason, 'tabloid_teaser');
+  assert.equal(isEditorialClickbaitOrFluff('Pochettino breaks silence after Crystal Palace loss', goodDesc).reason, 'tabloid_teaser');
+  assert.equal(
+    isEditorialClickbaitOrFluff('Liverpool defender interview', 'The centre-back sends a clear warning to Premier League rivals and opens up on his contract future at Anfield.').reason,
+    'tabloid_teaser',
+    'Body-level tabloid teaser idioms must be blocked'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff('FC Seoul win first title in a decade', 'FC Seoul captured the K League 1 championship on the final day after a dramatic comeback victory over Ulsan in front of home fans.').reason,
+    'non_european_league',
+    'K League 1 essay must be filtered for European football focus'
+  );
   assert.equal(isEditorialClickbaitOrFluff('Opinion: Why pressing tactics are changing', goodDesc).reason, 'non_news_format');
   assert.equal(isEditorialClickbaitOrFluff('Why high lines are breaking down | Jonathan Wilson', goodDesc).reason, 'columnist_byline');
-  assert.equal(isEditorialClickbaitOrFluff('PSG beat Paris FC 3-0', 'Too short.').reason, 'short_description');
-  // Valid straight football news (including publisher pipe) MUST pass
+  // Valid straight European football & major tournament news MUST pass
   assert.equal(isEditorialClickbaitOrFluff('PSG beat Paris FC 3-0 to extend Ligue 1 lead | BBC Sport', goodDesc).reject, false);
   assert.equal(isEditorialClickbaitOrFluff('Inter sign defender on four-year contract', goodDesc).reject, false);
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'AFCON 2025: Senegal prepare for quarter-final clash',
+      'Senegal head coach confirmed a full squad for the Africa Cup of Nations quarter-final after training in Rabat ahead of the knockout tie.'
+    ).reject,
+    false
+  );
+  // Boilerplate stripping, Title-Case lead normalization & label prefix ban
+  assert.equal(
+    scrubRssSnippetBylines('Real Madrid beat Osasuna 5-0 in La Liga. - Sportslens.com'),
+    'Real Madrid beat Osasuna 5-0 in La Liga.'
+  );
+  assert.equal(
+    scrubRssSnippetBylines('Arsenal sign midfielder on five-year deal. The post Arsenal sign midfielder appeared first on CaughtOffside.'),
+    'Arsenal sign midfielder on five-year deal.'
+  );
+  assert.equal(normalizeLeadCasing('Anthony Gordon Starts Against Chelsea As Newcastle Win'), 'Anthony Gordon starts against Chelsea as Newcastle win');
+  assert.equal(stripModelLabelPrefix('Topic: ኣርሰናል ንቸልሲ 2-1 ስዒራታ።'), 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።');
+  assert.equal(stripModelLabelPrefix('ኣርእስቲ፡ ኣርሰናል ንቸልሲ 2-1 ስዒራታ።'), 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።');
 
   // 3. Attribution URL normalization & Canonical TI/EN glossary mapping
   assert.equal(normalizeAttributionUrl('https://api.football-data.org/v4/competitions/PL/matches', false), FOOTBALL_DATA_SITE_URL);
@@ -385,7 +442,7 @@ async function main() {
   assert.equal(sbSleepCalls.length, 1);
   assert.equal(sbDb.scoreboardStore.get('latest').fixtures[0].status, 'IN_PLAY');
 
-  // 7. Full runSportsFeedSync: upfront clickbait rejection + single-block brief (NO separate headline LLM call!)
+  // 7. Full runSportsFeedSync: 72h freshness gate + upfront filter + single-block brief (NO separate headline LLM call!)
   const sampleFootballRss = `<?xml version="1.0" encoding="UTF-8"?>
   <rss version="2.0"><channel>
     <item>
@@ -395,14 +452,31 @@ async function main() {
       <pubDate>Sun, 13 Dec 2026 09:00:00 GMT</pubDate>
     </item>
     <item>
+      <title>Stale June 2026 preview should be dropped by 72h freshness gate</title>
+      <description><![CDATA[<p>Real Madrid completed preparations in Madrid ahead of their summer campaign with a full squad available for selection on Monday morning.</p>]]></description>
+      <link>https://www.bbc.com/sport/football/stale-june-2026</link>
+      <pubDate>Thu, 18 Jun 2026 09:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Stale November 2026 report should be dropped by 72h freshness gate</title>
+      <description><![CDATA[<p>Arsenal confirmed their matchday squad for the European group fixture following morning training at London Colney on Tuesday.</p>]]></description>
+      <link>https://www.bbc.com/sport/football/stale-nov-2026</link>
+      <pubDate>Fri, 20 Nov 2026 12:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Missing pubDate item must be dropped</title>
+      <description><![CDATA[<p>Bayern Munich confirmed their starting lineup for the Bundesliga match after finishing final tactical preparations on Saturday afternoon.</p>]]></description>
+      <link>https://www.bbc.com/sport/football/no-date</link>
+    </item>
+    <item>
       <title>Can Manchester United avoid relegation this season?</title>
-      <description><![CDATA[<p>Manchester United dropped to 17th place after losing 2-0 away at Crystal Palace on Sunday afternoon.</p>]]></description>
+      <description><![CDATA[<p>Manchester United dropped to 17th place after losing 2-0 away at Crystal Palace on Sunday afternoon in the Premier League.</p>]]></description>
       <link>https://www.bbc.com/sport/football/clickbait-question</link>
       <pubDate>Sun, 13 Dec 2026 08:30:00 GMT</pubDate>
     </item>
     <item>
       <title>Football Weekly podcast: Premier League review | Max Rushden</title>
-      <description><![CDATA[<p>The panel discusses every result from the weekend Premier League fixtures across England.</p>]]></description>
+      <description><![CDATA[<p>The panel discusses every result from the weekend Premier League fixtures across England in our latest podcast episode.</p>]]></description>
       <link>https://www.theguardian.com/football/podcast-review</link>
       <pubDate>Sun, 13 Dec 2026 08:20:00 GMT</pubDate>
     </item>
@@ -414,20 +488,25 @@ async function main() {
     </item>
     <item>
       <title>Tour de France cycling route unveiled</title>
-      <description>Cyclists will tackle mountain stages across France over twenty-one grueling stages next July.</description>
+      <description>Cyclists will tackle mountain stages across France over twenty-one grueling stages next July with multiple summit finishes.</description>
       <link>https://www.france24.com/en/sport/cycling-route</link>
       <pubDate>Sun, 13 Dec 2026 08:00:00 GMT</pubDate>
     </item>
   </channel></rss>`;
 
-  const parsedF24 = parseRssXml(sampleFootballRss, {
-    id: 'f24',
-    tag: 'F24',
-    sourceName: 'France 24 Football',
-    footballOnly: true,
-    url: 'https://www.france24.com/en/sport/rss',
-  });
-  assert.equal(parsedF24.length, 1, 'Expected upfront filter to drop question, podcast, short-desc, and cycling items');
+  const testNow = new Date('2026-12-14T10:00:00Z');
+  const parsedF24 = parseRssXml(
+    sampleFootballRss,
+    {
+      id: 'f24',
+      tag: 'F24',
+      sourceName: 'France 24 Football',
+      footballOnly: true,
+      url: 'https://www.france24.com/en/sport/rss',
+    },
+    { now: testNow }
+  );
+  assert.equal(parsedF24.length, 1, 'Expected 72h freshness + upfront filter to keep ONLY the fresh Real Madrid item');
   assert.equal(parsedF24[0].summaryLines.length, 3);
   assert.equal(parsedF24[0].articleId, buildArticleId('https://www.bbc.com/sport/football/real-madrid-signing'));
 
@@ -553,6 +632,7 @@ async function main() {
   const offlineDb = createMockDb();
   const offlineRun = await runSportsFeedSync({
     db: offlineDb,
+    now: testNow,
     env: { LLM_ENDPOINT_URL: 'https://sleeping.modal.run', LLM_API_KEY: 'tok' },
     feeds: [{ id: 'f24', tag: 'F24', sourceName: 'France 24 Football', footballOnly: true, url: 'https://www.france24.com/en/sport/rss' }],
     sleepImpl: async () => {},

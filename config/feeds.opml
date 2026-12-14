@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <opml version="2.0">
   <head>
-    <title>LEON FOOTBALL — Feedly Football Subscriptions (32 Verified Feeds)</title>
+    <title>LEON FOOTBALL — Curated European Football News Subscriptions (18 Verified Feeds)</title>
   </head>
   <body>
     <outline text="Football" title="Football">
@@ -11,32 +11,18 @@
       <outline type="rss" text="UEFA Champions League" title="UEFA" xmlUrl="https://www.uefa.com/rss/uefachampionsleague/rss.xml" htmlUrl="https://www.uefa.com" />
       <outline type="rss" text="ESPN UK Football" title="ESPN" xmlUrl="https://www.espn.co.uk/espn/rss/football/news" htmlUrl="https://www.espn.co.uk/football/" />
       <outline type="rss" text="The Telegraph Football" title="TEL" xmlUrl="https://www.telegraph.co.uk/football/rss.xml" htmlUrl="https://www.telegraph.co.uk/football/" />
-      <outline type="rss" text="Mail Online Football" title="MAIL" xmlUrl="https://www.dailymail.com/sport/football/index.rss" htmlUrl="https://www.dailymail.co.uk/sport/football" />
+      <outline type="rss" text="Mail Online Football" title="MAIL" xmlUrl="https://www.dailymail.com/sport/football/index.rss" htmlUrl="https://www.dailymail.com/sport/football" />
       <outline type="rss" text="The Standard Football" title="STD" xmlUrl="https://www.standard.co.uk/sport/football/rss" htmlUrl="https://www.standard.co.uk/sport/football" />
       <outline type="rss" text="Mirror Football" title="MIR" xmlUrl="https://www.mirror.co.uk/sport/football/?service=rss" htmlUrl="https://www.mirror.co.uk/sport/football/" />
       <outline type="rss" text="Metro Football" title="METRO" xmlUrl="https://metro.co.uk/sport/football/feed/" htmlUrl="https://metro.co.uk/sport/football/" />
       <outline type="rss" text="Daily Express Football" title="EXP" xmlUrl="https://www.express.co.uk/posts/rss/67/football" htmlUrl="https://www.express.co.uk/sport/football" />
-      <outline type="rss" text="Daily Star Football" title="STAR" xmlUrl="https://www.dailystar.co.uk/sport/football/?service=rss" htmlUrl="https://www.dailystar.co.uk/sport/football/" />
       <outline type="rss" text="Football Italia" title="ITA" xmlUrl="https://football-italia.net/feed/" htmlUrl="https://football-italia.net" />
       <outline type="rss" text="Transfermarkt" title="TMKT" xmlUrl="https://www.transfermarkt.co.uk/rss/news" htmlUrl="https://www.transfermarkt.co.uk" />
-      <outline type="rss" text="TransferMarketWeb" title="TMW" xmlUrl="https://www.transfermarketweb.com/rss/" htmlUrl="https://www.transfermarketweb.com" />
       <outline type="rss" text="Football365" title="F365" xmlUrl="https://www.football365.com/rss" htmlUrl="https://www.football365.com" />
       <outline type="rss" text="FourFourTwo" title="442" xmlUrl="https://www.fourfourtwo.com/feeds.xml" htmlUrl="https://www.fourfourtwo.com" />
-      <outline type="rss" text="World Soccer" title="WSOC" xmlUrl="https://www.worldsoccer.com/feed" htmlUrl="https://www.worldsoccer.com" />
-      <outline type="rss" text="World Soccer Talk" title="WST" xmlUrl="http://feeds.feedburner.com/EPLTalk" htmlUrl="https://worldsoccertalk.com" />
       <outline type="rss" text="101 Great Goals" title="101G" xmlUrl="https://www.101greatgoals.com/feed/" htmlUrl="https://www.101greatgoals.com" />
-      <outline type="rss" text="CaughtOffside" title="COFF" xmlUrl="https://www.caughtoffside.com/feed/" htmlUrl="https://www.caughtoffside.com" />
-      <outline type="rss" text="Sportslens" title="SLENS" xmlUrl="http://feeds.feedburner.com/soccerlens" htmlUrl="https://sportslens.com" />
-      <outline type="rss" text="Footy Headlines" title="FOOTY" xmlUrl="https://www.footyheadlines.com/atom.xml" htmlUrl="https://www.footyheadlines.com" />
       <outline type="rss" text="EPL Index" title="EPLI" xmlUrl="http://feeds.feedburner.com/eplindex-feed" htmlUrl="https://eplindex.com" />
-      <outline type="rss" text="Fantasy Football Scout" title="FFS" xmlUrl="https://www.fantasyfootballscout.co.uk/feed" htmlUrl="https://www.fantasyfootballscout.co.uk" />
-      <outline type="rss" text="When Saturday Comes" title="WSC" xmlUrl="https://www.wsc.co.uk/feed/" htmlUrl="https://www.wsc.co.uk" />
-      <outline type="rss" text="The Set Pieces" title="SETPC" xmlUrl="https://thesetpieces.com/feed/" htmlUrl="https://thesetpieces.com" />
-      <outline type="rss" text="Back Page Football" title="BPF" xmlUrl="http://backpagefootball.com/feed/" htmlUrl="https://backpagefootball.com" />
-      <outline type="rss" text="Spielverlagerung" title="SPIEL" xmlUrl="https://spielverlagerung.com/feed/" htmlUrl="https://spielverlagerung.com" />
-      <outline type="rss" text="This Is Anfield" title="ANF" xmlUrl="https://www.thisisanfield.com/feed/" htmlUrl="https://www.thisisanfield.com" />
-      <outline type="rss" text="Republik Of Mancunia" title="ROM" xmlUrl="http://feeds.feedburner.com/therepublikofmancunia" htmlUrl="https://therepublikofmancunia.com" />
-      <outline type="rss" text="TWTD Ipswich Town" title="TWTD" xmlUrl="https://www.twtd.co.uk/rss/" htmlUrl="https://www.twtd.co.uk" />
+      <outline type="rss" text="CaughtOffside" title="COFF" xmlUrl="https://www.caughtoffside.com/feed/" htmlUrl="https://www.caughtoffside.com" />
     </outline>
   </body>
 </opml>

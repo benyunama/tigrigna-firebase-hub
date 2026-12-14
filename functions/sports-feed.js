@@ -44,6 +44,7 @@ const {
 const MAX_NEW_ARTICLES_PER_RUN = 25;
 const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
 const MAX_NEWS_PER_SOURCE_PER_RUN = 3;
+const MAX_RSS_AGE_HOURS = 72;
 const MAX_SNIPPET_CHARS = 450;
 const MAX_BRIEF_CHARS = 400;
 const RSS_FETCH_TIMEOUT_MS = 8000;
@@ -481,21 +482,25 @@ function isFootballStory(title, snippet) {
 
 function parsePubDate(rawDate) {
   const cleaned = decodeXmlEntities(rawDate).trim();
-  if (!cleaned) return new Date();
+  if (!cleaned) return null;
   const parsed = new Date(cleaned);
-  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 function scrubRssSnippetBylines(rawSnippet) {
   let out = String(rawSnippet || '').trim();
   if (!out) return '';
+  out = out.replace(/\((?:Credits?|Photo|Picture|Image)\s*[.:]\s*[^)]{2,80}\)/gi, ' ');
   out = out.replace(/^By\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){0,3}\s*[-–—:|]\s*/i, '');
+  out = out.replace(/\s*The\s+post\s+[\s\S]*?\s+appeared\s+first\s+on\s+[\s\S]*$/i, '');
+  out = out.replace(/\s*Read\s+more\s+at\s+[\s\S]*$/i, '');
+  out = out.replace(/\s*[-–—|]\s*[A-Za-z0-9.-]+\.(?:com|co\.uk|net|org)\b\.?\s*$/i, '');
   out = out.replace(
     /(?:^|[.!?]\s+)(?:(?:France\s*24|BBC(?:\s+Sport)?|ESPN|Reuters|AFP)(?:'s|’s)?\s+(?:[A-Z][\w'.-]+\s+){1,3}(?:reports|reporting|writes|explains|looks|joins|discusses|breaks\s+down)[\s\S]*|(?:France\s*24|BBC(?:\s+Sport)?|ESPN)(?:'s|’s)?\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){1,2}\s*[.…]*)$/i,
     (match) => (match.startsWith('.') || match.startsWith('!') || match.startsWith('?') ? match[0] : '')
   );
   out = out.replace(/\s+By\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){0,3}\s*\.?\s*$/i, '');
-  out = out.replace(/\s*Continue reading\.{0,3}\s*$/i, '');
+  out = out.replace(/\s*Continue\s+reading\.{0,3}\s*$/i, '');
   return out.replace(/\s+/g, ' ').trim();
 }
 
@@ -520,11 +525,22 @@ function titleJaccardOverlap(titleA, titleB) {
   return union === 0 ? 0 : inter / union;
 }
 
-const MIN_RSS_BODY_CHARS = 45;
+const MIN_RSS_BODY_CHARS = 100;
+const MIN_RSS_BODY_WORDS = 15;
 
-// Upfront clickbait / opinion / non-news format filters (applied BEFORE LLM translation)
+// Upfront clickbait / opinion / non-news / betting / promo / tabloid / non-European filters (run BEFORE LLM calls)
 const NON_NEWS_TITLE_RE =
-  /(?:\b(?:watch|video|opinion|comment|analysis)\s*:|\b(?:podcast|podcasts|quiz|live\s*blog|live\s*updates|live\s*ticker|gossip|transfer\s*rumours?|rumour\s*mill|betting|odds|talking\s*points|player\s*ratings|predicted\s*xi|how\s*to\s*watch|fpl|fantasy\s*football|best\s*bets)\b)/i;
+  /(?:\b(?:watch|video|opinion|comment|analysis)\s*:|\b(?:quiz|live\s*blog|live\s*updates|live\s*ticker|gossip|transfer\s*rumours?|rumour\s*mill|talking\s*points|player\s*ratings|predicted\s*xi|fpl|fantasy\s*football)\b)/i;
+const BETTING_SPAM_RE =
+  /(?:(?:^|\s)[+-]\d{3}\b|\b(?:betonline|draftkings|fanduel|bet365|betmgm|caesars|william\s*hill|paddy\s*power|betfair|sky\s*bet|ladbrokes|unibet|odds|moneyline|parlay|point\s*spread|betting|free\s*picks|best\s*bets|wager|bookmaker|bookmakers|accumulator)\b)/i;
+const PROMO_OR_MAGAZINE_RE =
+  /\b(?:in\s+this\s+issue|issue\s+\d+|magazine|podcast|podcasts|episode\s*\d*|listen\s+now|subscribe|watch\s+live|how\s+to\s+watch|tv\s+channel|live\s+stream|out\s+now)\b/i;
+const TABLOID_TEASER_RE =
+  /\b(?:drops\s+a\s+hint|drops\s+a\s+bombshell|breaks\s+(?:his|her|their)?\s*silence|(?:makes|made)\s+(?:a\s+)?(?:[a-z]+\s+)?admission|sends\s+(?:a\s+)?(?:[a-z]+\s+)?message|sends\s+(?:a\s+)?(?:[a-z]+\s+)?warning|opens\s+up\s+on|teases)\b/i;
+const NON_EUROPEAN_LEAGUE_RE =
+  /\b(?:k\s*league(?:\s*[12])?|j-?league|j1\s+league|mls|nwsl|usl|a-?league|liga\s+mx|brasileir[aã]o|indian\s+super\s+league|saudi\s+pro\s+league)\b/i;
+const EUROPEAN_CONTEXT_RE =
+  /\b(?:premier\s+league|champions\s+league|europa\s+league|conference\s+league|la\s+liga|serie\s+a|bundesliga|ligue\s+1|fa\s+cup|carabao\s+cup|world\s+cup|afcon|euro\s+\d{4}|arsenal|chelsea|liverpool|manchester\s+(?:united|city)|man\s+(?:utd|city)|tottenham|newcastle|aston\s+villa|real\s+madrid|barcelona|atletico\s+madrid|bayern|dortmund|juventus|inter|milan|napoli|psg)\b/i;
 const QUOTE_TEASER_TITLE_RE =
   /^\s*['"‘“«]|['"‘“«][^'"’”»]{3,}['"’”»]\s*[-–—:|]|[-–—:]\s*['"‘“«][^'"’”»]{3,}['"’”»]\s*$/;
 const PUBLISHER_PIPE_RE =
@@ -533,16 +549,25 @@ const COLUMNIST_BYLINE_PIPE_RE = /\s\|\s*[A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2}\s*
 
 /**
  * Deterministic upfront editorial filter for RSS items (runs BEFORE LLM calls).
- * Rejects clickbait questions, quote-only teasers, opinion/podcast/video/gossip/betting
- * formats, columnist bylines, and thin (< 45 char) descriptions.
+ * Checks BOTH title and description for:
+ *   - clickbait questions, quote teasers, non-news formats, columnist bylines
+ *   - betting/gambling/American odds spam
+ *   - magazine/podcast/watch/subscribe promos
+ *   - UK tabloid teaser idioms ("drops a bombshell", "breaks silence", etc.)
+ *   - non-European domestic leagues (unless tied to a European club/competition)
+ *   - thin stubs (< 100 chars OR < 15 words)
  */
 function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
   const title = String(rawTitle || '').replace(/\s+/g, ' ').trim();
   const snippet = String(rawSnippet || '').replace(/\s+/g, ' ').trim();
+  const combined = `${title} ${snippet}`;
 
   if (!title) return { reject: true, reason: 'empty_title' };
   if (title.includes('?')) return { reject: true, reason: 'question_title' };
   if (QUOTE_TEASER_TITLE_RE.test(title)) return { reject: true, reason: 'quote_teaser' };
+  if (BETTING_SPAM_RE.test(combined)) return { reject: true, reason: 'betting_spam' };
+  if (PROMO_OR_MAGAZINE_RE.test(combined)) return { reject: true, reason: 'promo_or_magazine' };
+  if (TABLOID_TEASER_RE.test(combined)) return { reject: true, reason: 'tabloid_teaser' };
   if (NON_NEWS_TITLE_RE.test(title)) return { reject: true, reason: 'non_news_format' };
 
   const titleWithoutPublisher = title.replace(PUBLISHER_PIPE_RE, '').trim();
@@ -550,7 +575,15 @@ function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
     return { reject: true, reason: 'columnist_byline' };
   }
 
-  if (snippet.length < MIN_RSS_BODY_CHARS) {
+  if (NON_EUROPEAN_LEAGUE_RE.test(combined)) {
+    const isSaudiWithEuro = /\bsaudi\s+pro\s+league\b/i.test(combined) && EUROPEAN_CONTEXT_RE.test(combined);
+    if (!isSaudiWithEuro) {
+      return { reject: true, reason: 'non_european_league' };
+    }
+  }
+
+  const wordCount = snippet.split(/\s+/).filter(Boolean).length;
+  if (snippet.length < MIN_RSS_BODY_CHARS || wordCount < MIN_RSS_BODY_WORDS) {
     return { reject: true, reason: 'short_description' };
   }
 
@@ -595,10 +628,61 @@ function extractTitleProperNouns(cleanTitle) {
  *     (b) `enBody` opens with a dependent/generic subject (`Striker`, `Manager`, `He`, `The club`, etc.), OR
  *     (c) `enBody` is a short single-sentence standfirst (< 140 chars).
  */
+const TITLE_CASE_COMMON_WORDS = new Set([
+  'starts', 'start', 'scores', 'score', 'scored', 'signs', 'sign', 'signed', 'wins', 'win', 'won',
+  'beats', 'beat', 'joins', 'join', 'joined', 'leaves', 'leave', 'left', 'returns', 'return',
+  'opens', 'open', 'faces', 'face', 'targets', 'target', 'agrees', 'agree', 'confirms', 'confirm',
+  'reveals', 'reveal', 'names', 'name', 'seals', 'seal', 'drops', 'drop', 'hits', 'hit', 'extends',
+  'extend', 'claims', 'claim', 'makes', 'make', 'takes', 'take', 'sets', 'set', 'plans', 'plan',
+  'eyes', 'backs', 'warns', 'praises', 'slams', 'insists', 'admits', 'rules', 'misses', 'returns',
+  'leads', 'guides', 'pushes', 'seeks', 'wants', 'needs', 'keeps', 'holds', 'draws', 'loses', 'falls',
+  'against', 'after', 'before', 'with', 'from', 'into', 'onto', 'over', 'under', 'amid', 'ahead',
+  'during', 'despite', 'without', 'through', 'between', 'for', 'and', 'but', 'nor', 'yet', 'the',
+  'in', 'on', 'at', 'to', 'of', 'by', 'as', 'is', 'are', 'was', 'were', 'be', 'been', 'will', 'can',
+  'may', 'could', 'would', 'should', 'exit', 'deal', 'move', 'bid', 'talks', 'injury', 'update',
+  'clash', 'derby', 'final', 'title', 'race', 'victory', 'defeat', 'draw', 'goal', 'goals', 'brace',
+  'hat-trick', 'transfer', 'loan', 'contract', 'return', 'boost', 'blow', 'fear', 'fears', 'doubt',
+  'home', 'away', 'first', 'second', 'third', 'new', 'late', 'early', 'big', 'top', 'key', 'star',
+  'striker', 'forward', 'midfielder', 'defender', 'goalkeeper', 'keeper', 'manager', 'coach', 'boss',
+]);
+
+/**
+ * Converts Title-Case headline verbs/connectors (e.g. "Gordon Starts Against Chelsea") into
+ * natural sentence casing ("Gordon starts against Chelsea") so `full100_sft_v4` does not
+ * mistake capitalized verbs for two-word proper names.
+ */
+function normalizeLeadCasing(rawLead) {
+  const s = String(rawLead || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  const words = s.split(' ');
+  const contentWords = words.filter((w) => w.replace(/[^A-Za-z]/g, '').length >= 4);
+  const capCount = contentWords.filter((w) => /^[A-Z][a-z]/.test(w)).length;
+  const isTitleCase = contentWords.length >= 3 && capCount / contentWords.length >= 0.6;
+  if (!isTitleCase) return s;
+
+  return words
+    .map((w, idx) => {
+      if (idx === 0) return w;
+      const bare = w.replace(/^[^A-Za-z]+|[^A-Za-z-]+$/g, '').toLowerCase();
+      if (TITLE_CASE_COMMON_WORDS.has(bare) && /^[A-Z][a-z]/.test(w)) {
+        return w.charAt(0).toLowerCase() + w.slice(1);
+      }
+      return w;
+    })
+    .join(' ');
+}
+
+function stripModelLabelPrefix(text) {
+  return String(text || '')
+    .replace(/^(?:\*{0,2})?(?:Topic|Headline|Title|Lead|ኣርእስቲ)\s*[:፡-]\s*(?:\*{0,2})?/i, '')
+    .trim();
+}
+
 function needsInlineLead(rawTitle, enBody) {
-  const title = cleanHeadlineForTranslation(String(rawTitle || '').replace(PUBLISHER_PIPE_RE, '').replace(/\s+/g, ' ').trim())
+  const rawClean = cleanHeadlineForTranslation(String(rawTitle || '').replace(PUBLISHER_PIPE_RE, '').replace(/\s+/g, ' ').trim())
     .replace(/[.…]+$/, '')
     .trim();
+  const title = normalizeLeadCasing(rawClean);
   const body = String(enBody || '').replace(/\s+/g, ' ').trim();
   if (!title || !body) return { prepend: false, reason: 'empty', cleanTitle: title, missingEntities: [] };
 
@@ -1064,7 +1148,7 @@ async function fetchFootballDataItems({
   return { items, errors, requestsMade };
 }
 
-function parseRssXml(xmlString, feedMeta) {
+function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_RSS_AGE_HOURS } = {}) {
   const xml = String(xmlString || '');
   if (!xml.trim()) return [];
 
@@ -1078,6 +1162,8 @@ function parseRssXml(xmlString, feedMeta) {
   const seenIds = new Set();
   const items = [];
   const tag = feedMeta.tag || deriveShortTag(feedMeta.sourceName, feedMeta.url);
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  const maxAgeMs = Math.max(1, Number(maxAgeHours) || MAX_RSS_AGE_HOURS) * 3600 * 1000;
 
   for (const block of blocks) {
     const rawTitle = extractTagContent(block, ['title']);
@@ -1090,13 +1176,19 @@ function parseRssXml(xmlString, feedMeta) {
     const rawDate = extractTagContent(block, ['pubDate', 'published', 'updated', 'dc:date']);
     const rawLink = extractAtomLink(block) || extractTagContent(block, ['guid']);
 
-    const enTitle = stripHtmlToSnippet(rawTitle, 220);
+    const enTitle = scrubRssSnippetBylines(stripHtmlToSnippet(rawTitle, 220)).replace(/\.$/, '').trim();
     const url = canonicalizeUrl(rawLink);
 
     if (!enTitle || !url) continue;
+
+    // Strict 72-hour freshness cutoff (drop missing/unparseable or stale dates)
+    const publishedAt = parsePubDate(rawDate);
+    if (!publishedAt) continue;
+    if (nowMs - publishedAt.getTime() > maxAgeMs) continue;
+
     if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) continue;
 
-    // Upfront clickbait / opinion / non-news / thin-body filter (runs BEFORE LLM calls)
+    // Upfront clickbait / betting / promo / tabloid / non-European / thin-body filter
     const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
     if (editorialCheck.reject) continue;
 
@@ -1104,7 +1196,6 @@ function parseRssXml(xmlString, feedMeta) {
     if (seenIds.has(articleId)) continue;
     seenIds.add(articleId);
 
-    const publishedAt = parsePubDate(rawDate);
     const summarized = summarizeEnglishForTranslation(enTitle, enSnippet, { maxSentences: 3 });
     const leadCheck = needsInlineLead(enTitle, summarized.enBody);
     const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
@@ -1128,7 +1219,7 @@ function parseRssXml(xmlString, feedMeta) {
   return items;
 }
 
-async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_FETCH_TIMEOUT_MS } = {}) {
+async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_FETCH_TIMEOUT_MS, now = new Date() } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -1142,7 +1233,7 @@ async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_
     });
     if (!res.ok) throw new Error(`RSS HTTP ${res.status} for ${feedMeta.sourceName}`);
     const xml = await res.text();
-    return parseRssXml(xml, feedMeta);
+    return parseRssXml(xml, feedMeta, { now });
   } finally {
     clearTimeout(timer);
   }
@@ -1267,7 +1358,7 @@ function checkCptPriorLeak(sourceEn, tiSentence) {
 }
 
 function ensureGeezSentenceEnd(tiSentence) {
-  let s = String(tiSentence || '').replace(/\s+/g, ' ').trim();
+  let s = stripModelLabelPrefix(String(tiSentence || '').replace(/\s+/g, ' ').trim());
   if (!s) return '';
   if (hasSufficientGeez(s)) {
     s = s.replace(/\.+$/, '').trim();
@@ -1371,7 +1462,7 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   // Optional inline context lead for NEWS items whose description lacked named subject/context
   let cleanTiLead = '';
   let cleanEnLead = '';
-  const rawInlineLead = !isMatch ? String(item.inlineLead || '').trim() : '';
+  const rawInlineLead = !isMatch ? normalizeLeadCasing(String(item.inlineLead || '').trim()) : '';
   if (rawInlineLead && tiLinesText) {
     const punctuatedLead = /[.!?]$/.test(rawInlineLead) ? rawInlineLead : `${rawInlineLead}.`;
     let tiLead = await callTranslate(
@@ -1419,8 +1510,8 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
           tiLead = rLeadScore;
         }
       }
-      cleanTiLead = tiLead.replace(/[።.:\s]+$/, '').trim();
-      cleanEnLead = rawInlineLead.replace(/[.:\s]+$/, '').trim();
+      cleanTiLead = stripModelLabelPrefix(tiLead).replace(/[።.:\s]+$/, '').trim();
+      cleanEnLead = normalizeLeadCasing(rawInlineLead).replace(/[.:\s]+$/, '').trim();
     }
   }
 
@@ -1553,7 +1644,7 @@ async function runSportsFeedSync({
   await Promise.all(
     activeFeeds.map(async (feedMeta) => {
       try {
-        const items = await fetchRssFeedItems(feedMeta, { fetchImpl });
+        const items = await fetchRssFeedItems(feedMeta, { fetchImpl, now });
         newsFetched += items.length;
         allFetched.push(...items);
       } catch (err) {
@@ -1767,9 +1858,11 @@ module.exports = {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
   MAX_NEWS_PER_SOURCE_PER_RUN,
+  MAX_RSS_AGE_HOURS,
   MAX_SNIPPET_CHARS,
   MAX_BRIEF_CHARS,
   MIN_RSS_BODY_CHARS,
+  MIN_RSS_BODY_WORDS,
   CPT_PRIOR_LEAK_TOKENS,
   FOOTBALL_DATA_SITE_URL,
   DEFAULT_OPML_PATH,
@@ -1795,6 +1888,8 @@ module.exports = {
   titleJaccardOverlap,
   isEditorialClickbaitOrFluff,
   extractTitleProperNouns,
+  normalizeLeadCasing,
+  stripModelLabelPrefix,
   needsInlineLead,
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
