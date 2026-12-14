@@ -4,10 +4,12 @@
   const BASE = 'https://firestore.googleapis.com/v1/projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports';
   const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
+  const TABLES_API = BASE + '/scoreboard/tables';
   const FPL_API = BASE + '/scoreboard/fpl_pl';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v50';
-  const FPL_CACHE_KEY = 'leon_fpl_v50';
+  const CACHE_KEY = 'leon_fb_v51';
+  const TABLES_CACHE_KEY = 'leon_tbl_v51';
+  const FPL_CACHE_KEY = 'leon_fpl_v51';
   const SITE_URL = 'https://leonfootball.web.app';
   const CACHE_TTL = 300000;
   const FPL_CACHE_TTL = 600000;
@@ -89,10 +91,14 @@
     lang: 'ti',
     filter: 'ALL',
     league: 'ALL',
+    tblLeague: 'PL',
+    openMatch: '',
     plTab: 'SCORERS',
     plClub: 'ALL',
     items: [],
     scoreboard: { updatedAt: '', sourceUrl: FD_SITE, results: [], fixtures: [] },
+    tables: null,
+    tablesLoading: false,
     fpl: null,
     fplLoading: false,
     glossOpen: false,
@@ -156,6 +162,36 @@
     return null;
   }
 
+  function farrStr(f, k) {
+    const v = f && f[k];
+    const vals = v && v.arrayValue && Array.isArray(v.arrayValue.values) ? v.arrayValue.values : [];
+    return vals.map((x) => String(x && x.stringValue || '').trim()).filter(Boolean);
+  }
+
+  function decodeMatchDetail(val) {
+    const d = val && val.mapValue && val.mapValue.fields;
+    if (!d) return null;
+    const hp = fnum(d, 'hp');
+    const ap = fnum(d, 'ap');
+    if (hp === null || ap === null) return null;
+    return {
+      hp,
+      ap,
+      hs: fnum(d, 'hs') || 0,
+      as: fnum(d, 'as') || 0,
+      hot: fnum(d, 'hot') || 0,
+      aot: fnum(d, 'aot') || 0,
+      hc: fnum(d, 'hc') || 0,
+      ac: fnum(d, 'ac') || 0,
+      hsv: fnum(d, 'hsv') || 0,
+      asv: fnum(d, 'asv') || 0,
+      hForm: String(fv(d, 'hForm') || ''),
+      aForm: String(fv(d, 'aForm') || ''),
+      hXI: farrStr(d, 'hXI'),
+      aXI: farrStr(d, 'aXI'),
+    };
+  }
+
   function decodeMatchList(arrVal) {
     const vals = arrVal && arrVal.arrayValue && Array.isArray(arrVal.arrayValue.values)
       ? arrVal.arrayValue.values
@@ -176,9 +212,43 @@
           awayScore: fnum(m, 'awayScore'),
           htHome: fnum(m, 'htHome'),
           htAway: fnum(m, 'htAway'),
+          detail: decodeMatchDetail(m.detail),
         };
       })
       .filter((x) => x && x.home && x.away);
+  }
+
+  function decodeTables(doc) {
+    const f = doc && doc.fields;
+    if (!f) return null;
+    const lgFields = f.leagues && f.leagues.mapValue && f.leagues.mapValue.fields;
+    if (!lgFields) return null;
+    const leagues = {};
+    for (const code of Object.keys(lgFields)) {
+      const vals = lgFields[code] && lgFields[code].arrayValue && Array.isArray(lgFields[code].arrayValue.values)
+        ? lgFields[code].arrayValue.values
+        : [];
+      const rows = vals
+        .map((entry) => {
+          const r = entry && entry.mapValue && entry.mapValue.fields;
+          if (!r) return null;
+          return {
+            pos: fnum(r, 'pos') || 0,
+            team: String(fv(r, 'team') || ''),
+            tla: String(fv(r, 'tla') || ''),
+            p: fnum(r, 'p') || 0,
+            w: fnum(r, 'w') || 0,
+            d: fnum(r, 'd') || 0,
+            l: fnum(r, 'l') || 0,
+            gd: fnum(r, 'gd') || 0,
+            pts: fnum(r, 'pts') || 0,
+            form: String(fv(r, 'form') || ''),
+          };
+        })
+        .filter((x) => x && x.team && x.pos > 0);
+      if (rows.length) leagues[code] = rows;
+    }
+    return { updatedAt: String(fv(f, 'updatedAt') || doc.updateTime || ''), leagues };
   }
 
   function decodeScoreboard(doc) {
@@ -422,6 +492,118 @@
         .join('');
   }
 
+  function normTeamKey(name) {
+    return String(name || '')
+      .toLowerCase()
+      .replace(/\b(?:fc|cf|sc|ac|afc|bc|sv|tsg|vfb|vfl|sl|1\.)\b/g, ' ')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function findTableRow(comp, teamName) {
+    const rows = S.tables && S.tables.leagues && S.tables.leagues[comp];
+    if (!Array.isArray(rows)) return null;
+    const key = normTeamKey(teamName);
+    return rows.find((r) => normTeamKey(r.team) === key || (key && normTeamKey(r.team).includes(key))) || null;
+  }
+
+  function renderFormChips(formStr) {
+    const s = String(formStr || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5);
+    if (!s) return '<span class="sb-st">-</span>';
+    return (
+      '<span class="fm-seq">' +
+      s
+        .split('')
+        .map((c) => '<span class="fm-' + c.toLowerCase() + '">' + c + '</span>')
+        .join('') +
+      '</span>'
+    );
+  }
+
+  function renderMatchDrawer(m, isRes) {
+    const ti = S.lang === 'ti';
+    const d = m.detail;
+    if (isRes && d) {
+      const metrics = [
+        [ti ? 'ምሓዝ ኩዕሶ' : 'POSSESSION', d.hp, d.ap, '%'],
+        [ti ? 'ፍተነታት' : 'SHOTS', d.hs, d.as, ''],
+        [ti ? 'ናብ መርበብ' : 'ON TARGET', d.hot, d.aot, ''],
+        [ti ? 'ኩርናዕ' : 'CORNERS', d.hc, d.ac, ''],
+        [ti ? 'ምድሓን' : 'SAVES', d.hsv, d.asv, ''],
+      ];
+      const barsHtml = metrics
+        .map(([lbl, hv, av, unit]) => {
+          const tot = hv + av;
+          const hpct = tot > 0 ? Math.round((hv / tot) * 100) : 50;
+          const apct = tot > 0 ? 100 - hpct : 50;
+          return (
+            '<div class="mc-bar-row">' +
+            '<span class="mc-v r">' + hv + unit + '</span>' +
+            '<div class="mc-tr l"><div class="mc-fh" style="width:' + hpct + '%"></div></div>' +
+            '<span class="mc-lbl">' + esc(lbl) + '</span>' +
+            '<div class="mc-tr"><div class="mc-fa" style="width:' + apct + '%"></div></div>' +
+            '<span class="mc-v">' + av + unit + '</span>' +
+            '</div>'
+          );
+        })
+        .join('');
+      const hasXi = (d.hXI && d.hXI.length) || (d.aXI && d.aXI.length);
+      const xiHtml = hasXi
+        ? '<div class="mc-xi">' +
+          '<div><span class="mc-xi-team">' + esc(trClub(m.home)) + (d.hForm ? ' [' + esc(d.hForm) + ']' : '') + ':</span> ' +
+          '<span class="mc-xi-list">' + esc((d.hXI || []).join(' · ')) + '</span></div>' +
+          '<div><span class="mc-xi-team a">' + esc(trClub(m.away)) + (d.aForm ? ' [' + esc(d.aForm) + ']' : '') + ':</span> ' +
+          '<span class="mc-xi-list">' + esc((d.aXI || []).join(' · ')) + '</span></div>' +
+          '</div>'
+        : '';
+      return (
+        '<div class="mc-box">' +
+        '<div class="mc-hd"><span>' + esc(trClub(m.home)) + ' ' + m.homeScore + ' - ' + m.awayScore + ' ' + esc(trClub(m.away)) + '</span>' +
+        '<span class="sb-st">' + esc(lgBadge(m.comp)) + (m.matchday ? ' · MD ' + m.matchday : '') + '</span></div>' +
+        '<div class="mc-bars">' + barsHtml + '</div>' +
+        xiHtml +
+        '</div>'
+      );
+    }
+
+    const hRow = findTableRow(m.comp, m.home);
+    const aRow = findTableRow(m.comp, m.away);
+    if (hRow || aRow) {
+      const card = (name, row) => {
+        if (!row) {
+          return '<div class="mc-pre-card"><div class="mc-pre-t">' + esc(trClub(name)) + '</div><div class="mc-pre-meta">MD ' + (m.matchday || '-') + '</div></div>';
+        }
+        const gdStr = row.gd > 0 ? '+' + row.gd : String(row.gd);
+        return (
+          '<div class="mc-pre-card">' +
+          '<div class="mc-pre-t">#' + row.pos + ' ' + esc(trClub(name)) + '</div>' +
+          '<div class="mc-pre-meta"><span>' + row.pts + ' PTS</span><span>GD ' + gdStr + '</span><span>' + row.w + 'W-' + row.d + 'D-' + row.l + 'L</span>' + renderFormChips(row.form) + '</div>' +
+          '</div>'
+        );
+      };
+      return (
+        '<div class="mc-box">' +
+        '<div class="mc-hd"><span>' + esc(lgBadge(m.comp)) + (m.matchday ? ' · MD ' + m.matchday : '') + '</span>' +
+        '<span class="sb-st">' + esc(localDayTime(m.utcDate)) + '</span></div>' +
+        '<div class="mc-pre">' + card(m.home, hRow) + card(m.away, aRow) + '</div>' +
+        '</div>'
+      );
+    }
+
+    const htText =
+      isRes && typeof m.htHome === 'number' && typeof m.htAway === 'number'
+        ? (ti ? '1ይ እብረ ' : 'HT ') + m.htHome + '-' + m.htAway
+        : '';
+    return (
+      '<div class="mc-box">' +
+      '<div class="mc-hd"><span>' + esc(trClub(m.home)) + ' vs ' + esc(trClub(m.away)) + '</span>' +
+      '<span class="sb-st">' + esc(lgBadge(m.comp)) + (m.matchday ? ' · MD ' + m.matchday : '') + (htText ? ' · ' + esc(htText) : '') + ' · ' + esc(localDayTime(m.utcDate)) + '</span></div>' +
+      (S.tablesLoading ? '<div class="sb-st">LOADING TABLE FORM...</div>' : '') +
+      '</div>'
+    );
+  }
+
   function renderScoreboard(mode) {
     const all = mode === 'RESULTS' ? S.scoreboard.results : S.scoreboard.fixtures;
     renderLeagueBar(all);
@@ -437,7 +619,9 @@
     const isRes = mode === 'RESULTS';
     const htLabel = S.lang === 'ti' ? '1ይ እብረ' : 'HT';
     const rows = list
-      .map((m) => {
+      .map((m, idx) => {
+        const mKey = mode + ':' + (m.id || idx);
+        const isOpen = S.openMatch === mKey;
         const live = m.status === 'IN_PLAY' || m.status === 'PAUSED';
         const hasScore = typeof m.homeScore === 'number' && typeof m.awayScore === 'number';
         const scoreCell = hasScore ? m.homeScore + ' - ' + m.awayScore : isRes ? '-' : hhmm(m.utcDate);
@@ -455,23 +639,24 @@
         const shareLine =
           lgBadge(m.comp) + ' ' + trClub(m.home) + ' ' + scoreCell + ' ' + trClub(m.away) +
           (htText ? ' (' + htText + ')' : '');
-        return (
-          '<tr>' +
-          '<td class="sb-comp">' + esc(lgBadge(m.comp)) + '</td>' +
+        const mainRow =
+          '<tr class="sb-row' + (isOpen ? ' open' : '') + '" data-mkey="' + esc(mKey) + '">' +
+          '<td class="sb-comp"><span class="sb-exp">' + (isOpen ? '[-]' : '[+]') + '</span>' + esc(lgBadge(m.comp)) + '</td>' +
           '<td class="sb-st' + (live ? ' live' : '') + '">' + esc(stText) + '</td>' +
           '<td class="sb-tm sb-home">' + esc(trClub(m.home)) + '</td>' +
           '<td class="sb-sc' + (!hasScore ? ' vs' : '') + '">' + esc(scoreCell) + '</td>' +
           '<td class="sb-tm">' + esc(trClub(m.away)) + '</td>' +
           '<td class="sb-ht">' + esc(htText) + '</td>' +
           '<td><button class="sb-shr" type="button" data-sbshr="' + esc(shareLine) + '">[SHARE]</button></td>' +
-          '</tr>'
-        );
+          '</tr>';
+        if (!isOpen) return mainRow;
+        return mainRow + '<tr class="mc-row"><td colspan="7">' + renderMatchDrawer(m, isRes) + '</td></tr>';
       })
       .join('');
 
     $('wire').innerHTML =
       '<div class="sb-note">' +
-      '<span>' + esc(mode) + ' · ' + esc(S.lang === 'ti' ? 'ትግርኛ' : 'ENGLISH') + '</span>' +
+      '<span>' + esc(mode) + ' · ' + esc(S.lang === 'ti' ? 'ትግርኛ' : 'ENGLISH') + ' · TAP ROW FOR MATCH CENTER</span>' +
       '<span>SOURCE: <a href="' + FD_SITE + '" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a>' +
       (S.scoreboard.updatedAt ? ' · ' + esc(shortDate(S.scoreboard.updatedAt)) : '') +
       '</span>' +
@@ -479,6 +664,80 @@
       '<div class="sb-wrap"><table class="sb-tbl">' +
       '<thead><tr><th>COMP</th><th>' + (isRes ? 'STATUS' : 'TIME') + '</th><th class="sb-home">HOME</th><th class="sb-sc">' + (isRes ? 'SCORE' : 'KO') + '</th><th>AWAY</th><th class="sb-ht">' + (isRes ? 'HT' : 'ROUND') + '</th><th></th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function renderTables() {
+    $('lgBar').classList.add('hide');
+    if (S.tablesLoading && !S.tables) {
+      $('meta').textContent = 'LOADING TABLES...';
+      $('wire').innerHTML = '<div class="empty">LOADING LEAGUE TABLES...</div>';
+      return;
+    }
+    const lgMap = (S.tables && S.tables.leagues) || {};
+    const avail = LG_ORDER.filter((c) => Array.isArray(lgMap[c]) && lgMap[c].length > 0);
+    if (!avail.length) {
+      $('meta').textContent = 'TABLES';
+      $('wire').innerHTML = '<div class="empty">LEAGUE TABLES NOT SYNCED YET — RUN SYNC TO POPULATE</div>';
+      return;
+    }
+    if (!avail.includes(S.tblLeague)) S.tblLeague = avail[0];
+    const rows = lgMap[S.tblLeague] || [];
+    const totalTeams = rows.length;
+    const isUcl = S.tblLeague === 'CL';
+    const topCut = isUcl ? 8 : 4;
+    const relStart = isUcl ? 999 : totalTeams >= 20 ? 18 : Math.max(16, totalTeams - 2);
+    const lgLabel = lgBadge(S.tblLeague);
+
+    const subBar =
+      '<div class="pl-sub">' +
+      avail
+        .map(
+          (c) =>
+            '<button class="pl-tab' + (S.tblLeague === c ? ' on' : '') + '" data-tbllg="' + esc(c) + '" type="button">' +
+            esc(lgCode(c)) +
+            '</button>'
+        )
+        .join('') +
+      '</div>';
+
+    const shareSummary =
+      lgLabel + ' TOP 6:\n' +
+      rows
+        .slice(0, 6)
+        .map((r) => r.pos + '. ' + trClub(r.team) + ' — ' + r.pts + ' pts (GD ' + (r.gd > 0 ? '+' + r.gd : r.gd) + ')')
+        .join('\n');
+
+    const bodyHtml = rows
+      .map((r) => {
+        const zCls = r.pos <= topCut ? ' tbl-top4' : r.pos >= relStart ? ' tbl-rel' : '';
+        const gdStr = r.gd > 0 ? '+' + r.gd : String(r.gd);
+        return (
+          '<tr>' +
+          '<td class="sb-st' + zCls + '">' + r.pos + '</td>' +
+          '<td class="sb-tm">' + esc(trClub(r.team)) + '</td>' +
+          '<td class="pl-num sb-st">' + r.p + '</td>' +
+          '<td class="pl-num">' + r.w + '</td>' +
+          '<td class="pl-num sb-st">' + r.d + '</td>' +
+          '<td class="pl-num sb-st">' + r.l + '</td>' +
+          '<td class="pl-num">' + esc(gdStr) + '</td>' +
+          '<td class="pl-num pl-hi">' + r.pts + '</td>' +
+          '<td>' + renderFormChips(r.form) + '</td>' +
+          '</tr>'
+        );
+      })
+      .join('');
+
+    $('meta').textContent = rows.length + ' CLUBS · ' + lgCode(S.tblLeague);
+    $('wire').innerHTML =
+      subBar +
+      '<div class="sb-wrap"><table class="sb-tbl">' +
+      '<thead><tr><th>#</th><th>CLUB</th><th class="pl-num">P</th><th class="pl-num">W</th><th class="pl-num">D</th><th class="pl-num">L</th><th class="pl-num">GD</th><th class="pl-num">PTS</th><th>FORM</th></tr></thead>' +
+      '<tbody>' + bodyHtml + '</tbody></table></div>' +
+      '<div class="pl-foot">' +
+      '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE]</button>' +
+      '<span>SOURCE: <a href="' + FD_SITE + '" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a>' +
+      (S.tables.updatedAt ? ' · ' + esc(shortDate(S.tables.updatedAt)) : '') +
+      '</span></div>';
   }
 
   function hasGeez(str) {
@@ -877,7 +1136,9 @@
   function render() {
     syncLiveBadge();
     renderGlossary();
-    if (S.filter === 'PL_STATS') {
+    if (S.filter === 'TABLES') {
+      renderTables();
+    } else if (S.filter === 'PL_STATS') {
       renderPlStats();
     } else if (S.filter === 'RESULTS' || S.filter === 'FIXTURES') {
       renderScoreboard(S.filter);
@@ -967,6 +1228,38 @@
     btn.disabled = false;
   }
 
+  async function loadTables(bypass) {
+    if (S.tablesLoading) return;
+    try {
+      const raw = localStorage.getItem(TABLES_CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached && cached.tables) {
+          S.tables = cached.tables;
+          if (S.filter === 'TABLES' || S.filter === 'FIXTURES' || S.filter === 'RESULTS') render();
+          if (!bypass && Date.now() - cached.ts < FPL_CACHE_TTL) return;
+        }
+      }
+    } catch (_) {}
+
+    S.tablesLoading = true;
+    if (S.filter === 'TABLES' && !S.tables) renderTables();
+    try {
+      const doc = await fetchJson(TABLES_API, 12000);
+      const parsed = decodeTables(doc);
+      if (parsed) {
+        S.tables = parsed;
+        try {
+          localStorage.setItem(TABLES_CACHE_KEY, JSON.stringify({ ts: Date.now(), tables: S.tables }));
+        } catch (_) {}
+      }
+    } catch (_) {
+    } finally {
+      S.tablesLoading = false;
+      if (S.filter === 'TABLES' || S.filter === 'FIXTURES' || S.filter === 'RESULTS') render();
+    }
+  }
+
   async function loadFpl(bypass) {
     try {
       const raw = localStorage.getItem(FPL_CACHE_KEY);
@@ -1015,6 +1308,7 @@
     });
   }
   $('btnRef').addEventListener('click', () => {
+    if (S.filter === 'TABLES') loadTables(true);
     if (S.filter === 'PL_STATS') loadFpl(true);
     loadAll(true);
   });
@@ -1028,7 +1322,9 @@
   document.querySelectorAll('.flt').forEach((b) => {
     b.addEventListener('click', () => {
       S.filter = b.dataset.f;
+      S.openMatch = '';
       document.querySelectorAll('.flt').forEach((x) => x.classList.toggle('on', x === b));
+      if (S.filter === 'TABLES') loadTables(false);
       if (S.filter === 'PL_STATS') loadFpl(false);
       render();
     });
@@ -1042,6 +1338,12 @@
   });
 
   $('wire').addEventListener('click', (e) => {
+    const tblLg = e.target.closest('[data-tbllg]');
+    if (tblLg) {
+      S.tblLeague = tblLg.dataset.tbllg;
+      renderTables();
+      return;
+    }
     const plTab = e.target.closest('[data-pltab]');
     if (plTab) {
       S.plTab = plTab.dataset.pltab;
@@ -1057,6 +1359,14 @@
     const sbShr = e.target.closest('[data-sbshr]');
     if (sbShr) {
       shareText(sbShr.dataset.sbshr, sbShr);
+      return;
+    }
+    const mRow = e.target.closest('[data-mkey]');
+    if (mRow) {
+      const k = mRow.dataset.mkey;
+      S.openMatch = S.openMatch === k ? '' : k;
+      if (S.openMatch && !S.tables) loadTables(false);
+      renderScoreboard(S.filter);
       return;
     }
     const shr = e.target.closest('[data-shr]');
@@ -1084,6 +1394,11 @@
     if (S.glossOpen) {
       S.glossOpen = false;
       renderGlossary();
+      return true;
+    }
+    if (S.openMatch) {
+      S.openMatch = '';
+      render();
       return true;
     }
     if (S.filter !== 'ALL') {

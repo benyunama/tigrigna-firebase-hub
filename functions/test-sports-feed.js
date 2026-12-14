@@ -35,6 +35,8 @@ const {
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
   syncScoreboardSnapshot,
+  buildCompactTablesSnapshot,
+  syncLeagueTablesSnapshot,
   FPL_BUCKET_LIMIT,
   buildFplSnapshotFromBootstrap,
   fetchFplSnapshot,
@@ -69,6 +71,9 @@ const {
   formatCleanInjurySentence,
   parseClubEloCsv,
   parseUnderstatLeagueJson,
+  extractEspnRosterLineup,
+  buildEspnMatchDetail,
+  attachEspnDetailsToScoreboard,
   fetchEspnPlUcl,
   fetchClubEloRatings,
   fetchBigBallsData,
@@ -1280,7 +1285,101 @@ async function main() {
   assert.equal(strictRejectVenue.hardGateFailed, true, 'Formula story with persistent phantom stadium must hard-fail');
   assert.ok(venueAttempts >= 3, 'Must retry once before hard-rejecting');
 
-  console.log('ALL LEON FOOTBALL single-block, editorial-filter & PL/UCL multi-source unit checks PASSED (9/9).');
+  // 10. Interactive Match Center: ESPN formation/XI extraction, scoreboard detail attach & compact tables doc
+  const parsedLineups = extractEspnRosterLineup(
+    [
+      {
+        homeAway: 'home',
+        formation: '4-3-3',
+        team: { id: '359', displayName: 'Arsenal' },
+        roster: [
+          { starter: true, formationPlace: '9', athlete: { displayName: 'Kai Havertz', lastName: 'Havertz' } },
+          { starter: true, formationPlace: '1', athlete: { displayName: 'David Raya', lastName: 'Raya' } },
+          { starter: false, formationPlace: null, athlete: { displayName: 'Bench Sub', lastName: 'Sub' } },
+        ],
+      },
+      {
+        homeAway: 'away',
+        formation: '4-2-3-1',
+        team: { id: '349', displayName: 'AFC Bournemouth' },
+        roster: [
+          { starter: true, formationPlace: '1', athlete: { displayName: 'Djordje Petrovic', lastName: 'Petrovic' } },
+          { starter: true, formationPlace: '4', athlete: { displayName: 'Lewis Cook', lastName: 'Cook' } },
+        ],
+      },
+    ],
+    { homeId: '359', homeKey: 'arsenal', awayId: '349', awayKey: 'bournemouth' }
+  );
+  assert.equal(parsedLineups.home.formation, '4-3-3');
+  assert.deepEqual(parsedLineups.home.startingXI, ['Raya', 'Havertz'], 'Starters must sort by formationPlace and exclude subs');
+  assert.equal(parsedLineups.away.formation, '4-2-3-1');
+  assert.deepEqual(parsedLineups.away.startingXI, ['Petrovic', 'Cook']);
+
+  const detailObj = buildEspnMatchDetail(
+    { possessionPct: 53.9, totalShots: 13, shotsOnTarget: 8, wonCorners: 5, saves: 2 },
+    { possessionPct: 46.1, totalShots: 18, shotsOnTarget: 3, wonCorners: 6, saves: 4 },
+    parsedLineups
+  );
+  assert.deepEqual(detailObj, {
+    hp: 54, ap: 46, hs: 13, as: 18, hot: 8, aot: 3, hc: 5, ac: 6, hsv: 2, asv: 4,
+    hForm: '4-3-3', aForm: '4-2-3-1', hXI: ['Raya', 'Havertz'], aXI: ['Petrovic', 'Cook'],
+  });
+
+  const enrichedSb = attachEspnDetailsToScoreboard(
+    [
+      { id: 1, comp: 'PL', utcDate: '2026-12-13T14:00:00Z', home: 'Arsenal', away: 'Bournemouth', homeScore: 2, awayScore: 0 },
+      { id: 2, comp: 'SA', utcDate: '2026-12-13T17:00:00Z', home: 'Inter', away: 'Milan', homeScore: 1, awayScore: 1 },
+    ],
+    [{ comp: 'PL', utcDate: '2026-12-13T14:00:00Z', home: 'Arsenal', away: 'AFC Bournemouth', homeKey: 'arsenal', awayKey: 'bournemouth', homeScore: 2, awayScore: 0, detail: detailObj }]
+  );
+  assert.deepEqual(enrichedSb[0].detail, detailObj, 'Matching finished PL game must attach ESPN detail');
+  assert.equal(enrichedSb[1].detail, undefined, 'Non-matching Serie A game must stay clean');
+
+  const compactTblSnap = buildCompactTablesSnapshot(
+    {
+      PL: {
+        table: [
+          { position: 1, team: 'Arsenal', tla: 'ARS', playedGames: 15, won: 10, draw: 4, lost: 1, goalDifference: 13, points: 34, form: 'W,W,D,W,W' },
+          { position: 2, team: 'Man City', tla: 'MCI', playedGames: 15, won: 9, draw: 1, lost: 5, goalDifference: 10, points: 28, form: 'W,L,W,W,D' },
+        ],
+      },
+    },
+    testNow
+  );
+  assert.deepEqual(compactTblSnap.leagues.PL[0], {
+    pos: 1, team: 'Arsenal', tla: 'ARS', p: 15, w: 10, d: 4, l: 1, gd: 13, pts: 34, form: 'WWDWW',
+  });
+
+  const tblDb = createMockDb();
+  let tblFetchCount = 0;
+  const tblSyncRes = await syncLeagueTablesSnapshot({
+    db: tblDb,
+    apiKey: 'fd-tok',
+    prefetchedStandings: { PL: { table: [{ position: 1, team: 'Arsenal', tla: 'ARS', playedGames: 15, won: 10, draw: 4, lost: 1, goalDifference: 13, points: 34, form: 'W,W,D,W,W' }] } },
+    leagues: [{ code: 'PL', tag: 'PL', name: 'Premier League' }, { code: 'PD', tag: 'LIGA', name: 'La Liga' }],
+    now: testNow,
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      tblFetchCount++;
+      assert.ok(String(url).includes('/competitions/PD/standings'), 'Must skip already-prefetched PL and only fetch PD');
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([['x-requests-available-minute', '8']]),
+        json: async () => ({
+          standings: [{ type: 'TOTAL', table: [{ position: 1, team: { shortName: 'Real Madrid', tla: 'RMA' }, playedGames: 16, won: 12, draw: 3, lost: 1, goalDifference: 21, points: 39, form: 'W,W,W,D,W' }] }],
+        }),
+      };
+    },
+    logger: silentLog,
+  });
+  assert.equal(tblSyncRes.ok, true);
+  assert.equal(tblSyncRes.written, true);
+  assert.equal(tblFetchCount, 1);
+  assert.equal(tblSyncRes.leaguesCount, 2);
+  assert.equal(tblDb.scoreboardStore.get('tables').leagues.PD[0].form, 'WWWDW');
+
+  console.log('ALL LEON FOOTBALL single-block, PL/UCL & Match Center unit checks PASSED (10/10).');
 }
 
 main().catch((err) => {

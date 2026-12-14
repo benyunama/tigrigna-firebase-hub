@@ -44,6 +44,7 @@ const {
   MAX_PL_UCL_FORMULA_STORIES,
   validateLlmSafeEnglish,
   buildFormulaChangeHashId,
+  attachEspnDetailsToScoreboard,
   fetchAllPlUclSources,
   buildPlUclFormulaStories,
 } = require('./pl-ucl-data-sources');
@@ -74,6 +75,15 @@ const FOOTBALL_DATA_COMPETITIONS = [
 
 const STANDINGS_LEAGUES = [
   { code: 'PL', tag: 'PL', name: 'Premier League' },
+  { code: 'PD', tag: 'LIGA', name: 'La Liga' },
+  { code: 'SA', tag: 'SERA', name: 'Serie A' },
+  { code: 'BL1', tag: 'BL1', name: 'Bundesliga' },
+  { code: 'FL1', tag: 'L1', name: 'Ligue 1' },
+];
+
+const TABLE_LEAGUES = [
+  { code: 'PL', tag: 'PL', name: 'Premier League' },
+  { code: 'CL', tag: 'UCL', name: 'Champions League' },
   { code: 'PD', tag: 'LIGA', name: 'La Liga' },
   { code: 'SA', tag: 'SERA', name: 'Serie A' },
   { code: 'BL1', tag: 'BL1', name: 'Bundesliga' },
@@ -1024,6 +1034,7 @@ async function syncScoreboardSnapshot({
   db,
   TimestampClass,
   apiKey,
+  espnMatches = [],
   now = new Date(),
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
@@ -1042,13 +1053,16 @@ async function syncScoreboardSnapshot({
     };
   }
 
+  const enrichedResults = attachEspnDetailsToScoreboard(res.snapshot.results, espnMatches);
+  const enrichedSnapshot = { ...res.snapshot, results: enrichedResults };
+
   const payload = {
-    updatedAt: TimestampClass ? TimestampClass.fromDate(now) : res.snapshot.updatedAt,
+    updatedAt: TimestampClass ? TimestampClass.fromDate(now) : enrichedSnapshot.updatedAt,
     sourceUrl: FOOTBALL_DATA_SITE_URL,
-    results: res.snapshot.results,
-    fixtures: res.snapshot.fixtures,
+    results: enrichedResults,
+    fixtures: enrichedSnapshot.fixtures,
   };
-  const bytes = Buffer.byteLength(JSON.stringify(res.snapshot), 'utf8');
+  const bytes = Buffer.byteLength(JSON.stringify(enrichedSnapshot), 'utf8');
 
   if (db) {
     await db.collection('apps').doc('sports').collection('scoreboard').doc('latest').set(payload);
@@ -1057,13 +1071,123 @@ async function syncScoreboardSnapshot({
   return {
     ok: true,
     written: Boolean(db),
-    resultsCount: res.snapshot.results.length,
-    fixturesCount: res.snapshot.fixtures.length,
+    resultsCount: enrichedResults.length,
+    fixturesCount: enrichedSnapshot.fixtures.length,
+    detailAttached: enrichedResults.filter((r) => Boolean(r.detail)).length,
     bytes,
     errors: res.errors,
-    snapshot: res.snapshot,
+    snapshot: enrichedSnapshot,
     rawResults: res.rawResults || [],
     rawFixtures: res.rawFixtures || [],
+  };
+}
+
+function compactFormString(rawForm) {
+  return String(rawForm || '')
+    .toUpperCase()
+    .replace(/[^WDL]/g, '')
+    .slice(-5);
+}
+
+/**
+ * Builds one ultra-compact Firestore doc (`apps/sports/scoreboard/tables`, $0 GPU)
+ * storing TOTAL standings for covered European leagues (`PL`, `CL`, `PD`, `SA`, `BL1`, `FL1`).
+ */
+function buildCompactTablesSnapshot(standingsByLeague = {}, now = new Date()) {
+  const leagues = {};
+  for (const lg of TABLE_LEAGUES) {
+    const entry = standingsByLeague[lg.code];
+    const rows = Array.isArray(entry?.table) ? entry.table : Array.isArray(entry?.total) ? entry.total : [];
+    if (rows.length === 0) continue;
+    leagues[lg.code] = rows.map((r) => ({
+      pos: Number(r.position) || 0,
+      team: String(r.team || '').trim(),
+      tla: String(r.tla || '').trim().toUpperCase().slice(0, 4) || String(r.team || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 3),
+      p: Number(r.playedGames) || 0,
+      w: Number(r.won) || 0,
+      d: Number(r.draw) || 0,
+      l: Number(r.lost) || 0,
+      gd: Number(r.goalDifference) || 0,
+      pts: Number(r.points) || 0,
+      form: compactFormString(r.form),
+    }));
+  }
+  return {
+    updatedAt: now.toISOString(),
+    sourceUrl: FOOTBALL_DATA_SITE_URL,
+    leagues,
+  };
+}
+
+/**
+ * Syncs `apps/sports/scoreboard/tables` ($0 GPU), reusing any `prefetchedStandings`
+ * (e.g. PL/CL already fetched by the PL+UCL engine) to stay comfortably within 10 req/min.
+ */
+async function syncLeagueTablesSnapshot({
+  db,
+  TimestampClass,
+  apiKey = '',
+  prefetchedStandings = {},
+  leagues = TABLE_LEAGUES,
+  now = new Date(),
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+  timeoutMs = FOOTBALL_DATA_TIMEOUT_MS,
+  logger = console,
+} = {}) {
+  const merged = {};
+  for (const [code, st] of Object.entries(prefetchedStandings || {})) {
+    const rows = Array.isArray(st?.table) ? st.table : Array.isArray(st?.total) ? st.total : [];
+    if (rows.length > 0) merged[code] = { code, table: rows };
+  }
+
+  const missing = leagues.filter((lg) => !merged[lg.code]);
+  const errors = [];
+  let requestsMade = 0;
+
+  if (String(apiKey || '').trim() && missing.length > 0) {
+    const fetched = await fetchLeagueStandings({
+      apiKey,
+      leagues: missing,
+      fetchImpl,
+      sleepImpl,
+      timeoutMs,
+      logger,
+    });
+    requestsMade = fetched.requestsMade || 0;
+    if (Array.isArray(fetched.errors)) errors.push(...fetched.errors);
+    for (const [code, st] of Object.entries(fetched.standingsByLeague || {})) {
+      if (st?.table?.length > 0) merged[code] = st;
+    }
+  }
+
+  const snapshot = buildCompactTablesSnapshot(merged, now);
+  const leagueCodes = Object.keys(snapshot.leagues);
+  if (leagueCodes.length === 0) {
+    return { ok: false, written: false, leaguesCount: 0, rowsCount: 0, bytes: 0, requestsMade, errors, snapshot: null };
+  }
+
+  const rowsCount = leagueCodes.reduce((sum, c) => sum + snapshot.leagues[c].length, 0);
+  const bytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+  const payload = {
+    updatedAt: TimestampClass ? TimestampClass.fromDate(now) : snapshot.updatedAt,
+    sourceUrl: FOOTBALL_DATA_SITE_URL,
+    leagues: snapshot.leagues,
+  };
+
+  if (db) {
+    await db.collection('apps').doc('sports').collection('scoreboard').doc('tables').set(payload);
+  }
+
+  return {
+    ok: true,
+    written: Boolean(db),
+    leaguesCount: leagueCodes.length,
+    rowsCount,
+    bytes,
+    requestsMade,
+    errors,
+    snapshot,
   };
 }
 
@@ -1438,6 +1562,7 @@ async function fetchLeagueStandings({
           position: Number(row?.position) || 0,
           teamId: Number(row?.team?.id) || 0,
           team: String(row?.team?.shortName || row?.team?.name || '').trim(),
+          tla: String(row?.team?.tla || '').trim().toUpperCase().slice(0, 4),
           playedGames: Number(row?.playedGames) || 0,
           won: Number(row?.won) || 0,
           draw: Number(row?.draw) || 0,
@@ -2516,15 +2641,15 @@ async function runSportsFeedSync({
   const feedErrors = [];
   const fdApiKey = String(env.FOOTBALL_DATA_API_KEY || '').trim();
 
-  // 1. $0 GPU Results & Fixtures Scoreboard Snapshot (2 fast API calls — no 60s rate-limit sleep!)
-  let scoreboardSummary = { written: false, resultsCount: 0, fixturesCount: 0, bytes: 0 };
+  // 1. $0 GPU Results & Fixtures Scoreboard Snapshot (2 fast API calls)
+  let scoreboardSummary = { written: false, resultsCount: 0, fixturesCount: 0, detailAttached: 0, bytes: 0 };
+  let tablesSummary = { written: false, leaguesCount: 0, rowsCount: 0, bytes: 0 };
   let matchFetched = 0;
   let sbRawResults = [];
   let sbRawFixtures = [];
+  let sbSnapshot = null;
   if (fdApiKey) {
-    const sbRes = await syncScoreboardSnapshot({
-      db,
-      TimestampClass,
+    const sbRes = await fetchScoreboardSnapshot({
       apiKey: fdApiKey,
       now,
       fetchImpl,
@@ -2533,12 +2658,7 @@ async function runSportsFeedSync({
     });
     sbRawResults = sbRes.rawResults || [];
     sbRawFixtures = sbRes.rawFixtures || [];
-    scoreboardSummary = {
-      written: sbRes.written,
-      resultsCount: sbRes.resultsCount,
-      fixturesCount: sbRes.fixturesCount,
-      bytes: sbRes.bytes,
-    };
+    sbSnapshot = sbRes.ok ? sbRes.snapshot : null;
     if (Array.isArray(sbRes.errors) && sbRes.errors.length > 0) {
       feedErrors.push(...sbRes.errors);
     }
@@ -2556,6 +2676,62 @@ async function runSportsFeedSync({
     logger,
   });
   plUclSourceStatus = plUclRes.sourceStatus || [];
+
+  // Enrich scoreboard/latest finished matches with ESPN comparison stats & formation lineups, then persist
+  if (sbSnapshot) {
+    const espnMatches = plUclRes.sources?.espn?.data?.matches || [];
+    const enrichedResults = attachEspnDetailsToScoreboard(sbSnapshot.results, espnMatches);
+    const enrichedSnap = { ...sbSnapshot, results: enrichedResults };
+    const sbBytes = Buffer.byteLength(JSON.stringify(enrichedSnap), 'utf8');
+    if (db) {
+      await db.collection('apps').doc('sports').collection('scoreboard').doc('latest').set({
+        updatedAt: TimestampClass ? TimestampClass.fromDate(now) : enrichedSnap.updatedAt,
+        sourceUrl: FOOTBALL_DATA_SITE_URL,
+        results: enrichedResults,
+        fixtures: enrichedSnap.fixtures,
+      });
+    }
+    scoreboardSummary = {
+      written: Boolean(db),
+      resultsCount: enrichedResults.length,
+      fixturesCount: enrichedSnap.fixtures.length,
+      detailAttached: enrichedResults.filter((r) => Boolean(r.detail)).length,
+      bytes: sbBytes,
+    };
+  }
+
+  // Sync compact league tables (`apps/sports/scoreboard/tables`, $0 GPU) reusing PL/CL standings
+  const prefetchedTables = {};
+  const fdPlUclSt = plUclRes.sources?.footballData?.data?.standings || {};
+  for (const code of ['PL', 'CL']) {
+    if (fdPlUclSt[code]?.total?.length > 0) {
+      prefetchedTables[code] = { code, table: fdPlUclSt[code].total };
+    } else if (plUclRes.sources?.fotMob?.data?.[code]?.total?.length > 0) {
+      prefetchedTables[code] = { code, table: plUclRes.sources.fotMob.data[code].total };
+    }
+  }
+  if (fdApiKey || Object.keys(prefetchedTables).length > 0) {
+    const tblRes = await syncLeagueTablesSnapshot({
+      db,
+      TimestampClass,
+      apiKey: fdApiKey,
+      prefetchedStandings: prefetchedTables,
+      now,
+      fetchImpl,
+      sleepImpl,
+      logger,
+    });
+    tablesSummary = {
+      written: tblRes.written,
+      leaguesCount: tblRes.leaguesCount,
+      rowsCount: tblRes.rowsCount,
+      bytes: tblRes.bytes,
+    };
+    if (Array.isArray(tblRes.errors) && tblRes.errors.length > 0) {
+      feedErrors.push(...tblRes.errors);
+    }
+  }
+
   const plUclStories = buildPlUclFormulaStories({
     sources: plUclRes.sources,
     maxStories: MAX_PL_UCL_FORMULA_STORIES,
@@ -2771,6 +2947,7 @@ async function runSportsFeedSync({
     ok: true,
     feedsLoaded: activeFeeds.length,
     scoreboard: scoreboardSummary,
+    tables: tablesSummary,
     plUclSources: plUclSourceStatus,
     plUclFormulaCount,
     fetched: allFetched.length,
@@ -2839,6 +3016,7 @@ module.exports = {
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
   STANDINGS_LEAGUES,
+  TABLE_LEAGUES,
   DEFAULT_FOOTBALL_FEEDS,
   SPORTS_RSS_FEEDS: DEFAULT_FOOTBALL_FEEDS,
   FOOTBALL_TI_GLOSSARY,
@@ -2868,6 +3046,8 @@ module.exports = {
   normalizeScoreboardMatch,
   fetchScoreboardSnapshot,
   syncScoreboardSnapshot,
+  buildCompactTablesSnapshot,
+  syncLeagueTablesSnapshot,
   buildFplSnapshotFromBootstrap,
   fetchFplSnapshot,
   syncFplSnapshot,

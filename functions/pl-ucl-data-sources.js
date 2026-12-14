@@ -425,6 +425,7 @@ function normalizeFdTableRows(rawRows) {
       position: Number(row?.position) || 0,
       teamId: Number(row?.team?.id) || 0,
       team: cleanDisplayClubName(row?.team?.shortName || row?.team?.name || ''),
+      tla: String(row?.team?.tla || '').trim().toUpperCase().slice(0, 4),
       teamKey: normalizeClubKey(row?.team?.shortName || row?.team?.name || ''),
       playedGames: Number(row?.playedGames) || 0,
       won: Number(row?.won) || 0,
@@ -771,11 +772,106 @@ function extractEspnTeamStats(statsArr) {
   };
 }
 
+function extractEspnRosterLineup(rostersArr, { homeId, homeKey, awayId, awayKey } = {}) {
+  const empty = { formation: '', startingXI: [] };
+  const out = { home: { ...empty, startingXI: [] }, away: { ...empty, startingXI: [] } };
+  if (!Array.isArray(rostersArr)) return out;
+
+  const pickLastName = (entry) => {
+    const ath = entry?.athlete || {};
+    const last = String(ath.lastName || '').trim();
+    if (last) return last;
+    const disp = String(ath.displayName || ath.shortName || '').trim();
+    if (!disp) return '';
+    const parts = disp.split(/\s+/);
+    return parts[parts.length - 1] || disp;
+  };
+
+  for (const rt of rostersArr) {
+    const rtId = rt?.team?.id;
+    const rtKey = normalizeClubKey(rt?.team?.displayName || rt?.team?.shortDisplayName || '');
+    const ha = String(rt?.homeAway || '').toLowerCase();
+    const target =
+      ha === 'home' || (homeId && rtId === homeId) || (homeKey && rtKey === homeKey)
+        ? 'home'
+        : ha === 'away' || (awayId && rtId === awayId) || (awayKey && rtKey === awayKey)
+          ? 'away'
+          : null;
+    if (!target) continue;
+
+    const formation = String(rt?.formation || '').trim();
+    const starters = (Array.isArray(rt?.roster) ? rt.roster : [])
+      .filter((p) => p && p.starter === true)
+      .sort((a, b) => (Number(a?.formationPlace) || 99) - (Number(b?.formationPlace) || 99))
+      .map(pickLastName)
+      .filter(Boolean)
+      .slice(0, 11);
+
+    out[target] = { formation, startingXI: starters };
+  }
+  return out;
+}
+
+function buildEspnMatchDetail(homeStats, awayStats, lineups) {
+  if (!homeStats || !awayStats) return null;
+  if (homeStats.possessionPct === null || awayStats.possessionPct === null) return null;
+  const hp = Math.round(homeStats.possessionPct);
+  const ap = Math.abs(homeStats.possessionPct + awayStats.possessionPct - 100) <= 1.5 ? 100 - hp : Math.round(awayStats.possessionPct);
+  return {
+    hp,
+    ap,
+    hs: homeStats.totalShots ?? 0,
+    as: awayStats.totalShots ?? 0,
+    hot: homeStats.shotsOnTarget ?? 0,
+    aot: awayStats.shotsOnTarget ?? 0,
+    hc: homeStats.wonCorners ?? 0,
+    ac: awayStats.wonCorners ?? 0,
+    hsv: homeStats.saves ?? 0,
+    asv: awayStats.saves ?? 0,
+    hForm: lineups?.home?.formation || '',
+    aForm: lineups?.away?.formation || '',
+    hXI: Array.isArray(lineups?.home?.startingXI) ? lineups.home.startingXI.slice(0, 11) : [],
+    aXI: Array.isArray(lineups?.away?.startingXI) ? lineups.away.startingXI.slice(0, 11) : [],
+  };
+}
+
+/**
+ * Enriches finished matches in `apps/sports/scoreboard/latest` (`results[]`) with compact
+ * ESPN box-score comparison stats & formation starting XIs where clubs/competition match.
+ */
+function attachEspnDetailsToScoreboard(results = [], espnMatches = []) {
+  if (!Array.isArray(results) || results.length === 0) return [];
+  const withDetail = (Array.isArray(espnMatches) ? espnMatches : []).filter((m) => m && m.detail);
+  if (withDetail.length === 0) return results;
+
+  return results.map((r) => {
+    if (!r || r.detail) return r;
+    const comp = String(r.comp || '').toUpperCase();
+    if (comp !== 'PL' && comp !== 'CL') return r;
+    const hKey = normalizeClubKey(r.home);
+    const aKey = normalizeClubKey(r.away);
+    const rMs = new Date(r.utcDate || 0).getTime();
+
+    const matched = withDetail.find((em) => {
+      if (String(em.comp || '').toUpperCase() !== comp) return false;
+      if ((em.homeKey || normalizeClubKey(em.home)) !== hKey) return false;
+      if ((em.awayKey || normalizeClubKey(em.away)) !== aKey) return false;
+      const eMs = new Date(em.utcDate || 0).getTime();
+      if (Number.isFinite(rMs) && Number.isFinite(eMs) && rMs > 0 && eMs > 0) {
+        if (Math.abs(rMs - eMs) <= 48 * 3600000) return true;
+      }
+      return r.homeScore === em.homeScore && r.awayScore === em.awayScore;
+    });
+
+    return matched ? { ...r, detail: matched.detail } : r;
+  });
+}
+
 async function fetchEspnPlUcl({
   now = new Date(),
   fetchImpl = fetch,
   timeoutMs = DEFAULT_ADAPTER_TIMEOUT_MS,
-  maxSummariesPerComp = 4,
+  maxSummariesPerComp = 6,
   logger = console,
 } = {}) {
   const leagues = [
@@ -820,6 +916,7 @@ async function fetchEspnPlUcl({
 
               let homeStats = null;
               let awayStats = null;
+              let lineups = null;
               try {
                 const sumRes = await fetchWithTimeout(
                   `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/summary?event=${encodeURIComponent(ev.id)}`,
@@ -839,11 +936,18 @@ async function fetchEspnPlUcl({
                       awayStats = extracted;
                     }
                   }
+                  lineups = extractEspnRosterLineup(sumJson?.rosters, {
+                    homeId: homeC?.team?.id,
+                    homeKey,
+                    awayId: awayC?.team?.id,
+                    awayKey,
+                  });
                 }
               } catch (sumErr) {
                 warnings.push(`ESPN summary ${ev.id}: ${sumErr?.message || String(sumErr)}`);
               }
 
+              const detail = buildEspnMatchDetail(homeStats, awayStats, lineups);
               matches.push({
                 id: String(ev.id),
                 comp: lg.comp,
@@ -856,6 +960,8 @@ async function fetchEspnPlUcl({
                 homeScore,
                 awayScore,
                 stats: homeStats && awayStats ? { home: homeStats, away: awayStats } : null,
+                ...(lineups ? { lineups } : {}),
+                ...(detail ? { detail } : {}),
               });
             })
           );
@@ -2088,6 +2194,9 @@ module.exports = {
   parseClubEloCsv,
   parseUnderstatLeagueJson,
   parseFotMobNextData,
+  extractEspnRosterLineup,
+  buildEspnMatchDetail,
+  attachEspnDetailsToScoreboard,
   fetchFootballDataPlUcl,
   fetchFplPlData,
   fetchEspnPlUcl,
