@@ -44,6 +44,7 @@ const {
 const MAX_NEW_ARTICLES_PER_RUN = 25;
 const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
 const MAX_NEWS_PER_SOURCE_PER_RUN = 3;
+const MAX_FORMULA_STORIES_PER_RUN = 7;
 const MAX_RSS_AGE_HOURS = 72;
 const MAX_SNIPPET_CHARS = 450;
 const MAX_BRIEF_CHARS = 400;
@@ -58,6 +59,14 @@ const FOOTBALL_DATA_COMPETITIONS = [
   { code: 'PD', tag: 'LIGA', name: 'La Liga', url: FOOTBALL_DATA_SITE_URL },
   { code: 'SA', tag: 'SERA', name: 'Serie A', url: FOOTBALL_DATA_SITE_URL },
   { code: 'BL1', tag: 'BL1', name: 'Bundesliga', url: FOOTBALL_DATA_SITE_URL },
+];
+
+const STANDINGS_LEAGUES = [
+  { code: 'PL', tag: 'PL', name: 'Premier League' },
+  { code: 'PD', tag: 'LIGA', name: 'La Liga' },
+  { code: 'SA', tag: 'SERA', name: 'Serie A' },
+  { code: 'BL1', tag: 'BL1', name: 'Bundesliga' },
+  { code: 'FL1', tag: 'L1', name: 'Ligue 1' },
 ];
 
 const DEFAULT_FOOTBALL_FEEDS = [
@@ -211,10 +220,10 @@ const FOOTBALL_TI_GLOSSARY = Object.freeze({
 });
 
 const MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT =
-  'You are a formal Eritrean Tigrigna football journalist. Translate the provided football match sentence accurately into natural Eritrean Tigrigna. Preserve every team name, competition name, score, minute, and date exactly. NEVER invent stadium names, venues, scorers, managers, or any facts not explicitly present in the English input. Output only the Tigrigna translation.';
+  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football match or standings sentence accurately into natural Eritrean Tigrigna. Preserve every team name, competition name, position, points total, score, minute, and date exactly. NEVER invent stadium names, venues, scorers, managers, or any facts not explicitly present in the English input. Output strictly natural Eritrean Tigrigna only: NEVER append English explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 const NEWS_TRANSLATOR_SYSTEM_PROMPT =
-  'You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output only the Tigrigna translation.';
+  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 // Exclude American Football (NFL), video channels, and podcasts when importing arbitrary OPML files
 const NON_SOCCER_OPML_RE =
@@ -268,9 +277,10 @@ function translateClubName(name, lang = 'ti') {
 }
 
 function normalizeAttributionUrl(rawUrl, isMatch = false) {
+  if (isMatch) return '';
   const s = String(rawUrl || '').trim();
-  if (isMatch || !s || /^football-data:\/\//i.test(s) || /^https?:\/\/api\.football-data\.org\b/i.test(s)) {
-    return FOOTBALL_DATA_SITE_URL;
+  if (!s || /^football-data:\/\//i.test(s) || /^https?:\/\/(?:api\.|www\.)?football-data\.org\b/i.test(s)) {
+    return '';
   }
   return s;
 }
@@ -305,7 +315,11 @@ function decodeXmlEntities(str) {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#39;|&apos;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&rdquo;|&ldquo;/gi, '"')
+    .replace(/&hellip;/gi, '…')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&ndash;|&mdash;/gi, '-')
     .replace(/&#(\d+);/g, (_, code) => {
       const n = Number(code);
       return Number.isFinite(n) ? String.fromCodePoint(n) : '';
@@ -421,6 +435,49 @@ function loadConfiguredFeeds(opmlPath = DEFAULT_OPML_PATH) {
   return [...DEFAULT_FOOTBALL_FEEDS];
 }
 
+const TRUNCATION_MARKER_RE = /\[(?:\u2026|\.{2,3}|\.\s*\.\s*\.)\s*\]|\u2026|\.{3,}|\.\s+\.\s+\./;
+
+/**
+ * Inspects decoded text for RSS truncation markers (`[…]`, `[...]`, `…`, `...`, `. . .`).
+ * - If a truncation marker appears mid-sentence with trailing text, flags `truncatedMidSentence: true`.
+ * - If a truncation marker appears at the end, trims back to the last complete sentence (`.`, `!`, `?`)
+ *   preceding the marker (or flags `truncatedMidSentence: true` if no complete sentence precedes it).
+ */
+function cleanTruncatedExcerpt(rawText) {
+  const text = decodeXmlEntities(String(rawText || '')).replace(/\s+/g, ' ').trim();
+  const match = text.match(TRUNCATION_MARKER_RE);
+  if (!match) {
+    return { text, hadTruncation: false, truncatedMidSentence: false };
+  }
+
+  const idx = match.index;
+  const after = text.slice(idx + match[0].length).replace(/^[.\s]+/, '').trim();
+  if (after.length > 0) {
+    return { text: '', hadTruncation: true, truncatedMidSentence: true };
+  }
+
+  const before = text.slice(0, idx).trim();
+  if (!before) {
+    return { text: '', hadTruncation: true, truncatedMidSentence: true };
+  }
+  if (/[.!?]["'”’»)]*$/.test(before)) {
+    return { text: before, hadTruncation: true, truncatedMidSentence: false };
+  }
+
+  // Trim back to the last complete sentence preceding the trailing truncation marker
+  const lastBound = Math.max(
+    before.lastIndexOf('. '),
+    before.lastIndexOf('! '),
+    before.lastIndexOf('? ')
+  );
+  if (lastBound >= 0) {
+    return { text: before.slice(0, lastBound + 1).trim(), hadTruncation: true, truncatedMidSentence: false };
+  }
+
+  // No complete sentence preceded the truncation marker (e.g. "Arsenal are interested in […]")
+  return { text: '', hadTruncation: true, truncatedMidSentence: true };
+}
+
 function stripHtmlToSnippet(rawHtml, maxChars = MAX_SNIPPET_CHARS) {
   let work = decodeXmlEntities(rawHtml)
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -441,14 +498,20 @@ function stripHtmlToSnippet(rawHtml, maxChars = MAX_SNIPPET_CHARS) {
   const collapsed = decodeXmlEntities(punctuated)
     .replace(/\s+/g, ' ')
     .replace(/\s+([.,!?;:])/g, '$1')
-    .replace(/([.!?])\s*\./g, '$1')
-    .replace(/\.{2,}/g, '.')
+    .replace(/([.!?])\s*\.(?!\s*\.)/g, '$1')
     .replace(/^\s*[.,;:]+\s*/, '')
     .trim();
 
-  if (collapsed.length <= maxChars) return collapsed;
+  // Handle RSS truncation markers ([…], [...], …, ..., . . .) BEFORE sentence capping
+  const trunc = cleanTruncatedExcerpt(collapsed);
+  if (trunc.truncatedMidSentence) {
+    return collapsed; // Preserve marker so isEditorialClickbaitOrFluff rejects with `truncated_excerpt`
+  }
+  const clean = trunc.text.replace(/\.{2,}/g, '.').trim();
 
-  const cut = collapsed.slice(0, maxChars);
+  if (clean.length <= maxChars) return clean;
+
+  const cut = clean.slice(0, maxChars);
   const lastSentenceEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
   if (lastSentenceEnd >= maxChars * 0.45) {
     return cut.slice(0, lastSentenceEnd + 1).trim();
@@ -558,12 +621,18 @@ const COLUMNIST_BYLINE_PIPE_RE = /\s\|\s*[A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2}\s*
  *   - thin stubs (< 100 chars OR < 15 words)
  */
 function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
-  const title = String(rawTitle || '').replace(/\s+/g, ' ').trim();
-  const snippet = String(rawSnippet || '').replace(/\s+/g, ' ').trim();
+  const title = decodeXmlEntities(String(rawTitle || '')).replace(/\s+/g, ' ').trim();
+  const rawDesc = decodeXmlEntities(String(rawSnippet || '')).replace(/\s+/g, ' ').trim();
+  const trunc = cleanTruncatedExcerpt(rawDesc);
+  if (trunc.truncatedMidSentence) {
+    return { reject: true, reason: 'truncated_excerpt' };
+  }
+  const snippet = trunc.text;
   const combined = `${title} ${snippet}`;
 
   if (!title) return { reject: true, reason: 'empty_title' };
   if (title.includes('?')) return { reject: true, reason: 'question_title' };
+  if (TRUNCATION_MARKER_RE.test(title)) return { reject: true, reason: 'truncated_excerpt' };
   if (QUOTE_TEASER_TITLE_RE.test(title)) return { reject: true, reason: 'quote_teaser' };
   if (BETTING_SPAM_RE.test(combined)) return { reject: true, reason: 'betting_spam' };
   if (PROMO_OR_MAGAZINE_RE.test(combined)) return { reject: true, reason: 'promo_or_magazine' };
@@ -584,7 +653,7 @@ function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
 
   const wordCount = snippet.split(/\s+/).filter(Boolean).length;
   if (snippet.length < MIN_RSS_BODY_CHARS || wordCount < MIN_RSS_BODY_WORDS) {
-    return { reject: true, reason: 'short_description' };
+    return { reject: true, reason: trunc.hadTruncation ? 'truncated_excerpt' : 'short_description' };
   }
 
   return { reject: false, reason: 'ok' };
@@ -1076,13 +1145,451 @@ function buildFootballDataBrief(match, competition) {
     type: 'MATCH',
     tag,
     src: compName,
-    url: FOOTBALL_DATA_SITE_URL,
+    url: '',
     publishedAt: validPubDate,
     enTitle,
     enBody,
     enSummary: enBody,
     summaryLines: finalLines,
   };
+}
+
+function ordinalEn(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return String(n);
+  const mod100 = v % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${v}th`;
+  const mod10 = v % 10;
+  if (mod10 === 1) return `${v}st`;
+  if (mod10 === 2) return `${v}nd`;
+  if (mod10 === 3) return `${v}rd`;
+  return `${v}th`;
+}
+
+function formatGoalDiff(gd) {
+  const n = Number(gd) || 0;
+  return n > 0 ? `+${n}` : String(n);
+}
+
+function formatDayAndDateUtc(utcIso) {
+  const d = new Date(String(utcIso || ''));
+  if (Number.isNaN(d.getTime())) return '';
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  return `${days[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTH_NAMES_EN[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/**
+ * Fetches `TOTAL` standings tables for top European leagues (`PL`, `PD`, `SA`, `BL1`, `FL1`)
+ * via `/v4/competitions/{code}/standings` honoring 10 req/min rate-limit headers.
+ */
+async function fetchLeagueStandings({
+  apiKey,
+  leagues = STANDINGS_LEAGUES,
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+  timeoutMs = FOOTBALL_DATA_TIMEOUT_MS,
+  logger = console,
+} = {}) {
+  const token = String(apiKey || '').trim();
+  if (!token) return { standingsByLeague: {}, errors: [], requestsMade: 0 };
+
+  const standingsByLeague = {};
+  const errors = [];
+  let requestsMade = 0;
+
+  for (const lg of leagues) {
+    try {
+      requestsMade++;
+      const json = await fetchFootballDataJson(
+        `https://api.football-data.org/v4/competitions/${encodeURIComponent(lg.code)}/standings`,
+        { apiKey: token, label: `standings:${lg.code}`, fetchImpl, sleepImpl, timeoutMs, logger }
+      );
+      const list = Array.isArray(json?.standings) ? json.standings : [];
+      const total = list.find((s) => String(s?.type || '').toUpperCase() === 'TOTAL') || list[0];
+      const table = (Array.isArray(total?.table) ? total.table : [])
+        .map((row) => ({
+          position: Number(row?.position) || 0,
+          teamId: Number(row?.team?.id) || 0,
+          team: String(row?.team?.shortName || row?.team?.name || '').trim(),
+          playedGames: Number(row?.playedGames) || 0,
+          won: Number(row?.won) || 0,
+          draw: Number(row?.draw) || 0,
+          lost: Number(row?.lost) || 0,
+          points: Number(row?.points) || 0,
+          goalsFor: Number(row?.goalsFor) || 0,
+          goalsAgainst: Number(row?.goalsAgainst) || 0,
+          goalDifference: Number(row?.goalDifference) || 0,
+          form: String(row?.form || '').trim(),
+        }))
+        .filter((r) => r.position > 0 && r.team);
+
+      if (table.length > 0) {
+        standingsByLeague[lg.code] = {
+          code: lg.code,
+          tag: lg.tag,
+          name: lg.name,
+          matchday: Number(json?.season?.currentMatchday) || table[0].playedGames || null,
+          table,
+        };
+      }
+    } catch (err) {
+      errors.push({ feed: `football-data:standings:${lg.code}`, error: err?.message || String(err) });
+      if (logger?.warn) {
+        logger.warn('football-data standings fetch warning', { comp: lg.code, error: err?.message || String(err) });
+      }
+    }
+  }
+
+  return { standingsByLeague, errors, requestsMade };
+}
+
+function detectFormStreak(formStr) {
+  const parts = String(formStr || '')
+    .toUpperCase()
+    .split(/[^WDL]+/)
+    .filter((c) => c === 'W' || c === 'D' || c === 'L');
+  if (parts.length < 4) return null;
+
+  const countFromStart = (ch) => {
+    let n = 0;
+    for (let i = 0; i < parts.length && parts[i] === ch; i++) n++;
+    return n;
+  };
+  const countFromEnd = (ch) => {
+    let n = 0;
+    for (let i = parts.length - 1; i >= 0 && parts[i] === ch; i--) n++;
+    return n;
+  };
+
+  const wRun = Math.max(countFromStart('W'), countFromEnd('W'));
+  if (wRun >= 4) return { kind: 'W', count: wRun };
+  const lRun = Math.max(countFromStart('L'), countFromEnd('L'));
+  if (lRun >= 4) return { kind: 'L', count: lRun };
+  return null;
+}
+
+/**
+ * Generates deterministic, fact-strict 2-3 sentence editorial football briefs directly from
+ * verified `football-data.org` standings, results, and fixtures (zero invented facts, `url: ''`):
+ *   1. `TITLE_RACE`: 1st vs 2nd points, gap, matches played, goal difference.
+ *   2. `BIG_FIXTURE`: Upcoming Top-6 vs Top-6 clash with positions, points, kickoff day/date.
+ *   3. `MATCH_HIGHLIGHT`: Recent >=3-goal win, >=5-goal thriller, or HT->FT comeback.
+ *   4. `FORM_STREAK`: Clubs on 4+ straight wins or 4+ straight losses from standings `form`.
+ *   5. `TABLE_BATTLE`: Tight <=2-pt gap around 4th/5th or the relegation line.
+ */
+function buildFormulaStories({
+  standingsByLeague = {},
+  rawResults = [],
+  rawFixtures = [],
+  maxStories = MAX_FORMULA_STORIES_PER_RUN,
+  now = new Date(),
+} = {}) {
+  const dayKey = now.toISOString().slice(0, 10);
+  const compMeta = {};
+  for (const lg of [...STANDINGS_LEAGUES, ...FOOTBALL_DATA_COMPETITIONS]) {
+    compMeta[lg.code] = { code: lg.code, tag: lg.tag, name: lg.name };
+  }
+
+  const buckets = {
+    BIG_FIXTURE: [],
+    MATCH_HIGHLIGHT: [],
+    TITLE_RACE: [],
+    FORM_STREAK: [],
+    TABLE_BATTLE: [],
+  };
+
+  // Helper to construct a formula story item (`url: ''` -> no outbound link)
+  const makeStory = ({ key, formula, tag, src, publishedAt, enTitle, lines, priority = 0 }) => {
+    const cleanLines = lines.filter(Boolean).slice(0, 3);
+    const enBody = cleanLines.join(' ');
+    return {
+      articleId: buildArticleId(`football-data-formula://${formula}/${key}`),
+      type: 'MATCH',
+      formula,
+      tag,
+      src,
+      url: '',
+      publishedAt: publishedAt instanceof Date && !Number.isNaN(publishedAt.getTime()) ? publishedAt : now,
+      enTitle,
+      enBody,
+      enSummary: enBody,
+      summaryLines: cleanLines,
+      _priority: priority,
+    };
+  };
+
+  // Build quick team lookup per league
+  const teamRowByLeague = {};
+  for (const [code, lg] of Object.entries(standingsByLeague)) {
+    const map = new Map();
+    for (const row of lg.table || []) {
+      if (row.teamId) map.set(`id:${row.teamId}`, row);
+      map.set(`name:${row.team.toLowerCase()}`, row);
+    }
+    teamRowByLeague[code] = map;
+  }
+
+  // 1. TITLE_RACE & 4. FORM_STREAK & 5. TABLE_BATTLE from standings
+  for (const [code, lg] of Object.entries(standingsByLeague)) {
+    const table = lg.table || [];
+    if (table.length < 6) continue;
+    const p1 = table[0];
+    const p2 = table[1];
+    const gap12 = p1.points - p2.points;
+
+    const titleLines =
+      gap12 === 0
+        ? [
+            `${p1.team} lead ${lg.name} on goal difference ahead of ${p2.team}, with both clubs on ${p1.points} points after ${p1.playedGames} matches.`,
+            `${p1.team} hold a goal difference of ${formatGoalDiff(p1.goalDifference)} compared to ${p2.team}'s ${formatGoalDiff(p2.goalDifference)}.`,
+          ]
+        : [
+            `${p1.team} lead ${lg.name} with ${p1.points} points after ${p1.playedGames} matches, sitting ${gap12} ${gap12 === 1 ? 'point' : 'points'} ahead of second-placed ${p2.team} on ${p2.points} points.`,
+            `${p1.team} hold a goal difference of ${formatGoalDiff(p1.goalDifference)} compared to ${p2.team}'s ${formatGoalDiff(p2.goalDifference)}.`,
+          ];
+    buckets.TITLE_RACE.push(
+      makeStory({
+        key: `${code}-${dayKey}-${p1.playedGames}`,
+        formula: 'TITLE_RACE',
+        tag: lg.tag,
+        src: lg.name,
+        publishedAt: now,
+        enTitle: `${lg.name} title race: ${p1.team} lead ${p2.team}`,
+        lines: titleLines,
+        priority: gap12 <= 3 ? 100 - gap12 : 70,
+      })
+    );
+
+    // 4. FORM_STREAK (4+ straight wins or 4+ straight losses)
+    for (const row of table) {
+      const streak = detectFormStreak(row.form);
+      if (!streak) continue;
+      const isWin = streak.kind === 'W';
+      const lines = isWin
+        ? [
+            `${row.team} have won ${streak.count} consecutive ${lg.name} matches to sit ${ordinalEn(row.position)} in the table.`,
+            `They have collected ${row.points} points from ${row.playedGames} matches with a goal difference of ${formatGoalDiff(row.goalDifference)}.`,
+          ]
+        : [
+            `${row.team} have lost ${streak.count} consecutive ${lg.name} matches, leaving them ${ordinalEn(row.position)} in the standings.`,
+            `They currently sit on ${row.points} points after ${row.playedGames} matches with a goal difference of ${formatGoalDiff(row.goalDifference)}.`,
+          ];
+      buckets.FORM_STREAK.push(
+        makeStory({
+          key: `${code}-${row.team.toLowerCase()}-${streak.kind}${streak.count}-${dayKey}`,
+          formula: 'FORM_STREAK',
+          tag: lg.tag,
+          src: lg.name,
+          publishedAt: now,
+          enTitle: `${row.team} ${streak.count}-match ${lg.name} ${isWin ? 'winning' : 'losing'} streak`,
+          lines,
+          priority: streak.count * 15 + (row.position <= 6 ? 20 : 0),
+        })
+      );
+    }
+
+    // 5. TABLE_BATTLE (Top-4 race: 4th vs 5th <= 2 pts; Relegation zone <= 2 pts)
+    const p4 = table[3];
+    const p5 = table[4];
+    if (p4 && p5 && p4.points - p5.points <= 2) {
+      const g45 = p4.points - p5.points;
+      const gamesClause =
+        p4.playedGames === p5.playedGames
+          ? `Both clubs have played ${p4.playedGames} matches this season.`
+          : `${p4.team} have played ${p4.playedGames} matches while ${p5.team} have played ${p5.playedGames}.`;
+      buckets.TABLE_BATTLE.push(
+        makeStory({
+          key: `${code}-top4-${dayKey}-${p4.playedGames}`,
+          formula: 'TABLE_BATTLE',
+          tag: lg.tag,
+          src: lg.name,
+          publishedAt: now,
+          enTitle: `${lg.name} top-four race: ${p4.team} and ${p5.team}`,
+          lines: [
+            `The race for a top-four place in ${lg.name} remains tight, with fourth-placed ${p4.team} on ${p4.points} points and fifth-placed ${p5.team} ${g45 === 0 ? 'level on points' : `just ${g45} ${g45 === 1 ? 'point' : 'points'} behind on ${p5.points}`}.`,
+            gamesClause,
+          ],
+          priority: 90 - g45 * 5,
+        })
+      );
+    }
+
+    const relIdx = table.length >= 20 ? 17 : table.length - 3; // 18th in 20-team, 16th in 18-team
+    const safeRow = table[relIdx - 1];
+    const relRow = table[relIdx];
+    if (safeRow && relRow && safeRow.points - relRow.points <= 2) {
+      const gRel = safeRow.points - relRow.points;
+      buckets.TABLE_BATTLE.push(
+        makeStory({
+          key: `${code}-rel-${dayKey}-${safeRow.playedGames}`,
+          formula: 'TABLE_BATTLE',
+          tag: lg.tag,
+          src: lg.name,
+          publishedAt: now,
+          enTitle: `${lg.name} relegation battle: ${safeRow.team} and ${relRow.team}`,
+          lines: [
+            `The ${lg.name} relegation battle remains tight, with ${ordinalEn(safeRow.position)}-placed ${safeRow.team} on ${safeRow.points} points sitting ${gRel === 0 ? 'level on points with' : `${gRel} ${gRel === 1 ? 'point' : 'points'} above`} ${ordinalEn(relRow.position)}-placed ${relRow.team} on ${relRow.points} points.`,
+            `${relRow.team} have played ${relRow.playedGames} matches this season with a goal difference of ${formatGoalDiff(relRow.goalDifference)}.`,
+          ],
+          priority: 85 - gRel * 5,
+        })
+      );
+    }
+  }
+
+  // 2. BIG_FIXTURE (Upcoming Top-6 vs Top-6 clashes)
+  for (const m of rawFixtures) {
+    const status = String(m?.status || '').toUpperCase();
+    if (status !== 'TIMED' && status !== 'SCHEDULED') continue;
+    const code = String(m?.competition?.code || '').toUpperCase();
+    const lg = standingsByLeague[code];
+    const map = teamRowByLeague[code];
+    if (!lg || !map) continue;
+
+    const hName = String(m?.homeTeam?.shortName || m?.homeTeam?.name || '').trim();
+    const aName = String(m?.awayTeam?.shortName || m?.awayTeam?.name || '').trim();
+    const hRow = map.get(`id:${m?.homeTeam?.id}`) || map.get(`name:${hName.toLowerCase()}`);
+    const aRow = map.get(`id:${m?.awayTeam?.id}`) || map.get(`name:${aName.toLowerCase()}`);
+    if (!hRow || !aRow || hRow.position > 6 || aRow.position > 6) continue;
+
+    const utcDate = String(m?.utcDate || '');
+    const dayDate = formatDayAndDateUtc(utcDate);
+    const timeStr = utcDate.slice(11, 16);
+    const matchday = m?.matchday ? Number(m.matchday) : null;
+    const lines = [
+      `A top-six ${lg.name} clash takes place on ${dayDate} as ${ordinalEn(hRow.position)}-placed ${hRow.team} face ${ordinalEn(aRow.position)}-placed ${aRow.team}.`,
+      `${hRow.team} enter the match on ${hRow.points} points from ${hRow.playedGames} games, while ${aRow.team} have ${aRow.points} points from ${aRow.playedGames} games.`,
+    ];
+    if (timeStr) {
+      lines.push(`Kickoff is scheduled for ${timeStr} UTC${matchday ? ` in ${lg.name} Matchday ${matchday}` : ''}.`);
+    }
+    buckets.BIG_FIXTURE.push(
+      makeStory({
+        key: `${code}-${m.id || `${hRow.team}-${aRow.team}`}`,
+        formula: 'BIG_FIXTURE',
+        tag: lg.tag,
+        src: lg.name,
+        publishedAt: now,
+        enTitle: `${lg.name} top-six clash: ${hRow.team} vs ${aRow.team}`,
+        lines,
+        priority: 120 - (hRow.position + aRow.position) * 5,
+      })
+    );
+  }
+
+  // 3. MATCH_HIGHLIGHT (Biggest wins >=3 margin, >=5-goal thrillers, or HT->FT comebacks)
+  for (const m of rawResults) {
+    if (String(m?.status || '').toUpperCase() !== 'FINISHED') continue;
+    const code = String(m?.competition?.code || '').toUpperCase();
+    const meta = compMeta[code];
+    if (!meta) continue;
+
+    const home = String(m?.homeTeam?.shortName || m?.homeTeam?.name || '').trim();
+    const away = String(m?.awayTeam?.shortName || m?.awayTeam?.name || '').trim();
+    const ft = m?.score?.fullTime || {};
+    const ht = m?.score?.halfTime || {};
+    if (!home || !away || typeof ft.home !== 'number' || typeof ft.away !== 'number') continue;
+
+    const margin = Math.abs(ft.home - ft.away);
+    const totalGoals = ft.home + ft.away;
+    const hasHt = typeof ht.home === 'number' && typeof ht.away === 'number';
+    const homeComeback = hasHt && ht.home < ht.away && ft.home > ft.away;
+    const awayComeback = hasHt && ht.away < ht.home && ft.away > ft.home;
+    const isComeback = homeComeback || awayComeback;
+
+    if (!isComeback && margin < 3 && totalGoals < 5) continue;
+
+    const utcDate = String(m?.utcDate || '');
+    const dateStr = formatHumanUtcDate(utcDate);
+    const matchday = m?.matchday ? Number(m.matchday) : null;
+    const pubDate = utcDate ? new Date(utcDate) : now;
+    const lines = [];
+    let enTitle = '';
+    let priority = 80;
+
+    if (isComeback) {
+      const winner = homeComeback ? home : away;
+      const loser = homeComeback ? away : home;
+      const wScore = homeComeback ? ft.home : ft.away;
+      const lScore = homeComeback ? ft.away : ft.home;
+      const htL = homeComeback ? ht.away : ht.home;
+      const htW = homeComeback ? ht.home : ht.away;
+      enTitle = `${winner} comeback win over ${loser} (${wScore}-${lScore})`;
+      lines.push(
+        `${winner} completed a comeback to defeat ${loser} ${wScore}-${lScore} in ${meta.name}${matchday ? ` Matchday ${matchday}` : ''}${dateStr ? ` on ${dateStr}` : ''}.`
+      );
+      lines.push(`${loser} led ${htL}-${htW} at halftime before ${winner} turned the match around in the second half.`);
+      priority = 115 + totalGoals;
+    } else if (margin >= 3) {
+      const homeWon = ft.home > ft.away;
+      const winner = homeWon ? home : away;
+      const loser = homeWon ? away : home;
+      const wScore = homeWon ? ft.home : ft.away;
+      const lScore = homeWon ? ft.away : ft.home;
+      enTitle = `${winner} beat ${loser} ${wScore}-${lScore} in ${meta.name}`;
+      lines.push(
+        `${winner} recorded a decisive ${wScore}-${lScore} ${homeWon ? 'victory' : 'away victory'} over ${loser} in ${meta.name}${matchday ? ` Matchday ${matchday}` : ''}${dateStr ? ` on ${dateStr}` : ''}.`
+      );
+      if (hasHt) {
+        lines.push(`The halftime score was ${home} ${ht.home}-${ht.away} ${away}.`);
+      }
+      priority = 95 + margin * 5;
+    } else {
+      enTitle = `${home} ${ft.home}-${ft.away} ${away} thriller in ${meta.name}`;
+      lines.push(
+        `${home} and ${away} produced a ${totalGoals}-goal ${meta.name} contest${matchday ? ` in Matchday ${matchday}` : ''}${dateStr ? ` on ${dateStr}` : ''}, finishing ${home} ${ft.home}-${ft.away} ${away}.`
+      );
+      if (hasHt) {
+        lines.push(`The halftime score was ${home} ${ht.home}-${ht.away} ${away}.`);
+      }
+      priority = 90 + totalGoals * 3;
+    }
+
+    buckets.MATCH_HIGHLIGHT.push(
+      makeStory({
+        key: `${code}-${m.id || `${home}-${away}`}`,
+        formula: 'MATCH_HIGHLIGHT',
+        tag: meta.tag,
+        src: meta.name,
+        publishedAt: pubDate,
+        enTitle,
+        lines,
+        priority,
+      })
+    );
+  }
+
+  // Sort each formula bucket by priority descending and pick diverse top stories round-robin
+  const order = ['BIG_FIXTURE', 'MATCH_HIGHLIGHT', 'TITLE_RACE', 'FORM_STREAK', 'TABLE_BATTLE'];
+  for (const k of order) {
+    buckets[k].sort((a, b) => b._priority - a._priority);
+  }
+
+  const picked = [];
+  const usedKeys = new Set();
+  const leagueCounts = new Map();
+  let progressed = true;
+  while (picked.length < maxStories && progressed) {
+    progressed = false;
+    for (const k of order) {
+      if (picked.length >= maxStories) break;
+      const q = buckets[k];
+      while (q.length > 0) {
+        const cand = q.shift();
+        if (usedKeys.has(cand.articleId)) continue;
+        const lgCnt = leagueCounts.get(cand.tag) || 0;
+        if (lgCnt >= 2 && picked.length < maxStories - 1 && q.length > 0) continue;
+        usedKeys.add(cand.articleId);
+        leagueCounts.set(cand.tag, lgCnt + 1);
+        delete cand._priority;
+        picked.push(cand);
+        progressed = true;
+        break;
+      }
+    }
+  }
+
+  return picked;
 }
 
 /**
@@ -1357,8 +1864,39 @@ function checkCptPriorLeak(sourceEn, tiSentence) {
   return { leaked: matchedTokens.length > 0, matchedTokens };
 }
 
+/**
+ * Post-translation sanitizer for Tigrigna output:
+ *   - Strips stray model label prefixes (`Topic:`, `Headline:`, `ኣርእስቲ፡`)
+ *   - Strips stray truncation markers (`[…]`, `[...]`, `…`, `...`, `. . .`)
+ *   - Removes bilingual parenthetical English glosses like `‘መጠን’ (magnitude)` or `(determination)`
+ *     and unnecessary single quotes around the preceding Tigrigna word, while preserving valid
+ *     uppercase football acronyms (`(UCL)`, `(VAR)`, `(UEFA)`, `(FIFA)`, `(AFCON)`, `(FA)`, `(PL)`).
+ */
+function sanitizeTigrignaOutput(tiText) {
+  let s = stripModelLabelPrefix(String(tiText || ''));
+  if (!s) return '';
+
+  // Remove stray truncation markers
+  s = s.replace(/\s*\[(?:\u2026|\.{2,3}|\.\s*\.\s*\.)\s*\]/g, '');
+  s = s.replace(/\s*\u2026|\s*\.{3,}|\s*\.\s+\.\s+\./g, '');
+
+  // Remove quoted Ge'ez word + lowercase/mixed-case English gloss in parentheses: `‘መጠን’ (magnitude)` -> `መጠን`
+  s = s.replace(
+    /['‘’]([\u1200-\u135A][^'‘’]{0,45})['‘’]\s*\((?![A-Z0-9]{2,6}\))(?:[a-z][a-z\s'-]{1,35}|[A-Z][a-z]+(?:\s+[a-z][a-z'-]+){0,3})\)/g,
+    '$1'
+  );
+
+  // Remove standalone lowercase/mixed-case English parenthetical glosses (keeping uppercase acronyms like (UCL), (VAR))
+  s = s.replace(
+    /\s*\((?![A-Z0-9]{2,6}\))(?:[a-z][a-z\s'-]{1,35}|[A-Z][a-z]+(?:\s+[a-z][a-z'-]+){0,3})\)/g,
+    ''
+  );
+
+  return s.replace(/\s+/g, ' ').replace(/\s+([።፣፤.,!?;:])/g, '$1').trim();
+}
+
 function ensureGeezSentenceEnd(tiSentence) {
-  let s = stripModelLabelPrefix(String(tiSentence || '').replace(/\s+/g, ' ').trim());
+  let s = sanitizeTigrignaOutput(tiSentence);
   if (!s) return '';
   if (hasSufficientGeez(s)) {
     s = s.replace(/\.+$/, '').trim();
@@ -1510,7 +2048,7 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
           tiLead = rLeadScore;
         }
       }
-      cleanTiLead = stripModelLabelPrefix(tiLead).replace(/[።.:\s]+$/, '').trim();
+      cleanTiLead = sanitizeTigrignaOutput(tiLead).replace(/[።.:\s]+$/, '').trim();
       cleanEnLead = normalizeLeadCasing(rawInlineLead).replace(/[.:\s]+$/, '').trim();
     }
   }
@@ -1590,52 +2128,55 @@ async function runSportsFeedSync({
       feedErrors.push(...sbRes.errors);
     }
 
-    // 2. Build MATCH briefs directly from scoreboard matches (saves 10 API calls & keeps GPU warm!)
-    const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
-    const perCompFin = new Map();
-    const perCompFix = new Map();
-    const derivedMatches = [];
-
-    for (const m of [...(sbRes.rawResults || [])].reverse()) {
-      const code = String(m?.competition?.code || '').toUpperCase();
-      const comp = compByCode.get(code);
-      if (!comp) continue;
-      const cnt = perCompFin.get(code) || 0;
-      if (cnt >= 2) continue;
-      const brief = buildFootballDataBrief(m, comp);
-      if (brief) {
-        derivedMatches.push(brief);
-        perCompFin.set(code, cnt + 1);
-      }
-    }
-    for (const m of sbRes.rawFixtures || []) {
-      const code = String(m?.competition?.code || '').toUpperCase();
-      const comp = compByCode.get(code);
-      if (!comp) continue;
-      const cnt = perCompFix.get(code) || 0;
-      if (cnt >= 1) continue;
-      const brief = buildFootballDataBrief(m, comp);
-      if (brief) {
-        derivedMatches.push(brief);
-        perCompFix.set(code, cnt + 1);
-      }
+    // 2. Fetch European league standings (5 API calls -> 7 total with scoreboard, <= 10 req/min!)
+    //    and generate high-signal formula stories (TITLE_RACE, BIG_FIXTURE, MATCH_HIGHLIGHT, FORM_STREAK, TABLE_BATTLE)
+    const standingsRes = await fetchLeagueStandings({
+      apiKey: fdApiKey,
+      fetchImpl,
+      sleepImpl,
+      logger,
+    });
+    if (Array.isArray(standingsRes.errors) && standingsRes.errors.length > 0) {
+      feedErrors.push(...standingsRes.errors);
     }
 
-    if (derivedMatches.length > 0) {
-      matchFetched = derivedMatches.length;
-      allFetched.push(...derivedMatches);
+    const formulaStories = buildFormulaStories({
+      standingsByLeague: standingsRes.standingsByLeague,
+      rawResults: sbRes.rawResults || [],
+      rawFixtures: sbRes.rawFixtures || [],
+      maxStories: MAX_FORMULA_STORIES_PER_RUN,
+      now,
+    });
+
+    if (formulaStories.length > 0) {
+      matchFetched = formulaStories.length;
+      allFetched.push(...formulaStories);
     } else {
-      // Fallback to competition endpoint only if scoreboard returned no covered matches
-      const fdRes = await fetchFootballDataItems({
-        apiKey: fdApiKey,
-        competitions,
-        fetchImpl,
-        sleepImpl,
-        logger,
-      });
-      matchFetched = fdRes.items.length;
-      allFetched.push(...fdRes.items);
-      feedErrors.push(...fdRes.errors);
+      // Fallback to raw finished match briefs if standings returned empty
+      const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
+      const derivedMatches = [];
+      for (const m of [...(sbRes.rawResults || [])].reverse().slice(0, MAX_FORMULA_STORIES_PER_RUN)) {
+        const code = String(m?.competition?.code || '').toUpperCase();
+        const comp = compByCode.get(code);
+        if (!comp) continue;
+        const brief = buildFootballDataBrief(m, comp);
+        if (brief) derivedMatches.push(brief);
+      }
+      if (derivedMatches.length > 0) {
+        matchFetched = derivedMatches.length;
+        allFetched.push(...derivedMatches);
+      } else {
+        const fdRes = await fetchFootballDataItems({
+          apiKey: fdApiKey,
+          competitions,
+          fetchImpl,
+          sleepImpl,
+          logger,
+        });
+        matchFetched = fdRes.items.length;
+        allFetched.push(...fdRes.items);
+        feedErrors.push(...fdRes.errors);
+      }
     }
   }
 
@@ -1858,6 +2399,7 @@ module.exports = {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
   MAX_NEWS_PER_SOURCE_PER_RUN,
+  MAX_FORMULA_STORIES_PER_RUN,
   MAX_RSS_AGE_HOURS,
   MAX_SNIPPET_CHARS,
   MAX_BRIEF_CHARS,
@@ -1867,6 +2409,7 @@ module.exports = {
   FOOTBALL_DATA_SITE_URL,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
+  STANDINGS_LEAGUES,
   DEFAULT_FOOTBALL_FEEDS,
   SPORTS_RSS_FEEDS: DEFAULT_FOOTBALL_FEEDS,
   FOOTBALL_TI_GLOSSARY,
@@ -1882,6 +2425,7 @@ module.exports = {
   deriveShortTag,
   parseOpmlXml,
   loadConfiguredFeeds,
+  cleanTruncatedExcerpt,
   stripHtmlToSnippet,
   scrubRssSnippetBylines,
   titleWordSet,
@@ -1895,10 +2439,14 @@ module.exports = {
   normalizeScoreboardMatch,
   fetchScoreboardSnapshot,
   syncScoreboardSnapshot,
+  fetchLeagueStandings,
+  detectFormStreak,
+  buildFormulaStories,
   buildFootballDataBrief,
   fetchFootballDataItems,
   checkScoreGuard,
   checkCptPriorLeak,
+  sanitizeTigrignaOutput,
   ensureGeezSentenceEnd,
   selectWireCandidates,
   isFootballStory,

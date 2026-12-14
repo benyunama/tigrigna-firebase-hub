@@ -5,7 +5,7 @@
   const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v42';
+  const CACHE_KEY = 'leon_fb_v43';
   const CACHE_TTL = 300000;
 
   const LEAGUES = {
@@ -68,7 +68,7 @@
       publishedAt: new Date().toISOString(),
       tiBody: 'ኣርሰናል ኣብ መበል 16 ሰሙን ፕሪምየር ሊግ ንቸልሲ 2-1 ብምስዓር 3 ነጥቢ ሓፊሳ። ቡካዮ ሳካን ጋብሪኤል ማርቲነሊን ንኣርሰናል ሽቶታት ኣመዝጊቦም። ውጽኢት ቀዳማይ እብረ 1-1 ነይሩ።',
       enBody: 'Arsenal defeated Chelsea 2-1 in Premier League Matchday 16 to earn three points. Bukayo Saka and Gabriel Martinelli scored for Arsenal. The halftime score was 1-1.',
-      url: FD_SITE,
+      url: '',
     },
   ];
 
@@ -134,7 +134,7 @@
     if (!f) return { updatedAt: '', sourceUrl: FD_SITE, results: [], fixtures: [] };
     return {
       updatedAt: String(fv(f, 'updatedAt') || doc.updateTime || ''),
-      sourceUrl: safeAttrUrl(fv(f, 'sourceUrl'), true),
+      sourceUrl: FD_SITE,
       results: decodeMatchList(f.results),
       fixtures: decodeMatchList(f.fixtures),
     };
@@ -155,9 +155,10 @@
   }
 
   function safeAttrUrl(u, isMatch) {
+    if (isMatch) return '';
     const s = String(u || '').trim();
-    if (isMatch || /^football-data:\/\//i.test(s) || /^https?:\/\/api\.football-data\.org\b/i.test(s)) {
-      return FD_SITE;
+    if (!s || /^football-data:\/\//i.test(s) || /^https?:\/\/(?:api\.|www\.)?football-data\.org\b/i.test(s)) {
+      return '';
     }
     return /^https?:\/\//i.test(s) ? s : '';
   }

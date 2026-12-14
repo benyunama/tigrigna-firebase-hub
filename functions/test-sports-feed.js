@@ -23,6 +23,7 @@ const {
   deriveShortTag,
   parseOpmlXml,
   loadConfiguredFeeds,
+  cleanTruncatedExcerpt,
   stripHtmlToSnippet,
   scrubRssSnippetBylines,
   titleJaccardOverlap,
@@ -34,10 +35,14 @@ const {
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
   syncScoreboardSnapshot,
+  fetchLeagueStandings,
+  detectFormStreak,
+  buildFormulaStories,
   buildFootballDataBrief,
   fetchFootballDataItems,
   checkScoreGuard,
   checkCptPriorLeak,
+  sanitizeTigrignaOutput,
   ensureGeezSentenceEnd,
   selectWireCandidates,
   isFootballStory,
@@ -192,9 +197,11 @@ async function main() {
   assert.equal(stripModelLabelPrefix('Topic: ኣርሰናል ንቸልሲ 2-1 ስዒራታ።'), 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።');
   assert.equal(stripModelLabelPrefix('ኣርእስቲ፡ ኣርሰናል ንቸልሲ 2-1 ስዒራታ።'), 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።');
 
-  // 3. Attribution URL normalization & Canonical TI/EN glossary mapping
-  assert.equal(normalizeAttributionUrl('https://api.football-data.org/v4/competitions/PL/matches', false), FOOTBALL_DATA_SITE_URL);
-  assert.equal(normalizeAttributionUrl('football-data://PL/5001', true), FOOTBALL_DATA_SITE_URL);
+  // 3. Attribution URL normalization (`football-data.org` MATCH items MUST have empty url '') & TI/EN glossary
+  assert.equal(normalizeAttributionUrl('https://api.football-data.org/v4/competitions/PL/matches', false), '');
+  assert.equal(normalizeAttributionUrl('https://www.football-data.org/', true), '');
+  assert.equal(normalizeAttributionUrl('football-data://PL/5001', true), '');
+  assert.equal(normalizeAttributionUrl('https://www.bbc.com/sport/football/abc', false), 'https://www.bbc.com/sport/football/abc');
   assert.equal(translateLeagueLabel('PL', 'ti'), 'ፕሪምየር ሊግ');
   assert.equal(translateStatusLabel('FINISHED', 'ti'), 'ውጽኢት');
   assert.equal(translateStatusLabel('IN_PLAY', 'ti'), 'ቀጥታ');
@@ -214,6 +221,47 @@ async function main() {
   assert.equal(isFootballStory('Arsenal beat Bayern Munich 2-1 in Champions League', 'Saka scored.'), true);
   assert.equal(isFootballStory('Tour de France Stage 5 sprint', 'Cyclists climbed the Alps.'), false);
   assert.equal(stripHtmlToSnippet('<p>Liverpool &amp; Chelsea draw <strong>2-2</strong>.</p>', 100), 'Liverpool & Chelsea draw 2-2.');
+
+  // 4a. Truncated RSS `[…]` / `[&#8230;]` / `. . .` cleanup & bilingual `(magnitude)` sanitizer
+  const trailingTruncHtml =
+    '<p>Arsenal defeated Chelsea 2-1 at home in the Premier League on Sunday. Bukayo Saka and Gabriel Martinelli scored in a lively contest. They are reportedly interested in [&#8230;]</p>';
+  const trimmedTrailing = stripHtmlToSnippet(trailingTruncHtml, 450);
+  assert.equal(
+    trimmedTrailing,
+    'Arsenal defeated Chelsea 2-1 at home in the Premier League on Sunday. Bukayo Saka and Gabriel Martinelli scored in a lively contest.',
+    'Trailing [&#8230;] must trim back to the last complete sentence cleanly'
+  );
+  assert.equal(isEditorialClickbaitOrFluff('Arsenal beat Chelsea 2-1', trimmedTrailing).reject, false);
+
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'Arsenal transfer news',
+      'Arsenal are reportedly interested in […] signing a new midfielder before the January deadline closes.'
+    ).reason,
+    'truncated_excerpt',
+    'Mid-sentence […] truncation must be dropped upfront'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff('Arsenal transfer news', 'Arsenal are interested in [&#8230;]').reason,
+    'truncated_excerpt',
+    'Excerpt with no complete sentence before […] must be dropped upfront'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff('Arsenal transfer news', 'Arsenal are interested in . . .').reason,
+    'truncated_excerpt',
+    'Spaced ellipsis . . . stub must be dropped upfront'
+  );
+  assert.equal(cleanTruncatedExcerpt('Short lead. More text here&hellip;').text, 'Short lead.');
+
+  assert.equal(
+    sanitizeTigrignaOutput("ኣርሰናል ብ‘መጠን’ (magnitude) ኣብ (UCL) ብ(VAR) ተዓዊታ [...]"),
+    'ኣርሰናል ብመጠን ኣብ (UCL) ብ(VAR) ተዓዊታ',
+    'Sanitizer must strip (magnitude), single quotes, and [...] while preserving (UCL) and (VAR)'
+  );
+  assert.equal(
+    sanitizeTigrignaOutput('ኮንፈደረሽን (UEFA) ኣብ (AFCON) ከምኡውን (FIFA) (FA) (PL) ውሳነ (decision) ሂቡ…'),
+    'ኮንፈደረሽን (UEFA) ኣብ (AFCON) ከምኡውን (FIFA) (FA) (PL) ውሳነ ሂቡ'
+  );
 
   // 4b. Guardian-style <ul><li>...</li></ul><p>...</p> HTML cleanup & ~400-char brief cap
   const guardianHtml =
@@ -362,10 +410,111 @@ async function main() {
     { code: 'PL', tag: 'PL', name: 'Premier League', url: 'https://api.football-data.org/v4/competitions/PL' }
   );
   assert.equal(finBrief.type, 'MATCH');
-  assert.equal(finBrief.url, FOOTBALL_DATA_SITE_URL);
+  assert.equal(finBrief.url, '', 'football-data MATCH items must NOT carry outbound links');
   assert.equal(finBrief.summaryLines.length, 3);
   assert.equal(finBrief.enBody, finBrief.enSummary);
   assert.ok(finBrief.enBody.includes("Bukayo Saka (34')"));
+
+  // 5b. All 5 Formula-Driven Editorial Football Stories (TITLE_RACE, BIG_FIXTURE, MATCH_HIGHLIGHT, FORM_STREAK, TABLE_BATTLE)
+  assert.deepEqual(detectFormStreak('W,W,W,W,W'), { kind: 'W', count: 5 });
+  assert.deepEqual(detectFormStreak('D,L,L,L,L'), { kind: 'L', count: 4 });
+  assert.equal(detectFormStreak('W,W,D,W,W'), null);
+
+  const mockStandingsByLeague = {
+    PL: {
+      code: 'PL',
+      tag: 'PL',
+      name: 'Premier League',
+      matchday: 16,
+      table: [
+        { position: 1, teamId: 57, team: 'Arsenal', playedGames: 16, points: 38, goalDifference: 22, form: 'W,W,W,W,W' },
+        { position: 2, teamId: 64, team: 'Liverpool', playedGames: 16, points: 36, goalDifference: 19, form: 'W,D,W,W,L' },
+        { position: 3, teamId: 65, team: 'Man City', playedGames: 16, points: 34, goalDifference: 17, form: 'W,W,D,W,W' },
+        { position: 4, teamId: 61, team: 'Chelsea', playedGames: 16, points: 31, goalDifference: 12, form: 'W,D,L,W,W' },
+        { position: 5, teamId: 58, team: 'Aston Villa', playedGames: 16, points: 30, goalDifference: 9, form: 'D,W,W,L,W' },
+        { position: 6, teamId: 67, team: 'Newcastle', playedGames: 16, points: 28, goalDifference: 8, form: 'W,L,W,D,W' },
+        ...Array.from({ length: 10 }, (_, i) => ({
+          position: 7 + i,
+          teamId: 200 + i,
+          team: `Club ${7 + i}`,
+          playedGames: 16,
+          points: 24 - i,
+          goalDifference: 0,
+          form: 'D,L,W,D,L',
+        })),
+        { position: 17, teamId: 301, team: 'Everton', playedGames: 16, points: 14, goalDifference: -9, form: 'L,D,L,W,L' },
+        { position: 18, teamId: 302, team: 'Wolves', playedGames: 16, points: 13, goalDifference: -14, form: 'L,L,L,L,D' },
+        { position: 19, teamId: 303, team: 'Ipswich', playedGames: 16, points: 11, goalDifference: -18, form: 'L,L,D,L,L' },
+        { position: 20, teamId: 304, team: 'Southampton', playedGames: 16, points: 8, goalDifference: -22, form: 'L,L,L,L,L' },
+      ],
+    },
+  };
+
+  const formulaOut = buildFormulaStories({
+    standingsByLeague: mockStandingsByLeague,
+    rawFixtures: [
+      {
+        id: 8001,
+        competition: { code: 'PL' },
+        utcDate: '2026-12-16T20:00:00Z',
+        status: 'TIMED',
+        matchday: 17,
+        homeTeam: { id: 57, shortName: 'Arsenal' },
+        awayTeam: { id: 64, shortName: 'Liverpool' },
+      },
+    ],
+    rawResults: [
+      {
+        id: 8002,
+        competition: { code: 'PL' },
+        utcDate: '2026-12-13T15:00:00Z',
+        status: 'FINISHED',
+        matchday: 16,
+        homeTeam: { shortName: 'Chelsea' },
+        awayTeam: { shortName: 'Newcastle' },
+        score: { fullTime: { home: 3, away: 2 }, halfTime: { home: 0, away: 2 } },
+      },
+    ],
+    maxStories: 7,
+    now: new Date('2026-12-14T10:00:00Z'),
+  });
+
+  const formulasFound = new Set(formulaOut.map((s) => s.formula));
+  for (const expectedFormula of ['TITLE_RACE', 'BIG_FIXTURE', 'MATCH_HIGHLIGHT', 'FORM_STREAK', 'TABLE_BATTLE']) {
+    assert.ok(formulasFound.has(expectedFormula), `Missing expected formula story: ${expectedFormula}`);
+  }
+  for (const s of formulaOut) {
+    assert.equal(s.type, 'MATCH');
+    assert.equal(s.url, '', `Formula story ${s.formula} must have empty url ''`);
+    assert.ok(s.summaryLines.length >= 2 && s.summaryLines.length <= 3);
+  }
+  const titleStory = formulaOut.find((s) => s.formula === 'TITLE_RACE');
+  assert.ok(titleStory.enBody.includes('Arsenal') && titleStory.enBody.includes('38 points') && titleStory.enBody.includes('2 points ahead'));
+  const bigFixStory = formulaOut.find((s) => s.formula === 'BIG_FIXTURE');
+  assert.ok(bigFixStory.enBody.includes('1st-placed Arsenal') && bigFixStory.enBody.includes('2nd-placed Liverpool'));
+  const comebackStory = formulaOut.find((s) => s.formula === 'MATCH_HIGHLIGHT');
+  assert.ok(comebackStory.enBody.includes('comeback') && comebackStory.enBody.includes('2-0 at halftime'));
+
+  const standingsFetchRes = await fetchLeagueStandings({
+    apiKey: 'fd-tok',
+    leagues: [{ code: 'PL', tag: 'PL', name: 'Premier League' }],
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      assert.ok(String(url).includes('/competitions/PL/standings'));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([['x-requests-available-minute', '8']]),
+        json: async () => ({
+          season: { currentMatchday: 16 },
+          standings: [{ type: 'TOTAL', table: [{ position: 1, team: { id: 57, shortName: 'Arsenal' }, playedGames: 16, points: 38, goalDifference: 22, form: 'W,W,W,W,W' }] }],
+        }),
+      };
+    },
+    logger: { warn() {}, error() {}, info() {} },
+  });
+  assert.equal(standingsFetchRes.requestsMade, 1);
+  assert.equal(standingsFetchRes.standingsByLeague.PL.table[0].team, 'Arsenal');
 
   // 6. Structured Scoreboard Snapshot (`/v4/matches`, past 4 days FINISHED + next 5 days fixtures, $0 GPU)
   const sampleRawMatchFin = {
@@ -530,6 +679,9 @@ async function main() {
       if (u.includes('/v4/matches?dateFrom=')) {
         return { ok: true, status: 200, headers: new Map([['x-requests-available-minute', '8']]), json: async () => ({ matches: [] }) };
       }
+      if (u.includes('/standings')) {
+        return { ok: true, status: 200, headers: new Map([['x-requests-available-minute', '8']]), json: async () => ({ standings: [] }) };
+      }
       if (u.includes('competitions/PL/matches?status=FINISHED')) {
         return { ok: true, status: 200, headers: new Map([['x-requests-available-minute', '7']]), json: async () => ({ matches: [sampleRawMatchFin] }) };
       }
@@ -574,7 +726,7 @@ async function main() {
   const savedDocs = [...mockDb.store.values()];
   const matchDoc = savedDocs.find((d) => d.type === 'MATCH');
   const newsDoc = savedDocs.find((d) => d.type === 'NEWS');
-  assert.equal(matchDoc.url, FOOTBALL_DATA_SITE_URL);
+  assert.equal(matchDoc.url, '', 'football-data MATCH docs must store empty url (no outbound link)');
   assert.equal('tiTitle' in matchDoc, false, 'Single-block docs should not write redundant tiTitle');
   assert.ok(newsDoc.tiBody.includes('8') && newsDoc.tiBody.includes('ልምምድ'));
   assert.equal(newsDoc.tiBody, newsDoc.tiSummary);
