@@ -20,9 +20,10 @@ a:hover{text-decoration:underline}
 .hdr-top,.bar{max-width:900px;margin:0 auto;padding:8px 12px;display:flex;align-items:center;gap:8px}
 .hdr-top{justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--ln)}
 .brand{font:700 13.5px/1 var(--mono);letter-spacing:.08em;color:var(--tx);display:inline-flex;align-items:center;gap:8px}
-.live-o{color:#ef4444;display:inline-block;text-shadow:0 0 6px rgba(239,68,68,.55);animation:oPulse 2.4s ease-in-out infinite}
-@keyframes oPulse{0%,100%{color:#ef4444;text-shadow:0 0 5px rgba(239,68,68,.45);opacity:1}50%{color:#ff6b6b;text-shadow:0 0 12px rgba(239,68,68,.85);opacity:.82}}
-@media(prefers-reduced-motion:reduce){.live-o{animation:none;text-shadow:0 0 6px rgba(239,68,68,.45)}}
+.brand-txt{display:inline}
+.live-o{color:#ff2d20;text-shadow:0 0 8px rgba(255,45,32,.9),0 0 18px rgba(239,68,68,.55);animation:oPulse 1.8s ease-in-out infinite}
+@keyframes oPulse{0%,100%{color:#ff2d20;text-shadow:0 0 10px rgba(255,45,32,.95),0 0 20px rgba(239,68,68,.6);opacity:1}50%{color:#7f1d1d;text-shadow:none;opacity:.4}}
+@media(prefers-reduced-motion:reduce){.live-o{animation:none;color:#ef4444;text-shadow:0 0 8px rgba(239,68,68,.6)}}
 .live-tag{color:#ef4444;font:700 11px/1 var(--mono);letter-spacing:.04em;padding:2px 5px;border:1px solid rgba(239,68,68,.5)}
 .live-tag:hover{background:#ef4444;color:#0a0d0f}
 .ctrls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:11.5px/1 var(--mono)}
