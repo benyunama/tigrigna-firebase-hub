@@ -20,7 +20,11 @@ a:hover{text-decoration:underline}
 .hdr-top,.bar{max-width:900px;margin:0 auto;padding:8px 12px;display:flex;align-items:center;gap:8px}
 .hdr-top{justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--ln)}
 .brand{font:700 13px/1 var(--mono);letter-spacing:.08em;color:var(--tx);display:inline-flex;align-items:center;gap:7px}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--gn);display:inline-block}
+.dot{width:8px;height:8px;border-radius:50%;background:#ef4444;display:inline-block;box-shadow:0 0 0 0 rgba(239,68,68,.7);animation:recPulse 1.8s ease-out infinite}
+@keyframes recPulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,.75);opacity:1}70%{box-shadow:0 0 0 7px rgba(239,68,68,0);opacity:.85}100%{box-shadow:0 0 0 0 rgba(239,68,68,0);opacity:1}}
+@media(prefers-reduced-motion:reduce){.dot{animation:none;box-shadow:0 0 0 2px rgba(239,68,68,.35)}}
+.live-tag{color:#ef4444;font:700 11px/1 var(--mono);letter-spacing:.04em;padding:2px 4px;border:1px solid rgba(239,68,68,.5)}
+.live-tag:hover{background:#ef4444;color:#0a0d0f}
 .ctrls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:11.5px/1 var(--mono)}
 .seg{display:inline-flex;border:1px solid var(--ln)}
 .seg button{padding:4px 7px;color:var(--mt)}

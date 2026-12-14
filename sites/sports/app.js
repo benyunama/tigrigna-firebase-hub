@@ -5,7 +5,7 @@
   const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v43';
+  const CACHE_KEY = 'leon_fb_v44';
   const CACHE_TTL = 300000;
 
   const LEAGUES = {
@@ -397,7 +397,21 @@
       .join('');
   }
 
+  function syncLiveBadge() {
+    const el = $('liveTag');
+    if (!el) return;
+    const all = (S.scoreboard.fixtures || []).concat(S.scoreboard.results || []);
+    const liveCount = all.filter((m) => m.status === 'IN_PLAY' || m.status === 'PAUSED').length;
+    if (liveCount > 0) {
+      el.textContent = S.lang === 'ti' ? '[ቀጥታ ' + liveCount + ']' : '[LIVE ' + liveCount + ']';
+      el.classList.remove('hide');
+    } else {
+      el.classList.add('hide');
+    }
+  }
+
   function render() {
+    syncLiveBadge();
     if (S.filter === 'RESULTS' || S.filter === 'FIXTURES') {
       renderScoreboard(S.filter);
     } else {
@@ -476,6 +490,7 @@
         if (data) {
           S.scoreboard = decodeScoreboard(data);
           writeCache(Date.now());
+          syncLiveBadge();
           if (S.filter === 'RESULTS' || S.filter === 'FIXTURES') render();
         }
       })
@@ -496,6 +511,12 @@
   $('langTi').addEventListener('click', () => setLang('ti'));
   $('langEn').addEventListener('click', () => setLang('en'));
   $('btnRef').addEventListener('click', () => loadAll(true));
+  $('liveTag').addEventListener('click', () => {
+    S.filter = 'FIXTURES';
+    S.league = 'ALL';
+    document.querySelectorAll('.flt').forEach((x) => x.classList.toggle('on', x.dataset.f === 'FIXTURES'));
+    render();
+  });
 
   document.querySelectorAll('.flt').forEach((b) => {
     b.addEventListener('click', () => {
