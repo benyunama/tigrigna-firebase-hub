@@ -31,6 +31,8 @@ a:hover{text-decoration:underline}
 .seg button{padding:4px 7px;color:var(--mt)}
 .seg button.on{background:var(--gn);color:#06120e;font-weight:700}
 .btn{padding:4px 6px;color:var(--gn);font:11.5px/1 var(--mono)}
+.btn-mt{color:var(--mt)}
+.btn-mt.on{color:var(--gn);font-weight:700}
 .btn:hover{text-decoration:underline}
 .btn:disabled{opacity:.5;cursor:wait}
 .ts{color:var(--mt);font:11.5px/1 var(--mono)}
@@ -51,6 +53,20 @@ a:hover{text-decoration:underline}
 .blk{min-width:0}
 .body{font-size:15px;line-height:1.65;color:#cfd9e0;word-break:break-word;margin-bottom:7px}
 .lead{color:#f8fafc;font-weight:600}
+.stat-bar{margin:0 0 8px;padding:6px 8px;border-left:2px solid var(--ln);background:rgba(17,22,26,.65);font:11px/1.55 var(--mono);color:var(--mt);overflow-x:auto;white-space:nowrap}
+.stat-bar .sb-k{color:var(--am);font-weight:700;display:inline-block;min-width:44px}
+.stat-bar .sb-hi{color:var(--tx);font-weight:700}
+.stat-bar .sb-on{color:var(--gn)}
+.stat-bar .sb-off{color:#2f3d47}
+.pl-cc-up{color:var(--gn);font-size:10.5px;margin-left:4px;font-weight:700}
+.pl-cc-dn{color:var(--rd);font-size:10.5px;margin-left:4px;font-weight:700}
+.gloss{max-width:900px;margin:0 auto;background:var(--sf);border-bottom:1px solid var(--ln);padding:10px 12px}
+.gloss-hd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font:700 11.5px/1.3 var(--mono);color:var(--am)}
+.gloss-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px}
+.gloss-row{border-bottom:1px solid var(--ln);padding:5px 0;font-size:12.5px;line-height:1.45}
+.gloss-t{font:700 11.5px/1.3 var(--mono);color:var(--gn)}
+.gloss-ti{color:var(--tx);font-weight:600;margin-left:6px}
+.gloss-d{color:var(--mt);font-size:12px;margin-top:2px}
 .act{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font:11.5px/1 var(--mono);color:var(--mt)}
 .act .shr{color:var(--gn);font-weight:700}
 .act .shr:hover{text-decoration:underline}
@@ -94,6 +110,7 @@ a:hover{text-decoration:underline}
   .item{grid-template-columns:1fr;gap:4px;padding:11px 10px}
   .item-top{display:flex;align-items:center;gap:8px}
   .body{font-size:14.5px;line-height:1.6}
+  .gloss-grid{grid-template-columns:1fr}
   .sb-tbl th,.sb-tbl td{padding:7px 6px}
   .sb-tm{font-size:13px}
   .sb-ht{display:none}

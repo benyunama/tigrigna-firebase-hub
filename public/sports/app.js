@@ -6,8 +6,8 @@
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FPL_API = BASE + '/scoreboard/fpl_pl';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v49';
-  const FPL_CACHE_KEY = 'leon_fpl_v49';
+  const CACHE_KEY = 'leon_fb_v50';
+  const FPL_CACHE_KEY = 'leon_fpl_v50';
   const SITE_URL = 'https://leonfootball.web.app';
   const CACHE_TTL = 300000;
   const FPL_CACHE_TTL = 600000;
@@ -95,8 +95,43 @@
     scoreboard: { updatedAt: '', sourceUrl: FD_SITE, results: [], fixtures: [] },
     fpl: null,
     fplLoading: false,
+    glossOpen: false,
     itemLang: {},
   };
+
+  const GLOSSARY = [
+    ['xG', 'ዝተጸበየ ሸቶ', 'Expected Goals — shot quality score predicting how many goals a team should score.'],
+    ['xPTS', 'ዝተጸበየ ነጥቢ', 'Expected Points — league points a club should earn based on chances created and conceded.'],
+    ['Elo', 'ደረጃ ሓይሊ', 'ClubElo strength rating measuring long-term club power; 100+ gap flags a major upset.'],
+    ['Clean Sheet', 'ሸቶ ዘይተመዝገቦ', 'Match finished by a goalkeeper or defender without conceding a goal.'],
+    ['Goal Diff (GD)', 'ፍልልይ ሸቶ', 'Goals scored minus goals conceded; used to break ties in league tables.'],
+    ['Relegation', 'ምውራድ ሊግ', 'Dropping into a lower division at the end of the season (bottom 3 in the Premier League).'],
+    ['Offside', 'ኦፍሳይድ', 'Attacker positioned closer to the goal line than the second-last opponent when played through.'],
+    ['VAR', 'ዳኛ ቪድዮ (VAR)', 'Video Assistant Referee reviewing goals, penalties, red cards, and mistaken identity.'],
+    ['Loan', 'ብልቓሕ', 'Temporary transfer allowing a player to play for another club for a season or half-season.'],
+    ['Stoppage Time', 'ተወሳኺ ግዜ', 'Extra minutes added at the end of a half for injuries, substitutions, and reviews.'],
+    ['Assist', 'ሓገዝ ሸቶ', 'Final pass or cross directly setting up a teammate to score a goal.'],
+    ['Hat-trick', 'ሃት-ትሪክ (3 ሸቶ)', 'Three goals scored by the same player in a single match.'],
+    ['Possession', 'ምሓዝ ኩዕሶ', 'Percentage of match ball control held by each side.'],
+    ['On Target', 'ናብ መርበብ ዝቐንዐ', 'Shots directed inside the goal frame that either score or force a goalkeeper save.'],
+    ['Form', 'ብቕዓት', 'Recent performance rating or sequence of wins (W), draws (D), and losses (L).'],
+    ['Penalty', 'ቅጽዓት ፍጹም', 'Direct free shot from 11 metres awarded for a foul inside the penalty area.'],
+    ['Suspension', 'ቅጽዓት (እገዳ)', 'Match ban following a red card or accumulated yellow cards.'],
+    ['Matchday (MD)', 'መዓልቲ ጸወታ', 'Scheduled round of fixtures across a league or Champions League stage.'],
+  ];
+
+  const TIER1_TAGS = new Set(['BBC', 'GDN', 'SKY', 'ESPN', 'F24', 'UEFA', 'REUT', 'AP', 'ATH']);
+
+  function sourceTooltip(it) {
+    if (it.sourceType === 'leon-data' || it.type === 'MATCH') {
+      return 'Verified Data · ' + (it.src || 'LEON Football');
+    }
+    const t = String(it.tag || '').toUpperCase();
+    const s = String(it.src || t || 'Football News');
+    if (TIER1_TAGS.has(t)) return 'Tier 1 · ' + s;
+    if (/mail|sun|mirror|express|star|talksport/i.test(s) || t === 'MAIL' || t === 'STD') return 'Press · ' + s;
+    return 'Football Wire · ' + s;
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -178,6 +213,7 @@
           tin: fnum(m, 'tin') || 0,
           f: String(fv(m, 'f') || ''),
           cost: fnum(m, 'cost') || 0,
+          cc: fnum(m, 'cc') || 0,
           own: String(fv(m, 'own') || ''),
           s: String(fv(m, 's') || ''),
           ch: fnum(m, 'ch'),
@@ -237,7 +273,7 @@
 
     const rawType = String(fv(f, 'type') || '').toUpperCase();
     const srcType = String(fv(f, 'sourceType') || '').toLowerCase();
-    const type = rawType === 'MATCH' || srcType === 'football-data' ? 'MATCH' : 'NEWS';
+    const type = rawType === 'MATCH' || srcType === 'football-data' || srcType === 'leon-data' ? 'MATCH' : 'NEWS';
     const src = String(fv(f, 'src') || fv(f, 'sourceName') || 'Football');
     const tag = String(fv(f, 'tag') || inferTag(src, type));
 
@@ -246,15 +282,31 @@
     const enBody = String(fv(f, 'enBody') || fv(f, 'enSummary') || fv(f, 'enSnippet') || fv(f, 'enTitle') || '').trim();
     if (!tiBody && !enBody) return null;
 
+    const msF = f.matchStats && f.matchStats.mapValue && f.matchStats.mapValue.fields;
+    const matchStats = msF
+      ? {
+          h: String(fv(msF, 'h') || ''),
+          a: String(fv(msF, 'a') || ''),
+          hp: fnum(msF, 'hp'),
+          ap: fnum(msF, 'ap'),
+          hs: fnum(msF, 'hs'),
+          as: fnum(msF, 'as'),
+          hot: fnum(msF, 'hot'),
+          aot: fnum(msF, 'aot'),
+        }
+      : null;
+
     return {
       id: (doc.name || '').split('/').pop() || Math.random().toString(36).slice(2),
       type,
+      sourceType: srcType || (type === 'MATCH' ? 'leon-data' : 'rss'),
       tag,
       src,
       publishedAt: String(fv(f, 'publishedAt') || doc.updateTime || ''),
       tiBody,
       enBody,
-      url: safeAttrUrl(fv(f, 'url') || fv(f, 'sourceUrl'), type === 'MATCH'),
+      matchStats: matchStats && matchStats.hp !== null && matchStats.ap !== null ? matchStats : null,
+      url: safeAttrUrl(fv(f, 'url') || fv(f, 'sourceUrl'), type === 'MATCH' || srcType === 'leon-data'),
     };
   }
 
@@ -433,9 +485,9 @@
     return /[\u1200-\u135A]/.test(String(str || ''));
   }
 
-  function formatBodyHtml(text, isNews, useEn) {
+  function formatBodyHtml(text, allowLead, useEn) {
     const s = String(text || '');
-    if (!isNews) return esc(s);
+    if (!allowLead) return esc(s);
     const sep = useEn ? ': ' : '፡ ';
     const idx = s.indexOf(sep);
     if (idx >= 6 && idx <= 120) {
@@ -447,6 +499,58 @@
       );
     }
     return esc(s);
+  }
+
+  function renderStatBar(ms, useEn) {
+    if (!ms || typeof ms.hp !== 'number' || typeof ms.ap !== 'number') return '';
+    const filled = Math.max(0, Math.min(10, Math.round(ms.hp / 10)));
+    const barHtml =
+      '<span class="sb-on">' + '█'.repeat(filled) + '</span><span class="sb-off">' + '░'.repeat(10 - filled) + '</span>';
+    const possLbl = useEn ? 'POSS' : 'ምሓዝ';
+    const shotLbl = useEn ? 'SHOT' : 'ፍተነ';
+    const onLbl = useEn ? 'ON' : 'መርበብ';
+    const hTag = ms.h ? esc(trClub(ms.h)) + ' ' : '';
+    const aTag = ms.a ? ' ' + esc(trClub(ms.a)) : '';
+    const hasShots = typeof ms.hs === 'number' && typeof ms.as === 'number';
+    const shotRow = hasShots
+      ? '<div><span class="sb-k">' + shotLbl + '</span> <span class="sb-hi">' + ms.hs + '</span> (' + (ms.hot ?? 0) + ' ' + onLbl + ') · <span class="sb-hi">' + ms.as + '</span> (' + (ms.aot ?? 0) + ' ' + onLbl + ')</div>'
+      : '';
+    return (
+      '<div class="stat-bar">' +
+      '<div><span class="sb-k">' + possLbl + '</span> ' + hTag + '<span class="sb-hi">' + ms.hp + '%</span> [' + barHtml + '] <span class="sb-hi">' + ms.ap + '%</span>' + aTag + '</div>' +
+      shotRow +
+      '</div>'
+    );
+  }
+
+  function renderGlossary() {
+    const panel = $('glossPanel');
+    const btn = $('btnGloss');
+    if (!panel || !btn) return;
+    btn.classList.toggle('on', S.glossOpen);
+    btn.setAttribute('aria-expanded', S.glossOpen ? 'true' : 'false');
+    if (!S.glossOpen) {
+      panel.classList.add('hide');
+      return;
+    }
+    panel.classList.remove('hide');
+    const title = S.lang === 'ti' ? 'መዝገበ ቃላት ኩዕሶ እግሪ (TI / EN)' : 'FOOTBALL & ANALYTICS GLOSSARY (EN / TI)';
+    panel.innerHTML =
+      '<div class="gloss-hd"><span>' + title + '</span><button class="btn" type="button" id="glossClose">[X]</button></div>' +
+      '<div class="gloss-grid">' +
+      GLOSSARY.map(
+        (g) =>
+          '<div class="gloss-row"><div><span class="gloss-t">' + esc(g[0]) + '</span><span class="gloss-ti">' + esc(g[1]) + '</span></div>' +
+          '<div class="gloss-d">' + esc(g[2]) + '</div></div>'
+      ).join('') +
+      '</div>';
+    const closeBtn = $('glossClose');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => {
+        S.glossOpen = false;
+        renderGlossary();
+      });
+    }
   }
 
   function renderArticles() {
@@ -471,20 +575,24 @@
         const lang = S.itemLang[it.id] || S.lang;
         const useEn = lang === 'en' || !it.tiBody;
         const text = useEn ? it.enBody || it.tiBody : it.tiBody;
+        const isFormula = it.sourceType === 'leon-data' || it.type === 'MATCH';
         const badge =
-          it.type === 'MATCH'
-            ? it.tag && it.tag !== 'MATCH'
-              ? '[MATCH·' + it.tag + ']'
-              : '[MATCH]'
+          isFormula
+            ? it.tag && it.tag.includes('·')
+              ? '[' + it.tag + ']'
+              : it.tag && it.tag !== 'MATCH'
+                ? '[MATCH·' + it.tag + ']'
+                : '[MATCH]'
             : '[' + it.tag + ']';
-        const link = safeAttrUrl(it.url, it.type === 'MATCH');
+        const link = safeAttrUrl(it.url, isFormula);
         const nextLang = useEn ? 'TI' : 'EN';
         const canToggle = Boolean(it.tiBody && it.enBody);
+        const tip = sourceTooltip(it);
 
         const tagEl =
-          it.type === 'NEWS' && link
-            ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="Source: ' + esc(it.src) + '">' + esc(badge) + '</a>'
-            : '<span class="tg' + (it.type === 'MATCH' ? ' match' : '') + '">' + esc(badge) + '</span>';
+          !isFormula && link
+            ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(tip) + '">' + esc(badge) + '</a>'
+            : '<span class="tg' + (isFormula ? ' match' : '') + '" title="' + esc(tip) + '">' + esc(badge) + '</span>';
 
         return (
           '<article class="item">' +
@@ -493,7 +601,8 @@
           tagEl +
           '</div>' +
           '<div class="blk">' +
-          '<p class="body">' + formatBodyHtml(text, it.type === 'NEWS', useEn) + '</p>' +
+          '<p class="body">' + formatBodyHtml(text, true, useEn) + '</p>' +
+          (it.matchStats ? renderStatBar(it.matchStats, useEn) : '') +
           '<div class="act">' +
           '<button class="shr" type="button" data-shr="' + esc(it.id) + '">[SHARE]</button>' +
           (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
@@ -626,6 +735,15 @@
     let tableHtml = '';
     let shareSummary = '';
 
+    const fmtPriceCell = (cost, cc) => {
+      const base = cost ? (cost / 10).toFixed(1) : '-';
+      if (!cc) return base;
+      const delta = (Math.abs(cc) / 10).toFixed(1);
+      return cc > 0
+        ? base + '<span class="pl-cc-up">↑' + delta + '</span>'
+        : base + '<span class="pl-cc-dn">↓' + delta + '</span>';
+    };
+
     if (!rows.length) {
       tableHtml = '<div class="empty">NO STATS IN THIS VIEW YET — RUN SYNC TO POPULATE</div>';
     } else if (S.plTab === 'SCORERS' || S.plTab === 'ASSISTS') {
@@ -678,7 +796,7 @@
             (r, i) =>
               '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
               esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' + esc(r.f) +
-              '</td><td class="pl-num">' + r.pts + '</td><td class="pl-num sb-st">' + (r.cost ? (r.cost / 10).toFixed(1) : '-') +
+              '</td><td class="pl-num">' + r.pts + '</td><td class="pl-num sb-st">' + fmtPriceCell(r.cost, r.cc) +
               '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
           )
           .join('') +
@@ -712,7 +830,7 @@
             (r, i) =>
               '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
               esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">+' + esc(fmtCount(r.tin)) +
-              '</td><td class="pl-num">' + esc(r.f) + '</td><td class="pl-num sb-st">' + (r.cost ? (r.cost / 10).toFixed(1) : '-') +
+              '</td><td class="pl-num">' + esc(r.f) + '</td><td class="pl-num sb-st">' + fmtPriceCell(r.cost, r.cc) +
               '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
           )
           .join('') +
@@ -758,6 +876,7 @@
 
   function render() {
     syncLiveBadge();
+    renderGlossary();
     if (S.filter === 'PL_STATS') {
       renderPlStats();
     } else if (S.filter === 'RESULTS' || S.filter === 'FIXTURES') {
@@ -889,6 +1008,12 @@
 
   $('langTi').addEventListener('click', () => setLang('ti'));
   $('langEn').addEventListener('click', () => setLang('en'));
+  if ($('btnGloss')) {
+    $('btnGloss').addEventListener('click', () => {
+      S.glossOpen = !S.glossOpen;
+      renderGlossary();
+    });
+  }
   $('btnRef').addEventListener('click', () => {
     if (S.filter === 'PL_STATS') loadFpl(true);
     loadAll(true);
@@ -956,6 +1081,11 @@
   });
 
   window.__leonHandleBack = () => {
+    if (S.glossOpen) {
+      S.glossOpen = false;
+      renderGlossary();
+      return true;
+    }
     if (S.filter !== 'ALL') {
       S.filter = 'ALL';
       S.league = 'ALL';

@@ -40,6 +40,13 @@ const {
   cleanHeadlineForTranslation,
   postUpstreamCompletion,
 } = require('./gateway-utils');
+const {
+  MAX_PL_UCL_FORMULA_STORIES,
+  validateLlmSafeEnglish,
+  buildFormulaChangeHashId,
+  fetchAllPlUclSources,
+  buildPlUclFormulaStories,
+} = require('./pl-ucl-data-sources');
 
 const MAX_NEW_ARTICLES_PER_RUN = 25;
 const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
@@ -1100,6 +1107,7 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
     own: String(el?.selected_by_percent ?? '0.0').trim(),
     _form: Number(el?.form) || 0,
     _cost: Number(el?.now_cost) || 0,
+    _cc: Number(el?.cost_change_event) || 0,
     _tinEv: Number(el?.transfers_in_event) || 0,
     _tinAll: Number(el?.transfers_in) || 0,
     _ownNum: Number(el?.selected_by_percent) || 0,
@@ -1133,13 +1141,14 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
     .filter((p) => p._form > 0)
     .sort((a, b) => b._form - a._form || b.pts - a.pts || a.m - b.m)
     .slice(0, cap)
-    .map(({ n, t, p, _form, pts, _cost, own }) => ({
+    .map(({ n, t, p, _form, pts, _cost, _cc, own }) => ({
       n,
       t,
       p,
       f: _form.toFixed(1),
       pts,
       cost: _cost,
+      cc: _cc,
       own,
     }));
 
@@ -1154,13 +1163,14 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
     .filter((p) => p._tin > 0)
     .sort((a, b) => b._tin - a._tin || b._form - a._form || b.pts - a.pts)
     .slice(0, cap)
-    .map(({ n, t, p, _tin, _form, _cost, own }) => ({
+    .map(({ n, t, p, _tin, _form, _cost, _cc, own }) => ({
       n,
       t,
       p,
       tin: _tin,
       f: _form.toFixed(1),
       cost: _cost,
+      cc: _cc,
       own,
     }));
 
@@ -2193,11 +2203,12 @@ function ensureGeezSentenceEnd(tiSentence) {
  */
 async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
   const isMatch = item.type === 'MATCH';
+  const isStrictFormula = Boolean(item.strictFormula || item.sourceType === 'leon-data');
   const summaryLines =
     Array.isArray(item.summaryLines) && item.summaryLines.length > 0
       ? item.summaryLines.slice(0, 3)
       : summarizeEnglishForTranslation(item.enTitle, item.enBody || item.enSummary || item.enTitle, { maxSentences: 3 }).lines;
-  const systemPrompt = isMatch ? MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT : NEWS_TRANSLATOR_SYSTEM_PROMPT;
+  const systemPrompt = isMatch || isStrictFormula ? MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT : NEWS_TRANSLATOR_SYSTEM_PROMPT;
 
   let servedModel = modelTag;
   const callTranslate = async (userContent, maxTokens = 200) => {
@@ -2216,8 +2227,109 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     return String(res?.reply || '').trim();
   };
 
+  const evaluateStrictGate = (srcText, tiCandidate) => {
+    const reasons = [];
+    if (!tiCandidate || !hasSufficientGeez(tiCandidate)) reasons.push('insufficient_geez');
+    const sc = checkScoreGuard(srcText, tiCandidate);
+    if (sc.needsRetry) {
+      reasons.push(`digit_mismatch(missing:${sc.missingNumbers.join(',')}|invented:${sc.inventedNumbers.join(',')})`);
+    }
+    const pr = checkCptPriorLeak(srcText, tiCandidate);
+    if (pr.leaked) reasons.push(`cpt_prior(${pr.matchedTokens.join(',')})`);
+    const mh = checkMatchHallucinationGuard(srcText, tiCandidate);
+    if (mh.violated) reasons.push(`match_hallucination(${mh.reasons.join(',')})`);
+    return { passed: reasons.length === 0, reasons };
+  };
+
   let retryTriggered = false;
   let droppedPriorSentences = 0;
+
+  // Hard-gated sentence-by-sentence translation for numbers-only PL/UCL formula stories (`sourceType: 'leon-data'`)
+  if (isStrictFormula) {
+    const rawLead = String(item.inlineLead || item.enTitle || '').replace(/[.:\s]+$/, '').trim();
+    let cleanTiLead = '';
+    let cleanEnLead = rawLead;
+
+    if (rawLead) {
+      const punctuatedLead = /[.!?]$/.test(rawLead) ? rawLead : `${rawLead}.`;
+      let tiLead = await callTranslate(
+        `Translate this football data lead accurately into Eritrean Tigrigna. Keep EVERY club name, player name, and number exact. NEVER invent stadiums or unmentioned facts:\n\n${punctuatedLead}`,
+        140
+      );
+      let leadGate = evaluateStrictGate(punctuatedLead, tiLead);
+      if (!leadGate.passed) {
+        retryTriggered = true;
+        tiLead = await callTranslate(
+          `Translate ONLY the exact clubs, players, scores, percentages, and numbers in this English lead literally into Eritrean Tigrigna. Keep EVERY number identical, NEVER invent stadium names, NEVER mention Eritrea/Asmara/Biniam unless stated, and NEVER substitute clubs. Output only Ge'ez Tigrigna:\n\n${punctuatedLead}`,
+          140
+        );
+        leadGate = evaluateStrictGate(punctuatedLead, tiLead);
+        if (!leadGate.passed) {
+          return {
+            tiBody: '',
+            tiSummary: '',
+            enBody: item.enBody || item.enSummary || '',
+            enSummary: item.enBody || item.enSummary || '',
+            retryTriggered: true,
+            droppedPriorSentences: 1,
+            hardGateFailed: true,
+            hardGateReason: `lead:${leadGate.reasons.join(';')}`,
+            modelTag: servedModel,
+          };
+        }
+      }
+      cleanTiLead = sanitizeTigrignaOutput(tiLead).replace(/[።.:\s]+$/, '').trim();
+    }
+
+    const strictTiLines = [];
+    for (const srcLine of summaryLines) {
+      let tiLine = await callTranslate(
+        `Translate this football statistics sentence accurately into Eritrean Tigrigna. Keep EVERY number, score, percentage, and club name exact. Do NOT invent stadium names or unstated facts:\n\n${srcLine}`,
+        200
+      );
+      let lineGate = evaluateStrictGate(srcLine, tiLine);
+      if (!lineGate.passed) {
+        retryTriggered = true;
+        tiLine = await callTranslate(
+          `Translate ONLY the exact clubs, players, scores, percentages, and numbers in the English sentence below literally into Eritrean Tigrigna. Keep EVERY number identical, NEVER invent stadium names, NEVER mention Eritrea/Asmara/Biniam unless stated, and NEVER substitute clubs. Output only the Tigrigna translation:\n\n${srcLine}`,
+          200
+        );
+        lineGate = evaluateStrictGate(srcLine, tiLine);
+        if (!lineGate.passed) {
+          return {
+            tiBody: '',
+            tiSummary: '',
+            enBody: item.enBody || item.enSummary || '',
+            enSummary: item.enBody || item.enSummary || '',
+            retryTriggered: true,
+            droppedPriorSentences: 1,
+            hardGateFailed: true,
+            hardGateReason: `sentence:${lineGate.reasons.join(';')}`,
+            modelTag: servedModel,
+          };
+        }
+      }
+      const formatted = ensureGeezSentenceEnd(tiLine);
+      if (formatted) strictTiLines.push(formatted);
+    }
+
+    const tiLinesText = strictTiLines.join(' ').trim();
+    const enLinesText = summaryLines.join(' ').trim();
+    const tiBody = cleanTiLead ? `${cleanTiLead}፡ ${tiLinesText}` : tiLinesText;
+    const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
+    return {
+      tiBody,
+      tiSummary: tiBody,
+      enBody,
+      enSummary: enBody,
+      retryTriggered,
+      droppedPriorSentences: 0,
+      hardGateFailed: false,
+      hardGateReason: null,
+      modelTag: servedModel,
+    };
+  }
+
   const finalLines = [];
   const keptEnLines = [];
 
@@ -2407,6 +2519,8 @@ async function runSportsFeedSync({
   // 1. $0 GPU Results & Fixtures Scoreboard Snapshot (2 fast API calls — no 60s rate-limit sleep!)
   let scoreboardSummary = { written: false, resultsCount: 0, fixturesCount: 0, bytes: 0 };
   let matchFetched = 0;
+  let sbRawResults = [];
+  let sbRawFixtures = [];
   if (fdApiKey) {
     const sbRes = await syncScoreboardSnapshot({
       db,
@@ -2417,6 +2531,8 @@ async function runSportsFeedSync({
       sleepImpl,
       logger,
     });
+    sbRawResults = sbRes.rawResults || [];
+    sbRawFixtures = sbRes.rawFixtures || [];
     scoreboardSummary = {
       written: sbRes.written,
       resultsCount: sbRes.resultsCount,
@@ -2426,45 +2542,44 @@ async function runSportsFeedSync({
     if (Array.isArray(sbRes.errors) && sbRes.errors.length > 0) {
       feedErrors.push(...sbRes.errors);
     }
+  }
 
-    // 2. Fetch European league standings (5 API calls -> 7 total with scoreboard, <= 10 req/min!)
-    //    and generate high-signal formula stories (TITLE_RACE, BIG_FIXTURE, MATCH_HIGHLIGHT, FORM_STREAK, TABLE_BATTLE)
-    const standingsRes = await fetchLeagueStandings({
-      apiKey: fdApiKey,
-      fetchImpl,
-      sleepImpl,
-      logger,
-    });
-    if (Array.isArray(standingsRes.errors) && standingsRes.errors.length > 0) {
-      feedErrors.push(...standingsRes.errors);
+  // 2. Dedicated PL + UCL Multi-Source Data Engine & Numbers-Only Formula Writer (strictly fault-isolated)
+  let plUclSourceStatus = [];
+  let plUclFormulaCount = 0;
+  const plUclRes = await fetchAllPlUclSources({
+    env,
+    now,
+    prefetchedMatches: fdApiKey ? { finished: sbRawResults, upcoming: sbRawFixtures } : null,
+    fetchImpl,
+    sleepImpl,
+    logger,
+  });
+  plUclSourceStatus = plUclRes.sourceStatus || [];
+  const plUclStories = buildPlUclFormulaStories({
+    sources: plUclRes.sources,
+    maxStories: MAX_PL_UCL_FORMULA_STORIES,
+    now,
+  });
+
+  if (plUclStories.length > 0) {
+    plUclFormulaCount = plUclStories.length;
+    matchFetched = plUclStories.length;
+    allFetched.push(...plUclStories);
+  } else if (fdApiKey) {
+    // Fallback ONLY to recent FINISHED match results (never bare routine upcoming fixture stubs)
+    const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
+    const derivedFinished = [];
+    for (const m of [...sbRawResults].reverse().slice(0, MAX_FORMULA_STORIES_PER_RUN)) {
+      const code = String(m?.competition?.code || '').toUpperCase();
+      const comp = compByCode.get(code);
+      if (!comp) continue;
+      const brief = buildFootballDataBrief(m, comp);
+      if (brief) derivedFinished.push(brief);
     }
-
-    const formulaStories = buildFormulaStories({
-      standingsByLeague: standingsRes.standingsByLeague,
-      rawResults: sbRes.rawResults || [],
-      rawFixtures: sbRes.rawFixtures || [],
-      maxStories: MAX_FORMULA_STORIES_PER_RUN,
-      now,
-    });
-
-    if (formulaStories.length > 0) {
-      matchFetched = formulaStories.length;
-      allFetched.push(...formulaStories);
-    } else {
-      // Fallback ONLY to recent FINISHED match results (never routine upcoming fixture stubs)
-      const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
-      const derivedFinished = [];
-      for (const m of [...(sbRes.rawResults || [])].reverse().slice(0, MAX_FORMULA_STORIES_PER_RUN)) {
-        const code = String(m?.competition?.code || '').toUpperCase();
-        const comp = compByCode.get(code);
-        if (!comp) continue;
-        const brief = buildFootballDataBrief(m, comp);
-        if (brief) derivedFinished.push(brief);
-      }
-      if (derivedFinished.length > 0) {
-        matchFetched = derivedFinished.length;
-        allFetched.push(...derivedFinished);
-      }
+    if (derivedFinished.length > 0) {
+      matchFetched = derivedFinished.length;
+      allFetched.push(...derivedFinished);
     }
   }
 
@@ -2516,22 +2631,27 @@ async function runSportsFeedSync({
   let translated = 0;
   let retried = 0;
   let pending = 0;
+  let hardGateRejected = 0;
   let consecutiveGpuErrors = 0;
   let gpuOffline = !completionsUrl;
 
   for (const entry of toProcess) {
     const { item, docRef, isNew } = entry;
     const publishedTs = TimestampClass ? TimestampClass.fromDate(item.publishedAt) : item.publishedAt.toISOString();
+    const isFormulaData = Boolean(item.strictFormula || item.sourceType === 'leon-data');
 
     const compactBase = {
       type: item.type,
+      sourceType: item.sourceType || (item.type === 'MATCH' ? 'leon-data' : 'rss'),
+      ...(item.formula ? { formula: item.formula } : {}),
+      ...(item.matchStats ? { matchStats: item.matchStats } : {}),
       tag: item.tag,
       src: item.src,
       publishedAt: publishedTs,
       enBody: item.enBody || item.enSummary,
       enSummary: item.enBody || item.enSummary,
       enTitle: item.enTitle,
-      url: normalizeAttributionUrl(item.url, item.type === 'MATCH'),
+      url: isFormulaData || item.type === 'MATCH' ? '' : normalizeAttributionUrl(item.url, false),
       modelTag,
     };
 
@@ -2582,6 +2702,19 @@ async function runSportsFeedSync({
         if (isNew) created++;
         translated++;
         if (tr.retryTriggered) retried++;
+        continue;
+      }
+
+      // If a strict formula story failed the 100% digit / zero-hallucination hard gate on retry, skip publishing
+      if (tr && tr.hardGateFailed) {
+        hardGateRejected++;
+        if (logger?.warn) {
+          logger.warn('Skipped formula story after hard-gate failure on retry', {
+            articleId: item.articleId,
+            formula: item.formula || '',
+            reason: tr.hardGateReason || '',
+          });
+        }
         continue;
       }
 
@@ -2638,6 +2771,8 @@ async function runSportsFeedSync({
     ok: true,
     feedsLoaded: activeFeeds.length,
     scoreboard: scoreboardSummary,
+    plUclSources: plUclSourceStatus,
+    plUclFormulaCount,
     fetched: allFetched.length,
     matchFetched,
     newsFetched,
@@ -2646,6 +2781,7 @@ async function runSportsFeedSync({
     created,
     translated,
     retried,
+    hardGateRejected,
     pending,
     gpuOffline,
     feedErrors,
@@ -2659,7 +2795,8 @@ function serializeArticleDoc(id, data) {
     if (val instanceof Date) return val.toISOString();
     return String(val);
   };
-  const type = data.type || (data.sourceType === 'football-data' ? 'MATCH' : 'NEWS');
+  const type = data.type || (data.sourceType === 'football-data' || data.sourceType === 'leon-data' ? 'MATCH' : 'NEWS');
+  const sourceType = data.sourceType || (type === 'MATCH' ? 'leon-data' : 'rss');
   const tiBody =
     data.tiBody ||
     data.tiSummary ||
@@ -2670,6 +2807,7 @@ function serializeArticleDoc(id, data) {
   return {
     id: data.articleId || id,
     type,
+    sourceType,
     tag: data.tag || 'NEWS',
     src: data.src || data.sourceName || '',
     publishedAt: toIso(data.publishedAt),
@@ -2677,7 +2815,8 @@ function serializeArticleDoc(id, data) {
     tiSummary: tiBody,
     enBody,
     enSummary: enBody,
-    url: normalizeAttributionUrl(data.url || data.sourceUrl || '', type === 'MATCH'),
+    url: sourceType === 'leon-data' || type === 'MATCH' ? '' : normalizeAttributionUrl(data.url || data.sourceUrl || '', false),
+    ...(data.matchStats ? { matchStats: data.matchStats } : {}),
     translationStatus: data.translationStatus || 'pending',
     modelTag: data.modelTag || '',
   };
@@ -2735,6 +2874,10 @@ module.exports = {
   fetchLeagueStandings,
   detectFormStreak,
   buildFormulaStories,
+  validateLlmSafeEnglish,
+  buildFormulaChangeHashId,
+  fetchAllPlUclSources,
+  buildPlUclFormulaStories,
   buildFootballDataBrief,
   fetchFootballDataItems,
   checkScoreGuard,

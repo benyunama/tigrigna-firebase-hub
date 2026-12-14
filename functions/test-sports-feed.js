@@ -42,6 +42,10 @@ const {
   fetchLeagueStandings,
   detectFormStreak,
   buildFormulaStories,
+  validateLlmSafeEnglish,
+  buildFormulaChangeHashId,
+  fetchAllPlUclSources,
+  buildPlUclFormulaStories,
   buildFootballDataBrief,
   fetchFootballDataItems,
   checkScoreGuard,
@@ -56,6 +60,22 @@ const {
   runSportsFeedSync,
   serializeArticleDoc,
 } = require('./sports-feed');
+
+const {
+  CLUBELO_TIMEOUT_MS,
+  normalizeClubKey,
+  cleanDisplayClubName,
+  formatFullPlayerName,
+  formatCleanInjurySentence,
+  parseClubEloCsv,
+  parseUnderstatLeagueJson,
+  fetchEspnPlUcl,
+  fetchClubEloRatings,
+  fetchBigBallsData,
+  fetchUefaUclMatches,
+  fetchUnderstatPlXg,
+  fetchFotMobPlUcl,
+} = require('./pl-ucl-data-sources');
 
 function createMockDb() {
   const collections = new Map();
@@ -605,8 +625,8 @@ async function main() {
       { id: 17, name: 'Gameweek 17', is_current: false, is_next: true, deadline_time: '2026-12-19T11:00:00Z' },
     ],
     elements: [
-      { web_name: 'Haaland', team: 13, element_type: 4, goals_scored: 16, assists: 2, minutes: 1400, total_points: 118, form: '7.8', now_cost: 151, selected_by_percent: '68.4', clean_sheets: 7, saves: 0, transfers_in_event: 95000, transfers_in: 900000, status: 'a', chance_of_playing_next_round: null, news: '' },
-      { web_name: 'Salah', team: 12, element_type: 3, goals_scored: 14, assists: 10, minutes: 1420, total_points: 142, form: '9.2', now_cost: 134, selected_by_percent: '61.5', clean_sheets: 9, saves: 0, transfers_in_event: 120000, transfers_in: 1100000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Haaland', team: 13, element_type: 4, goals_scored: 16, assists: 2, minutes: 1400, total_points: 118, form: '7.8', now_cost: 151, cost_change_event: 1, selected_by_percent: '68.4', clean_sheets: 7, saves: 0, transfers_in_event: 95000, transfers_in: 900000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Salah', team: 12, element_type: 3, goals_scored: 14, assists: 10, minutes: 1420, total_points: 142, form: '9.2', now_cost: 134, cost_change_event: -1, selected_by_percent: '61.5', clean_sheets: 9, saves: 0, transfers_in_event: 120000, transfers_in: 1100000, status: 'a', chance_of_playing_next_round: null, news: '' },
       { web_name: 'Saka', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1300, total_points: 112, form: '6.5', now_cost: 105, selected_by_percent: '42.1', clean_sheets: 6, saves: 0, transfers_in_event: 45000, transfers_in: 750000, status: 'd', chance_of_playing_next_round: 75, news: 'Hamstring knock - 75% chance of playing' },
       { web_name: 'Odegaard', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1100, total_points: 98, form: '5.1', now_cost: 83, selected_by_percent: '15.0', clean_sheets: 5, saves: 0, transfers_in_event: 30000, transfers_in: 420000, status: 'i', chance_of_playing_next_round: 0, news: 'Ankle injury - Expected back 26 Dec' },
       { web_name: 'Raya', team: 1, element_type: 1, goals_scored: 0, assists: 0, minutes: 1440, total_points: 88, form: '5.8', now_cost: 56, selected_by_percent: '28.5', clean_sheets: 8, saves: 46, transfers_in_event: 25000, transfers_in: 510000, status: 'a', chance_of_playing_next_round: null, news: '' },
@@ -629,6 +649,8 @@ async function main() {
   assert.equal(fplSnap.topPoints[0].n, 'Salah', 'topPoints must sort descending by total_points');
   assert.equal(fplSnap.topPoints[0].cost, 134, 'topPoints must include cost');
   assert.equal(fplSnap.topForm[0].n, 'Salah');
+  assert.equal(fplSnap.topForm[0].cc, -1, 'topForm must preserve cost_change_event (cc)');
+  assert.equal(fplSnap.topForm[1].cc, 1);
   // cleanSheets: GKP/DEF only with cs > 0; Raya (8 CS, 46 saves) beats Gabriel (8 CS, 0 saves); Salah (MID, 9 CS) excluded
   assert.equal(fplSnap.cleanSheets.length, 2, 'cleanSheets must include only GKP/DEF with clean_sheets > 0');
   assert.equal(fplSnap.cleanSheets[0].n, 'Raya');
@@ -636,6 +658,7 @@ async function main() {
   assert.equal(fplSnap.cleanSheets[1].n, 'Gabriel');
   assert.equal(fplSnap.trendingIn[0].n, 'Salah');
   assert.equal(fplSnap.trendingIn[0].tin, 120000);
+  assert.equal(fplSnap.trendingIn[0].cc, -1, 'trendingIn must preserve cost_change_event (cc)');
   assert.equal(fplSnap.injuries.length, 3, 'Players with empty news must be excluded from injuries');
   assert.equal(fplSnap.injuries[0].n, 'Saka', 'Injuries must sort descending by ownership');
   assert.equal(fplSnap.injuries[0].ch, 75);
@@ -996,7 +1019,268 @@ async function main() {
   assert.equal(offlineRun.pending, 1);
   assert.equal(offlineRun.translated, 0);
 
-  console.log('ALL LEON FOOTBALL single-block & editorial-filter unit checks PASSED (8/8).');
+  // 9. Dedicated PL + UCL Multi-Source Engine, 8 Formulas, Fault Isolation, Dedup & Hard-Gate Translation
+  // 9a. LLM-safe phrasing validator
+  assert.equal(validateLlmSafeEnglish('Arsenal hosts Chelsea at 20:00 UTC.').ok, false);
+  assert.deepEqual(
+    validateLlmSafeEnglish('Arsenal hosts Chelsea and was held to a draw with a clean sheet at 20:00 UTC. This match is part of Matchday 16.').violations.sort(),
+    ['clean_sheet_idiom', 'held_to_a_draw', 'hosts_verb', 'matchday_filler', 'raw_utc']
+  );
+  assert.equal(
+    validateLlmSafeEnglish('Arsenal plays at home against Chelsea on 19 December 2026. Arsenal kept 8 matches without conceding a goal.').ok,
+    true
+  );
+
+  // 9b. ClubElo CSV & Understat JSON parsers + full player/club name & clean injury formatting
+  assert.equal(CLUBELO_TIMEOUT_MS, 4000, 'ClubElo timeout must be trimmed to 4000ms');
+  assert.equal(cleanDisplayClubName('Man City'), 'Manchester City');
+  assert.equal(cleanDisplayClubName('Man United'), 'Manchester United');
+  assert.equal(formatFullPlayerName('Nicolas', 'Jackson', 'N.Jackson'), 'Nicolas Jackson');
+  assert.equal(formatFullPlayerName('Erling', 'Haaland', 'Haaland'), 'Erling Haaland');
+  assert.equal(formatFullPlayerName('João Pedro', 'Junqueira de Jesus', 'João Pedro'), 'João Pedro');
+  const cleanInj = formatCleanInjurySentence('Thigh injury - Unknown return date');
+  assert.equal(cleanInj, 'The club injury report lists a thigh injury with an unknown return date.');
+  assert.equal(/[:-]/.test(cleanInj), false, 'Clean injury sentence must contain no inner colons or hyphens');
+
+  assert.equal(normalizeClubKey('Manchester City FC'), 'man city');
+  assert.equal(normalizeClubKey('Man City'), 'man city');
+  assert.equal(normalizeClubKey('FC Bayern München'), 'bayern');
+  assert.equal(normalizeClubKey('AFC Bournemouth'), 'bournemouth');
+  const eloMap = parseClubEloCsv([
+    'Rank,Club,Country,Level,Elo,From,To',
+    '1,Arsenal,ENG,1,1982.4,2026-12-01,2026-12-14',
+    '2,Man City,ENG,1,1965.2,2026-12-01,2026-12-14',
+    '42,Bournemouth,ENG,1,1790.1,2026-12-01,2026-12-14',
+  ].join('\n'));
+  assert.equal(eloMap.arsenal.elo, 1982);
+  assert.equal(eloMap['man city'].elo, 1965);
+  assert.equal(eloMap.bournemouth.elo, 1790);
+
+  const usParsed = parseUnderstatLeagueJson({
+    teams: {
+      1: {
+        title: 'Arsenal',
+        history: [
+          { pts: 3, scored: 2, missed: 0, xG: 1.4, xGA: 0.7, xpts: 1.8 },
+          { pts: 3, scored: 3, missed: 1, xG: 1.6, xGA: 1.1, xpts: 1.6 },
+          { pts: 3, scored: 2, missed: 0, xG: 1.5, xGA: 0.9, xpts: 1.7 },
+          { pts: 3, scored: 1, missed: 0, xG: 0.9, xGA: 0.8, xpts: 1.2 },
+        ],
+      },
+      2: {
+        title: 'Liverpool',
+        history: [
+          { pts: 1, scored: 1, missed: 1, xG: 2.3, xGA: 0.6, xpts: 2.5 },
+          { pts: 3, scored: 2, missed: 0, xG: 2.1, xGA: 0.4, xpts: 2.6 },
+          { pts: 1, scored: 0, missed: 0, xG: 1.9, xGA: 0.5, xpts: 2.4 },
+          { pts: 3, scored: 2, missed: 1, xG: 2.0, xGA: 0.8, xpts: 2.3 },
+        ],
+      },
+    },
+    players: [{ player_name: 'Bukayo Saka', team_title: 'Arsenal', goals: '9', assists: '7', xG: '6.4', xA: '5.1' }],
+  });
+  assert.equal(usParsed.teams[0].team, 'Arsenal');
+  assert.equal(usParsed.teams[0].rank, 1);
+  assert.equal(usParsed.teams[0].xRank, 2);
+  assert.ok(usParsed.teams[0].ptsDiff >= 5.0);
+
+  // 9c. All 8 numbers-only formula builders
+  const syntheticSources = {
+    footballData: {
+      ok: true,
+      data: {
+        standings: {
+          PL: {
+            code: 'PL',
+            name: 'Premier League',
+            total: [
+              { position: 1, team: 'Arsenal', teamKey: 'arsenal', playedGames: 16, won: 11, draw: 4, lost: 1, points: 37, goalsFor: 31, goalsAgainst: 12, goalDifference: 19 },
+              { position: 2, team: 'Liverpool', teamKey: 'liverpool', playedGames: 16, won: 10, draw: 4, lost: 2, points: 34, goalsFor: 29, goalsAgainst: 14, goalDifference: 15 },
+              { position: 4, team: 'Chelsea', teamKey: 'chelsea', playedGames: 16, won: 9, draw: 4, lost: 3, points: 31, goalsFor: 28, goalsAgainst: 16, goalDifference: 12 },
+            ],
+            home: [
+              { position: 1, team: 'Arsenal', teamKey: 'arsenal', playedGames: 8, won: 7, draw: 1, lost: 0, points: 22, goalsFor: 19, goalsAgainst: 5, goalDifference: 14 },
+            ],
+            away: [],
+          },
+          CL: {
+            code: 'CL',
+            name: 'UEFA Champions League',
+            total: [
+              { position: 1, team: 'Real Madrid', teamKey: 'real madrid', playedGames: 6, won: 6, draw: 0, lost: 0, points: 18, goalsFor: 22, goalsAgainst: 10, goalDifference: 12 },
+              { position: 2, team: 'Bayern Munich', teamKey: 'bayern', playedGames: 6, won: 5, draw: 0, lost: 1, points: 15, goalsFor: 18, goalsAgainst: 7, goalDifference: 11 },
+            ],
+            home: [
+              { position: 1, team: 'Real Madrid', teamKey: 'real madrid', playedGames: 3, won: 3, draw: 0, lost: 0, points: 9, goalsFor: 12, goalsAgainst: 4, goalDifference: 8 },
+            ],
+            away: [],
+          },
+        },
+        scorers: {
+          CL: [
+            { player: 'Kylian Mbappe', team: 'Real Madrid', teamKey: 'real madrid', goals: 8, assists: 2, penalties: 1, playedMatches: 6 },
+            { player: 'Harry Kane', team: 'Bayern Munich', teamKey: 'bayern', goals: 6, assists: 1, penalties: 2, playedMatches: 6 },
+          ],
+        },
+        finishedMatches: [
+          { id: 'f1', comp: 'PL', utcDate: '2026-12-13T14:00:00Z', status: 'FINISHED', home: 'Bournemouth', away: 'Arsenal', homeKey: 'bournemouth', awayKey: 'arsenal', homeScore: 2, awayScore: 1 },
+        ],
+        upcomingMatches: [
+          { id: 'u1', comp: 'PL', utcDate: '2026-12-19T17:30:00Z', status: 'SCHEDULED', home: 'Arsenal', away: 'Chelsea', homeKey: 'arsenal', awayKey: 'chelsea' },
+          { id: 'u2', comp: 'PL', utcDate: '2026-12-20T16:30:00Z', status: 'SCHEDULED', home: 'Liverpool', away: 'Bournemouth', homeKey: 'liverpool', awayKey: 'bournemouth' },
+        ],
+      },
+    },
+    fpl: {
+      ok: true,
+      data: {
+        topScorers: [
+          { name: 'Haaland', team: 'Manchester City', teamKey: 'man city', goals: 16, assists: 2 },
+          { name: 'Salah', team: 'Liverpool', teamKey: 'liverpool', goals: 13, assists: 9 },
+        ],
+        topAssists: [
+          { name: 'Saka', team: 'Arsenal', teamKey: 'arsenal', assists: 10, goals: 8 },
+        ],
+        highOwnInjuries: [
+          { name: 'Saka', team: 'Arsenal', teamKey: 'arsenal', ownership: 38.2, status: 'd', chance: 75, news: 'Hamstring knock - 75% chance of playing' },
+        ],
+        topScorerByClub: {
+          arsenal: { name: 'Saka', goals: 8 },
+          chelsea: { name: 'Palmer', goals: 11 },
+        },
+      },
+    },
+    espn: {
+      ok: true,
+      data: {
+        matches: [
+          {
+            id: '401878746',
+            comp: 'PL',
+            compName: 'Premier League',
+            utcDate: '2026-12-13T14:00:00Z',
+            home: 'Bournemouth',
+            away: 'Arsenal',
+            homeKey: 'bournemouth',
+            awayKey: 'arsenal',
+            homeScore: 2,
+            awayScore: 1,
+            stats: {
+              home: { possessionPct: 46.1, totalShots: 18, shotsOnTarget: 6, wonCorners: 6, saves: 4 },
+              away: { possessionPct: 53.9, totalShots: 13, shotsOnTarget: 5, wonCorners: 5, saves: 2 },
+            },
+          },
+        ],
+      },
+    },
+    clubElo: { ok: true, data: { date: '2026-12-14', ratingsByKey: eloMap } },
+    bigBalls: { ok: false, skipped: true, data: { eplMatches: [], uclMatches: [], eplXgLeaders: [] } },
+    uefa: { ok: true, data: { seasonYear: 2027, finishedMatches: [], upcomingMatches: [] } },
+    understat: { ok: true, data: { seasonStartYear: 2026, ...usParsed } },
+    fotMob: { ok: false, data: { PL: null, CL: null } },
+  };
+
+  const plUclBuilt = buildPlUclFormulaStories({ sources: syntheticSources, maxStories: 8, now: testNow });
+  assert.equal(plUclBuilt.length, 8, 'All 8 distinct PL/UCL formulas must build cleanly');
+  const formulaNames = new Set(plUclBuilt.map((s) => s.formula));
+  for (const expectedFormula of [
+    'ESPN_BOX_SCORE',
+    'CLUBELO_UPSET',
+    'FPL_SCORERS_RACE',
+    'UCL_SCORERS_RACE',
+    'UNDERSTAT_XG_GAP',
+    'TABLE_RACE',
+    'FPL_INJURY_ALERT',
+    'PL_BIG_PREVIEW',
+  ]) {
+    assert.ok(formulaNames.has(expectedFormula), `Missing expected formula: ${expectedFormula}`);
+  }
+  for (const st of plUclBuilt) {
+    assert.equal(st.url, '', `Formula ${st.formula} must have empty url`);
+    assert.equal(st.sourceType, 'leon-data', `Formula ${st.formula} must set sourceType='leon-data'`);
+    assert.equal(st.strictFormula, true);
+    assert.equal(validateLlmSafeEnglish(st.enBody).ok, true, `Formula ${st.formula} failed LLM-safe check: ${st.enBody}`);
+    assert.equal(/\bsit(?:ting)?\b/i.test(st.enBody), false, `Formula ${st.formula} must use plain verbs instead of sit/sitting: ${st.enBody}`);
+  }
+  const espnBoxStory = plUclBuilt.find((s) => s.formula === 'ESPN_BOX_SCORE');
+  assert.deepEqual(espnBoxStory.matchStats, {
+    h: 'Bournemouth',
+    a: 'Arsenal',
+    hp: 46,
+    ap: 54,
+    hs: 18,
+    as: 13,
+    hot: 6,
+    aot: 5,
+  }, 'ESPN_BOX_SCORE must attach compact matchStats for terminal stat bar rendering');
+
+  // 9d. Change-only number-hash deduplication
+  const idA1 = buildFormulaChangeHashId('FPL_SCORERS_RACE', ['Haaland', 16, 'Salah', 13]);
+  const idA2 = buildFormulaChangeHashId('FPL_SCORERS_RACE', ['Haaland', 16, 'Salah', 13]);
+  const idB1 = buildFormulaChangeHashId('FPL_SCORERS_RACE', ['Haaland', 17, 'Salah', 13]);
+  assert.equal(idA1, idA2, 'Unchanged numbers must produce identical change-only Firestore doc ID');
+  assert.notEqual(idA1, idB1, 'Changed goal tally must produce a fresh Firestore doc ID');
+
+  // 9e. Fault-isolation across unofficial adapters (403 / timeout / HTML error page must NEVER throw)
+  const fail403Fetch = async () => ({ ok: false, status: 403, text: async () => 'Forbidden', json: async () => ({}) });
+  const failErrFetch = async () => {
+    throw new Error('ETIMEDOUT');
+  };
+  const silentLog = { warn() {}, error() {}, info() {} };
+  assert.equal((await fetchEspnPlUcl({ fetchImpl: fail403Fetch, logger: silentLog })).ok, false);
+  assert.equal((await fetchClubEloRatings({ fetchImpl: failErrFetch, logger: silentLog })).ok, false);
+  assert.equal((await fetchBigBallsData({ apiKey: '', fetchImpl: fail403Fetch, logger: silentLog })).skipped, true);
+  assert.equal((await fetchUefaUclMatches({ fetchImpl: fail403Fetch, logger: silentLog })).ok, false);
+  assert.equal(
+    (await fetchUnderstatPlXg({
+      fetchImpl: async () => ({ ok: true, status: 200, text: async () => '<!DOCTYPE html><html>Error</html>' }),
+      logger: silentLog,
+    })).ok,
+    false
+  );
+  assert.equal((await fetchFotMobPlUcl({ fetchImpl: fail403Fetch, logger: silentLog })).ok, false);
+  const allFailRes = await fetchAllPlUclSources({ env: {}, fetchImpl: failErrFetch, sleepImpl: async () => {}, logger: silentLog });
+  assert.equal(allFailRes.sourceStatus.length, 8);
+  assert.equal(allFailRes.sourceStatus.every((s) => !s.ok), true);
+  assert.equal(allFailRes.sources.understat.skipped, true, 'Understat must be disabled/skipped by default');
+
+  // 9f. Hard-gate strict translation: 100% digit exactness + zero phantom stadium (rejects on persistent failure)
+  const xgFormulaItem = plUclBuilt.find((s) => s.formula === 'UNDERSTAT_XG_GAP');
+  const strictRejectDigit = await translateWireItem(xgFormulaItem, {
+    completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+    apiKey: 'tok',
+    modelTag: 'full100_sft_v4',
+    timeoutMs: 10000,
+    callUpstream: async () => ({
+      model: 'full100_sft_v4',
+      // Drops all decimal numbers -> fails 100% digit exactness on attempt 1 AND retry
+      reply: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ብጽቡቕ ብቕዓት ትጻወት ኣላ።',
+    }),
+  });
+  assert.equal(strictRejectDigit.hardGateFailed, true, 'Formula story with dropped digits after retry must hard-fail');
+  assert.equal(strictRejectDigit.tiBody, '');
+
+  const previewItem = plUclBuilt.find((s) => s.formula === 'PL_BIG_PREVIEW');
+  let venueAttempts = 0;
+  const strictRejectVenue = await translateWireItem(previewItem, {
+    completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+    apiKey: 'tok',
+    modelTag: 'full100_sft_v4',
+    timeoutMs: 10000,
+    callUpstream: async ({ payload }) => {
+      venueAttempts++;
+      const u = payload.messages[1].content;
+      if (u.includes('plays at home against Chelsea in the Premier League.')) {
+        return { model: 'full100_sft_v4', reply: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ኣብ ሜዳኣ ምስ ቸልሲ ትጻወት።' };
+      }
+      // Persistently injects phantom stadium ቪሰንተ ካልደሮን even on retry
+      return { model: 'full100_sft_v4', reply: 'ቀዳመይቲ ኣርሰናል 19 ታሕሳስ 2026 ኣብ ቪሰንተ ካልደሮን ምስ 4ይቲ ቸልሲ ትጻወት።' };
+    },
+  });
+  assert.equal(strictRejectVenue.hardGateFailed, true, 'Formula story with persistent phantom stadium must hard-fail');
+  assert.ok(venueAttempts >= 3, 'Must retry once before hard-rejecting');
+
+  console.log('ALL LEON FOOTBALL single-block, editorial-filter & PL/UCL multi-source unit checks PASSED (9/9).');
 }
 
 main().catch((err) => {

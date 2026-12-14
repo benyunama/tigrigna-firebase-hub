@@ -12,7 +12,7 @@
 <meta property="og:url" content="https://leonfootball.web.app/">
 <meta name="twitter:card" content="summary">
 <title>LEON FOOTBALL</title>
-<link rel="stylesheet" href="./styles.css?v=4.9">
+<link rel="stylesheet" href="./styles.css?v=5.0">
 </head>
 <body>
 <header class="hdr">
@@ -23,6 +23,7 @@
         <button id="langTi" class="on" type="button">TI</button>
         <button id="langEn" type="button">EN</button>
       </div>
+      <button id="btnGloss" class="btn btn-mt" type="button" title="Football &amp; analytics glossary" aria-expanded="false">[?]</button>
       <button id="btnRef" class="btn" type="button">[REFRESH]</button>
       <span id="updAt" class="ts">--:--</span>
     </div>
@@ -38,11 +39,12 @@
   </nav>
   <div id="lgBar" class="bar lg-bar hide" role="tablist" aria-label="League filter"></div>
 </header>
+<section id="glossPanel" class="gloss hide" aria-label="Football glossary"></section>
 <main id="wire" class="wire" aria-live="polite"></main>
 <footer class="ftr">
   <span>LEON FOOTBALL</span>
   <span>MATCH DATA: <a href="https://www.football-data.org/" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a> · NEWS VIA RSS LINKS</span>
 </footer>
-<script src="./app.js?v=4.9" defer></script>
+<script src="./app.js?v=5.0" defer></script>
 </body>
 </html>

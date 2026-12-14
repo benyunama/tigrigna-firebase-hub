@@ -25,6 +25,8 @@ const {
   runSportsFeedSync,
   syncScoreboardSnapshot,
   syncFplSnapshot,
+  fetchAllPlUclSources,
+  buildPlUclFormulaStories,
 } = require(path.join(FUNCTIONS_DIR, 'sports-feed'));
 
 const COLD_START_WARMUP_TIMEOUT_MS = 150000;
@@ -34,10 +36,13 @@ function parseArgs(argv) {
   let maxArticles = MAX_NEW_ARTICLES_PER_RUN;
   let dryRun = false;
   let purgeExisting = false;
+  let plUclDryRun = false;
 
   for (const arg of argv.slice(2)) {
     if (arg === '--dry-run') {
       dryRun = true;
+    } else if (arg === '--pl-ucl-dry-run') {
+      plUclDryRun = true;
     } else if (arg === '--purge-existing') {
       purgeExisting = true;
     } else if (arg.startsWith('--max=')) {
@@ -47,7 +52,7 @@ function parseArgs(argv) {
       }
     }
   }
-  return { maxArticles, dryRun, purgeExisting };
+  return { maxArticles, dryRun, purgeExisting, plUclDryRun };
 }
 
 async function purgeExistingArticles(db) {
@@ -221,7 +226,7 @@ function initFirestoreAdmin(env) {
 }
 
 async function main() {
-  const { maxArticles, dryRun, purgeExisting } = parseArgs(process.argv);
+  const { maxArticles, dryRun, purgeExisting, plUclDryRun } = parseArgs(process.argv);
   const env = loadLocalEnvFallback(process.env);
   const log = {
     info: (...args) => console.log('[INFO]', ...args),
@@ -229,8 +234,27 @@ async function main() {
     error: (...args) => console.error('[ERROR]', ...args),
   };
 
+  if (plUclDryRun) {
+    console.log(
+      `[LEON PL+UCL Dry-Run ($0 GPU)] footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)}`
+    );
+    const res = await fetchAllPlUclSources({ env, logger: log });
+    console.log('\n=== PL+UCL SOURCE STATUS ===');
+    for (const s of res.sourceStatus) {
+      const state = s.ok ? 'OK' : s.skipped ? 'SKIPPED' : 'WARN';
+      console.log(`  ${s.source.padEnd(18)} ${state.padEnd(8)} records=${String(s.records).padStart(4)}${s.warning ? ` | ${s.warning}` : ''}`);
+    }
+    const stories = buildPlUclFormulaStories({ sources: res.sources });
+    console.log(`\n=== GENERATED PL+UCL FORMULA STORIES (${stories.length}) ===`);
+    stories.forEach((st, idx) => {
+      console.log(`\n[${idx + 1}] [${st.tag}] (${st.formula}) id=${st.articleId} url="${st.url}" sourceType=${st.sourceType}`);
+      console.log(`  ${st.enBody}`);
+    });
+    return;
+  }
+
   console.log(
-    `[LEON Football Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)}`
+    `[LEON Football Sync] mode=${dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)}`
   );
 
   let db;
