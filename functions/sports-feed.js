@@ -61,7 +61,8 @@ const FOOTBALL_DATA_TIMEOUT_MS = 12000;
 const FPL_BOOTSTRAP_URL = 'https://fantasy.premierleague.com/api/bootstrap-static/';
 const FPL_FETCH_TIMEOUT_MS = 10000;
 const FPL_BUCKET_LIMIT = 50;
-const FPL_POS_CODES = Object.freeze({ 1: 'GKP', 2: 'DEF', 3: 'MID', 4: 'FWD' });
+const FPL_MAX_RAW_BYTES = 250000;
+const FPL_POS_CODES = Object.freeze({ 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' });
 const FOOTBALL_DATA_SITE_URL = 'https://www.football-data.org/';
 const DEFAULT_OPML_PATH = path.resolve(__dirname, '..', 'config', 'feeds.opml');
 
@@ -1195,14 +1196,102 @@ async function syncLeagueTablesSnapshot({
 }
 
 /**
- * Compresses the ~1.8 MB FPL `bootstrap-static/` payload into one compact
- * 50-row x 7-bucket snapshot (~6-8 KB gzip) for `apps/sports/scoreboard/fpl_pl`.
+ * Derives classic 7 leaderboard views from the unified all-players array (`players[]`)
+ * for backward compatibility with callers/tests without duplicating data in Firestore.
+ */
+function deriveFplLeaderboards(players = [], { limit = FPL_BUCKET_LIMIT } = {}) {
+  const cap = Math.max(1, Math.min(50, Number(limit) || FPL_BUCKET_LIMIT));
+  const list = (Array.isArray(players) ? players : []).map((p) => ({
+    id: Number(p.id) || 0,
+    n: String(p.n || ''),
+    fn: String(p.fn || p.n || ''),
+    t: String(p.t || 'PL'),
+    p: String(p.p || 'MID'),
+    s: String(p.s || 'a'),
+    ch: p.ch === undefined ? null : p.ch,
+    nw: String(p.nw || ''),
+    g: Number(p.g) || 0,
+    a: Number(p.a) || 0,
+    xg: Number(p.xg) || 0,
+    xa: Number(p.xa) || 0,
+    xgi: Number(p.xgi) || 0,
+    m: Number(p.m) || 0,
+    st: Number(p.st) || 0,
+    cs: Number(p.cs) || 0,
+    gc: Number(p.gc) || 0,
+    xgc: Number(p.xgc) || 0,
+    sv: Number(p.sv) || 0,
+    yc: Number(p.yc) || 0,
+    rc: Number(p.rc) || 0,
+    bn: Number(p.bn) || 0,
+    bp: Number(p.bp) || 0,
+    f: Number(p.f) || 0,
+    pts: Number(p.pts) || 0,
+    pr: Number(p.pr) || 0,
+    cc: Number(p.cc) || 0,
+    ow: Number(p.ow) || 0,
+    ti: Number(p.ti) || 0,
+    to: Number(p.to) || 0,
+  }));
+
+  const ownStr = (v) => v.toFixed(1);
+
+  const topScorers = [...list]
+    .filter((p) => p.g > 0)
+    .sort((a, b) => b.g - a.g || b.a - a.a || a.m - b.m || b.pts - a.pts)
+    .slice(0, cap)
+    .map(({ n, t, p, g, a, m, pts, ow }) => ({ n, t, p, g, a, m, pts, own: ownStr(ow) }));
+
+  const topAssists = [...list]
+    .filter((p) => p.a > 0)
+    .sort((a, b) => b.a - a.a || b.g - a.g || a.m - b.m || b.pts - a.pts)
+    .slice(0, cap)
+    .map(({ n, t, p, g, a, m, pts, ow }) => ({ n, t, p, g, a, m, pts, own: ownStr(ow) }));
+
+  const topPoints = [...list]
+    .filter((p) => p.pts > 0)
+    .sort((a, b) => b.pts - a.pts || b.g - a.g || b.a - a.a || a.m - b.m)
+    .slice(0, cap)
+    .map(({ n, t, p, g, a, pts, pr, ow }) => ({ n, t, p, g, a, pts, cost: pr, own: ownStr(ow) }));
+
+  const topForm = [...list]
+    .filter((p) => p.f > 0)
+    .sort((a, b) => b.f - a.f || b.pts - a.pts || a.m - b.m)
+    .slice(0, cap)
+    .map(({ n, t, p, f, pts, pr, cc, ow }) => ({ n, t, p, f: f.toFixed(1), pts, cost: pr, cc, own: ownStr(ow) }));
+
+  const cleanSheets = [...list]
+    .filter((p) => (p.p === 'GK' || p.p === 'GKP' || p.p === 'DEF') && p.cs > 0)
+    .sort((a, b) => b.cs - a.cs || b.sv - a.sv || b.pts - a.pts || a.m - b.m)
+    .slice(0, cap)
+    .map(({ n, t, p, cs, sv, pts, ow }) => ({ n, t, p, cs, sv, pts, own: ownStr(ow) }));
+
+  const trendingIn = [...list]
+    .filter((p) => p.ti > 0)
+    .sort((a, b) => b.ti - a.ti || b.f - a.f || b.pts - a.pts)
+    .slice(0, cap)
+    .map(({ n, t, p, ti, f, pr, cc, ow }) => ({ n, t, p, tin: ti, f: f.toFixed(1), cost: pr, cc, own: ownStr(ow) }));
+
+  const injuries = [...list]
+    .filter((p) => p.s !== 'a' && p.nw.length > 0)
+    .sort((a, b) => b.ow - a.ow || b.pts - a.pts)
+    .slice(0, cap)
+    .map(({ n, t, s, ch, nw, ow }) => ({ n, t, s, ch, news: nw, own: ownStr(ow) }));
+
+  return { topScorers, topAssists, topPoints, topForm, cleanSheets, trendingIn, injuries };
+}
+
+/**
+ * Compresses the ~1.8 MB FPL `bootstrap-static/` payload into one compact,
+ * unified all-players snapshot (`players[]`, ~110-140 KB raw / ~25-32 KB gzip)
+ * for `apps/sports/scoreboard/fpl_pl` — zero duplicated Top-50 arrays in Firestore.
+ * Backward-compatible helper getters (`topScorers`, `topAssists`, etc.) are attached
+ * non-enumerably so existing callers/tests work seamlessly without bloating Firestore.
  */
 function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUCKET_LIMIT } = {}) {
   const teams = Array.isArray(data?.teams) ? data.teams : [];
   const events = Array.isArray(data?.events) ? data.events : [];
   const elements = Array.isArray(data?.elements) ? data.elements : [];
-  const cap = Math.max(1, Math.min(50, Number(limit) || FPL_BUCKET_LIMIT));
 
   const teamById = new Map();
   for (const t of teams) {
@@ -1220,111 +1309,106 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
       }
     : null;
 
-  const mapPlayerBase = (el) => ({
-    n: String(el?.web_name || el?.second_name || '').trim(),
-    t: teamById.get(Number(el?.team)) || 'PL',
-    p: FPL_POS_CODES[Number(el?.element_type)] || 'MID',
-    _type: Number(el?.element_type) || 3,
-    g: Number(el?.goals_scored) || 0,
-    a: Number(el?.assists) || 0,
-    m: Number(el?.minutes) || 0,
-    pts: Number(el?.total_points) || 0,
-    cs: Number(el?.clean_sheets) || 0,
-    sv: Number(el?.saves) || 0,
-    own: String(el?.selected_by_percent ?? '0.0').trim(),
-    _form: Number(el?.form) || 0,
-    _cost: Number(el?.now_cost) || 0,
-    _cc: Number(el?.cost_change_event) || 0,
-    _tinEv: Number(el?.transfers_in_event) || 0,
-    _tinAll: Number(el?.transfers_in) || 0,
-    _ownNum: Number(el?.selected_by_percent) || 0,
-    _status: String(el?.status || 'a').trim().toLowerCase(),
-    _ch: el?.chance_of_playing_next_round == null ? null : Number(el.chance_of_playing_next_round),
-    _news: String(el?.news || '').replace(/\s+/g, ' ').trim(),
-  });
+  const useEventTransfers = elements.some((el) => Number(el?.transfers_in_event) > 0);
+  const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+  const r1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
 
-  const normalized = elements.map(mapPlayerBase).filter((p) => p.n);
-  const useEventTransfers = normalized.some((p) => p._tinEv > 0);
+  const players = [];
+  for (let idx = 0; idx < elements.length; idx++) {
+    const el = elements[idx];
+    const n = String(el?.web_name || el?.second_name || '').trim();
+    if (!n) continue;
 
-  const topScorers = [...normalized]
-    .filter((p) => p.g > 0)
-    .sort((a, b) => b.g - a.g || b.a - a.a || a.m - b.m || b.pts - a.pts)
-    .slice(0, cap)
-    .map(({ n, t, p, g, a, m, pts, own }) => ({ n, t, p, g, a, m, pts, own }));
+    const first = String(el?.first_name || '').trim();
+    const second = String(el?.second_name || '').trim();
+    const fullRaw = `${first} ${second}`.replace(/\s+/g, ' ').trim();
+    const fn = fullRaw && fullRaw !== n ? fullRaw : '';
 
-  const topAssists = [...normalized]
-    .filter((p) => p.a > 0)
-    .sort((a, b) => b.a - a.a || b.g - a.g || a.m - b.m || b.pts - a.pts)
-    .slice(0, cap)
-    .map(({ n, t, p, g, a, m, pts, own }) => ({ n, t, p, g, a, m, pts, own }));
+    const id = Number(el?.id) || idx + 1;
+    const t = teamById.get(Number(el?.team)) || 'PL';
+    const p = FPL_POS_CODES[Number(el?.element_type)] || 'MID';
+    const s = String(el?.status || 'a').trim().toLowerCase() || 'a';
+    const ch = el?.chance_of_playing_next_round == null ? null : Number(el.chance_of_playing_next_round);
+    const rawNews = String(el?.news || '').replace(/\s+/g, ' ').trim();
+    const nw = rawNews.length > 115 ? `${rawNews.slice(0, 112).trim()}…` : rawNews;
 
-  const topPoints = [...normalized]
-    .filter((p) => p.pts > 0)
-    .sort((a, b) => b.pts - a.pts || b.g - a.g || b.a - a.a || a.m - b.m)
-    .slice(0, cap)
-    .map(({ n, t, p, g, a, pts, _cost, own }) => ({ n, t, p, g, a, pts, cost: _cost, own }));
+    const g = Number(el?.goals_scored) || 0;
+    const a = Number(el?.assists) || 0;
+    const xg = r2(el?.expected_goals);
+    const xa = r2(el?.expected_assists);
+    const xgi = r2(el?.expected_goal_involvements);
+    const m = Number(el?.minutes) || 0;
+    const st = Number(el?.starts) || 0;
+    const cs = Number(el?.clean_sheets) || 0;
+    const gc = Number(el?.goals_conceded) || 0;
+    const xgc = r2(el?.expected_goals_conceded);
+    const sv = Number(el?.saves) || 0;
+    const yc = Number(el?.yellow_cards) || 0;
+    const rc = Number(el?.red_cards) || 0;
+    const bn = Number(el?.bonus) || 0;
+    const bp = Number(el?.bps) || 0;
+    const f = r1(el?.form);
+    const pts = Number(el?.total_points) || 0;
+    const pr = Number(el?.now_cost) || 0;
+    const cc = Number(el?.cost_change_event) || 0;
+    const ow = r1(el?.selected_by_percent);
+    const ti = useEventTransfers ? Number(el?.transfers_in_event) || 0 : Number(el?.transfers_in) || 0;
+    const to = useEventTransfers ? Number(el?.transfers_out_event) || 0 : Number(el?.transfers_out) || 0;
 
-  const topForm = [...normalized]
-    .filter((p) => p._form > 0)
-    .sort((a, b) => b._form - a._form || b.pts - a.pts || a.m - b.m)
-    .slice(0, cap)
-    .map(({ n, t, p, _form, pts, _cost, _cc, own }) => ({
-      n,
-      t,
-      p,
-      f: _form.toFixed(1),
-      pts,
-      cost: _cost,
-      cc: _cc,
-      own,
-    }));
+    // Sparse-zero encoding keeps ~683 players comfortably < 160 KB raw / < 35 KB gzip
+    const row = { id, n, t, p, pr, ow };
+    if (fn) row.fn = fn;
+    if (s !== 'a') row.s = s;
+    if (ch !== null) row.ch = ch;
+    if (nw) row.nw = nw;
+    if (g) row.g = g;
+    if (a) row.a = a;
+    if (xg) row.xg = xg;
+    if (xa) row.xa = xa;
+    if (xgi) row.xgi = xgi;
+    if (m) row.m = m;
+    if (st) row.st = st;
+    if (cs) row.cs = cs;
+    if (gc) row.gc = gc;
+    if (xgc) row.xgc = xgc;
+    if (sv) row.sv = sv;
+    if (yc) row.yc = yc;
+    if (rc) row.rc = rc;
+    if (bn) row.bn = bn;
+    if (bp) row.bp = bp;
+    if (f) row.f = f;
+    if (pts) row.pts = pts;
+    if (cc) row.cc = cc;
+    if (ti) row.ti = ti;
+    if (to) row.to = to;
+    players.push(row);
+  }
 
-  const cleanSheets = [...normalized]
-    .filter((p) => (p._type === 1 || p._type === 2) && p.cs > 0)
-    .sort((a, b) => b.cs - a.cs || b.sv - a.sv || b.pts - a.pts || a.m - b.m)
-    .slice(0, cap)
-    .map(({ n, t, p, cs, sv, pts, own }) => ({ n, t, p, cs, sv, pts, own }));
+  // Default order: highest total points -> goals -> minutes -> ownership
+  players.sort((a, b) => (b.pts || 0) - (a.pts || 0) || (b.g || 0) - (a.g || 0) || (b.m || 0) - (a.m || 0) || (b.ow || 0) - (a.ow || 0));
 
-  const trendingIn = [...normalized]
-    .map((p) => ({ ...p, _tin: useEventTransfers ? p._tinEv : p._tinAll }))
-    .filter((p) => p._tin > 0)
-    .sort((a, b) => b._tin - a._tin || b._form - a._form || b.pts - a.pts)
-    .slice(0, cap)
-    .map(({ n, t, p, _tin, _form, _cost, _cc, own }) => ({
-      n,
-      t,
-      p,
-      tin: _tin,
-      f: _form.toFixed(1),
-      cost: _cost,
-      cc: _cc,
-      own,
-    }));
-
-  const injuries = [...normalized]
-    .filter((p) => p._status !== 'a' && p._news.length > 0)
-    .sort((a, b) => b._ownNum - a._ownNum || b.pts - a.pts)
-    .slice(0, cap)
-    .map(({ n, t, _status, _ch, _news, own }) => ({
-      n,
-      t,
-      s: _status,
-      ch: _ch,
-      news: _news.length > 115 ? `${_news.slice(0, 112).trim()}…` : _news,
-      own,
-    }));
-
-  return {
+  const snapshot = {
+    schemaVersion: 2,
     updatedAt: now.toISOString(),
     nextGw,
-    topScorers,
-    topAssists,
-    topPoints,
-    topForm,
-    cleanSheets,
-    trendingIn,
-    injuries,
+    players,
   };
+
+  // Attach non-enumerable derived leaderboards for backward-compatible callers/tests
+  let derivedCache = null;
+  const getDerived = () => {
+    if (!derivedCache) derivedCache = deriveFplLeaderboards(players, { limit });
+    return derivedCache;
+  };
+  for (const key of ['topScorers', 'topAssists', 'topPoints', 'topForm', 'cleanSheets', 'trendingIn', 'injuries']) {
+    Object.defineProperty(snapshot, key, {
+      enumerable: false,
+      configurable: true,
+      get: () => getDerived()[key],
+    });
+  }
+
+  return snapshot;
 }
 
 /**
@@ -1382,27 +1466,32 @@ async function syncFplSnapshot(
 
     const bytes = Buffer.byteLength(JSON.stringify(res.snapshot), 'utf8');
     const payload = {
-      ...res.snapshot,
+      schemaVersion: res.snapshot.schemaVersion || 2,
       updatedAt: TimestampClass ? TimestampClass.fromDate(now) : res.snapshot.updatedAt,
+      nextGw: res.snapshot.nextGw,
+      players: res.snapshot.players,
     };
 
     if (db) {
       await db.collection('apps').doc('sports').collection('scoreboard').doc('fpl_pl').set(payload);
     }
 
+    const derived = deriveFplLeaderboards(res.snapshot.players);
     return {
       ok: true,
       written: Boolean(db),
       bytes,
+      playerCount: res.snapshot.players.length,
       nextGw: res.snapshot.nextGw?.name || '',
       counts: {
-        scorers: res.snapshot.topScorers.length,
-        assists: res.snapshot.topAssists.length,
-        points: res.snapshot.topPoints.length,
-        form: res.snapshot.topForm.length,
-        cleanSheets: res.snapshot.cleanSheets.length,
-        trendingIn: res.snapshot.trendingIn.length,
-        injuries: res.snapshot.injuries.length,
+        players: res.snapshot.players.length,
+        scorers: derived.topScorers.length,
+        assists: derived.topAssists.length,
+        points: derived.topPoints.length,
+        form: derived.topForm.length,
+        cleanSheets: derived.cleanSheets.length,
+        trendingIn: derived.trendingIn.length,
+        injuries: derived.injuries.length,
       },
       snapshot: res.snapshot,
     };
@@ -3262,6 +3351,7 @@ module.exports = {
   FOOTBALL_DATA_SITE_URL,
   FPL_BOOTSTRAP_URL,
   FPL_BUCKET_LIMIT,
+  FPL_MAX_RAW_BYTES,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
   STANDINGS_LEAGUES,
@@ -3297,6 +3387,7 @@ module.exports = {
   syncScoreboardSnapshot,
   buildCompactTablesSnapshot,
   syncLeagueTablesSnapshot,
+  deriveFplLeaderboards,
   buildFplSnapshotFromBootstrap,
   fetchFplSnapshot,
   syncFplSnapshot,

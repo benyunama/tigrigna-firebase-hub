@@ -12,7 +12,7 @@
   const FD_SITE = 'https://www.football-data.org/';
   const CACHE_KEY = 'leon_fb_v52';
   const TABLES_CACHE_KEY = 'leon_tbl_v52';
-  const FPL_CACHE_KEY = 'leon_fpl_v52';
+  const FPL_CACHE_KEY = 'leon_fpl_v53';
   const PRED_STORE_KEY = 'leon_pred_v1';
   const QUIZ_STORE_KEY = 'leon_quiz_v1';
   const SITE_URL = 'https://leonfootball.web.app';
@@ -100,6 +100,12 @@
     openMatch: '',
     plTab: 'SCORERS',
     plClub: 'ALL',
+    plPos: 'ALL',
+    plQuery: '',
+    plSort: '',
+    plDir: 'desc',
+    plLimit: 50,
+    openPlayer: 0,
     items: [],
     scoreboard: { updatedAt: '', sourceUrl: FD_SITE, results: [], fixtures: [] },
     tables: null,
@@ -352,53 +358,129 @@
     };
   }
 
-  function decodeFplList(arrVal) {
+  function normFplPos(pos) {
+    const p = String(pos || 'MID').toUpperCase();
+    return p === 'GKP' ? 'GK' : p;
+  }
+
+  function decodeFplPlayer(entry, fallbackIdx) {
+    const m = entry && entry.mapValue && entry.mapValue.fields;
+    if (!m) return null;
+    const n = String(fv(m, 'n') || '').trim();
+    if (!n) return null;
+    const fn = String(fv(m, 'fn') || n).trim();
+    const ownRaw = fv(m, 'ow');
+    const ow = typeof ownRaw === 'number' ? ownRaw : Number.parseFloat(fv(m, 'own') || ownRaw || '0') || 0;
+    const formRaw = fv(m, 'f');
+    const f = typeof formRaw === 'number' ? formRaw : Number.parseFloat(formRaw || '0') || 0;
+    const pr = fnum(m, 'pr');
+    const cost = pr !== null ? pr : fnum(m, 'cost') || 0;
+    const tiVal = fnum(m, 'ti');
+    const ti = tiVal !== null ? tiVal : fnum(m, 'tin') || 0;
+    return {
+      id: fnum(m, 'id') || fallbackIdx + 1,
+      n,
+      fn,
+      t: String(fv(m, 't') || 'PL').toUpperCase(),
+      p: normFplPos(fv(m, 'p')),
+      s: String(fv(m, 's') || 'a').toLowerCase(),
+      ch: fnum(m, 'ch'),
+      nw: String(fv(m, 'nw') || fv(m, 'news') || '').trim(),
+      g: fnum(m, 'g') || 0,
+      a: fnum(m, 'a') || 0,
+      xg: fnum(m, 'xg') || 0,
+      xa: fnum(m, 'xa') || 0,
+      xgi: fnum(m, 'xgi') || 0,
+      m: fnum(m, 'm') || 0,
+      st: fnum(m, 'st') || 0,
+      cs: fnum(m, 'cs') || 0,
+      gc: fnum(m, 'gc') || 0,
+      xgc: fnum(m, 'xgc') || 0,
+      sv: fnum(m, 'sv') || 0,
+      yc: fnum(m, 'yc') || 0,
+      rc: fnum(m, 'rc') || 0,
+      bn: fnum(m, 'bn') || 0,
+      bp: fnum(m, 'bp') || 0,
+      f,
+      pts: fnum(m, 'pts') || 0,
+      pr: cost,
+      cc: fnum(m, 'cc') || 0,
+      ow,
+      ti,
+      to: fnum(m, 'to') || 0,
+    };
+  }
+
+  function decodeFplArray(arrVal) {
     const vals = arrVal && arrVal.arrayValue && Array.isArray(arrVal.arrayValue.values)
       ? arrVal.arrayValue.values
       : [];
-    return vals
-      .map((entry) => {
-        const m = entry && entry.mapValue && entry.mapValue.fields;
-        if (!m) return null;
-        return {
-          n: String(fv(m, 'n') || ''),
-          t: String(fv(m, 't') || ''),
-          p: String(fv(m, 'p') || ''),
-          g: fnum(m, 'g') || 0,
-          a: fnum(m, 'a') || 0,
-          m: fnum(m, 'm') || 0,
-          pts: fnum(m, 'pts') || 0,
-          cs: fnum(m, 'cs') || 0,
-          sv: fnum(m, 'sv') || 0,
-          tin: fnum(m, 'tin') || 0,
-          f: String(fv(m, 'f') || ''),
-          cost: fnum(m, 'cost') || 0,
-          cc: fnum(m, 'cc') || 0,
-          own: String(fv(m, 'own') || ''),
-          s: String(fv(m, 's') || ''),
-          ch: fnum(m, 'ch'),
-          news: String(fv(m, 'news') || ''),
-        };
-      })
-      .filter((x) => x && x.n);
+    return vals.map((e, i) => decodeFplPlayer(e, i)).filter(Boolean);
+  }
+
+  function deriveFplQuizBuckets(players) {
+    const list = Array.isArray(players) ? players : [];
+    const topScorers = [...list]
+      .filter((p) => p.g > 0)
+      .sort((a, b) => b.g - a.g || b.a - a.a || a.m - b.m || b.pts - a.pts)
+      .slice(0, 10);
+    const topAssists = [...list]
+      .filter((p) => p.a > 0)
+      .sort((a, b) => b.a - a.a || b.g - a.g || a.m - b.m || b.pts - a.pts)
+      .slice(0, 10);
+    return { topScorers, topAssists };
   }
 
   function decodeFpl(doc) {
     const f = doc && doc.fields;
     if (!f) return null;
     const gwF = f.nextGw && f.nextGw.mapValue && f.nextGw.mapValue.fields;
+    let players = decodeFplArray(f.players);
+
+    // Graceful backward-compatible merge if reading a pre-v2 Firestore doc before next sync
+    if (!players.length) {
+      const merged = new Map();
+      const buckets = ['topPoints', 'topScorers', 'topAssists', 'topForm', 'cleanSheets', 'trendingIn', 'injuries'];
+      let seq = 1;
+      for (const bk of buckets) {
+        for (const p of decodeFplArray(f[bk])) {
+          const key = p.n.toLowerCase() + '|' + p.t;
+          const prev = merged.get(key);
+          if (!prev) {
+            p.id = seq++;
+            merged.set(key, p);
+          } else {
+            prev.g = Math.max(prev.g, p.g);
+            prev.a = Math.max(prev.a, p.a);
+            prev.m = Math.max(prev.m, p.m);
+            prev.pts = Math.max(prev.pts, p.pts);
+            prev.cs = Math.max(prev.cs, p.cs);
+            prev.sv = Math.max(prev.sv, p.sv);
+            prev.f = Math.max(prev.f, p.f);
+            prev.pr = Math.max(prev.pr, p.pr);
+            prev.ow = Math.max(prev.ow, p.ow);
+            prev.ti = Math.max(prev.ti, p.ti);
+            if (p.cc) prev.cc = p.cc;
+            if (p.s && p.s !== 'a') prev.s = p.s;
+            if (p.ch !== null) prev.ch = p.ch;
+            if (p.nw) prev.nw = p.nw;
+            if (p.p && prev.p === 'MID') prev.p = p.p;
+          }
+        }
+      }
+      players = Array.from(merged.values());
+    }
+
+    const quizBuckets = deriveFplQuizBuckets(players);
     return {
+      schemaVersion: fnum(f, 'schemaVersion') || (f.players ? 2 : 1),
       updatedAt: String(fv(f, 'updatedAt') || doc.updateTime || ''),
       nextGw: gwF
         ? { id: fnum(gwF, 'id') || 0, name: String(fv(gwF, 'name') || ''), deadline: String(fv(gwF, 'deadline') || '') }
         : null,
-      topScorers: decodeFplList(f.topScorers),
-      topAssists: decodeFplList(f.topAssists),
-      topPoints: decodeFplList(f.topPoints),
-      topForm: decodeFplList(f.topForm),
-      cleanSheets: decodeFplList(f.cleanSheets),
-      trendingIn: decodeFplList(f.trendingIn),
-      injuries: decodeFplList(f.injuries),
+      players,
+      topScorers: quizBuckets.topScorers,
+      topAssists: quizBuckets.topAssists,
     };
   }
 
@@ -1005,6 +1087,343 @@
     return String(v);
   }
 
+  const PL_POS_LABELS_TI = {
+    ALL: 'ኩሎም',
+    GK: 'ሓላዊ',
+    DEF: 'ተኸላኻሊ',
+    MID: 'ማእከል',
+    FWD: 'ኣጥቃዓይ',
+  };
+
+  function plStatusBadge(r, ti) {
+    if (r.s === 's') return { cls: 'st-susp', txt: ti ? '[ቅጹዕ]' : '[SUSP]' };
+    if (r.s === 'a' && !r.nw) return { cls: 'pl-hi', txt: ti ? '[ድሉው]' : '[FIT]' };
+    if (r.ch === 75 || r.ch === 50 || r.ch === 25) {
+      return { cls: 'st-dbt', txt: ti ? '[' + r.ch + '%]' : '[' + r.ch + '%]' };
+    }
+    return { cls: 'st-out', txt: ti ? '[ኣይጻወትን]' : '[OUT]' };
+  }
+
+  function fmtPriceCell(cost, cc) {
+    const base = cost ? '£' + (cost / 10).toFixed(1) : '-';
+    if (!cc) return base;
+    const delta = (Math.abs(cc) / 10).toFixed(1);
+    return cc > 0
+      ? base + '<span class="pl-cc-up">↑' + delta + '</span>'
+      : base + '<span class="pl-cc-dn">↓' + delta + '</span>';
+  }
+
+  function getPlPresetDef(tab, ti) {
+    const defs = {
+      ALL_PLAYERS: {
+        label: ti ? 'ኩሎም ተጻወትቲ' : 'ALL PLAYERS',
+        filter: () => true,
+        defaultSort: 'pts',
+        cols: [
+          ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['xg', 'xG'], ['xa', 'xA'], ['m', 'MIN'], ['cs', 'CS'], ['sv', 'SV'], ['yc', 'YC'], ['f', 'FORM'], ['pr', '£'], ['ow', 'OWN%'],
+        ],
+      },
+      SCORERS: {
+        label: ti ? 'ሸቶታት' : 'SCORERS',
+        filter: (p) => p.g > 0,
+        defaultSort: 'g',
+        cols: [
+          ['g', 'G'], ['a', 'A'], ['xg', 'xG'], ['m', 'MIN'], ['pts', 'PTS'], ['ow', 'OWN%'],
+        ],
+      },
+      ASSISTS: {
+        label: ti ? 'ሓገዝ ሸቶ' : 'ASSISTS',
+        filter: (p) => p.a > 0,
+        defaultSort: 'a',
+        cols: [
+          ['a', 'A'], ['g', 'G'], ['xa', 'xA'], ['m', 'MIN'], ['pts', 'PTS'], ['ow', 'OWN%'],
+        ],
+      },
+      XG_XA: {
+        label: 'xG / xA',
+        filter: (p) => p.xgi > 0 || p.xg > 0 || p.xa > 0,
+        defaultSort: 'xgi',
+        cols: [
+          ['xg', 'xG'], ['xa', 'xA'], ['xgi', 'xGI'], ['g', 'G'], ['a', 'A'], ['m', 'MIN'], ['pts', 'PTS'],
+        ],
+      },
+      POINTS: {
+        label: ti ? 'ነጥቢ' : 'POINTS',
+        filter: (p) => p.pts > 0,
+        defaultSort: 'pts',
+        cols: [
+          ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['m', 'MIN'], ['pr', '£'], ['ow', 'OWN%'],
+        ],
+      },
+      FORM: {
+        label: ti ? 'ብቕዓት' : 'FORM',
+        filter: (p) => p.f > 0,
+        defaultSort: 'f',
+        cols: [
+          ['f', 'FORM'], ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['pr', '£'], ['ow', 'OWN%'],
+        ],
+      },
+      CLEAN_SHEETS: {
+        label: ti ? 'ዘይተመዝገቦም' : 'CLEAN SHEETS',
+        filter: (p) => (p.p === 'GK' || p.p === 'DEF') && p.cs > 0,
+        defaultSort: 'cs',
+        cols: [
+          ['cs', 'CS'], ['sv', 'SV'], ['gc', 'GC'], ['m', 'MIN'], ['pts', 'PTS'], ['ow', 'OWN%'],
+        ],
+      },
+      TRENDING: {
+        label: ti ? 'ተደለይቲ' : 'TRENDING',
+        filter: (p) => p.ti > 0,
+        defaultSort: 'ti',
+        cols: [
+          ['ti', '+IN'], ['f', 'FORM'], ['pts', 'PTS'], ['pr', '£'], ['ow', 'OWN%'],
+        ],
+      },
+      INJURIES: {
+        label: ti ? 'መጉዳእቲ' : 'INJURIES',
+        filter: (p) => p.s !== 'a' && p.nw.length > 0,
+        defaultSort: 'ow',
+        cols: [
+          ['ow', 'OWN%'], ['pts', 'PTS'], ['m', 'MIN'],
+        ],
+      },
+    };
+    return defs[tab] || defs.SCORERS;
+  }
+
+  function renderPlayerDetailCard(r, ti) {
+    const b = plStatusBadge(r, ti);
+    const fullName = r.fn && r.fn !== r.n ? r.fn : r.n;
+    const posTxt = ti ? PL_POS_LABELS_TI[r.p] || r.p : r.p;
+    const priceTxt = r.pr ? '£' + (r.pr / 10).toFixed(1) + 'm' : '-';
+    const ccTxt = r.cc ? (r.cc > 0 ? ' (↑' + (r.cc / 10).toFixed(1) + ')' : ' (↓' + (Math.abs(r.cc) / 10).toFixed(1) + ')') : '';
+    const stats = [
+      [ti ? 'ደቓይቕ / ጅማሮ' : 'MIN / STARTS', r.m + "' · " + r.st],
+      [ti ? 'ሸቶ / xG' : 'GOALS / xG', r.g + ' / ' + r.xg.toFixed(2)],
+      [ti ? 'ሓገዝ / xA' : 'ASSISTS / xA', r.a + ' / ' + r.xa.toFixed(2)],
+      ['xGI', r.xgi.toFixed(2)],
+      [ti ? 'ዘይተመዝገቦ' : 'CLEAN SHEETS', String(r.cs)],
+      [ti ? 'ዝተቐበሎ / xGC' : 'GC / xGC', r.gc + ' / ' + r.xgc.toFixed(2)],
+      [ti ? 'ምድሓን ኩዕሶ' : 'SAVES', String(r.sv)],
+      [ti ? 'ብጫ / ቀይሕ' : 'YC / RC', r.yc + ' / ' + r.rc],
+      [ti ? 'ተወሳኺ / BPS' : 'BONUS / BPS', r.bn + ' / ' + r.bp],
+      [ti ? 'ዋጋ' : 'PRICE', fmtPriceCell(r.pr, r.cc)],
+      [ti ? 'ምርጫ %' : 'OWNERSHIP', r.ow.toFixed(1) + '%'],
+      [ti ? 'ሰሙናዊ ምስግጋር' : 'GW +IN / -OUT', '+' + fmtCount(r.ti) + ' / -' + fmtCount(r.to)],
+    ];
+    const playerShare =
+      fullName + ' (' + trPlCode(r.t) + ', ' + r.p + ') — ' +
+      r.pts + ' PTS · ' + r.g + 'G (' + r.xg.toFixed(2) + ' xG) · ' +
+      r.a + 'A (' + r.xa.toFixed(2) + ' xA) · ' + r.m + ' min · ' + priceTxt + ccTxt;
+
+    return (
+      '<div class="pl-card">' +
+      '<div class="pl-card-hd">' +
+      '<span class="pl-card-nm">' + esc(fullName) + '</span>' +
+      '<div class="pl-card-sub">' +
+      '<span>' + esc(trPlCode(r.t)) + ' · ' + esc(posTxt) + '</span>' +
+      '<span class="' + b.cls + '">' + esc(b.txt) + '</span>' +
+      '<span>' + (ti ? 'ነጥቢ: ' : 'PTS: ') + '<b class="pl-hi">' + r.pts + '</b> · ' + (ti ? 'ብቕዓት: ' : 'FORM: ') + esc(r.f.toFixed(1)) + '</span>' +
+      '</div></div>' +
+      '<div class="pl-grid">' +
+      stats
+        .map(
+          ([k, v]) =>
+            '<div class="pl-stat"><div class="pl-sk">' + esc(k) + '</div><div class="pl-sv">' +
+            (k === 'PRICE' || k === 'ዋጋ' ? v : esc(v)) +
+            '</div></div>'
+        )
+        .join('') +
+      '</div>' +
+      (r.nw ? '<div class="pl-card-nw">' + esc(r.nw) + '</div>' : '') +
+      '<div class="pl-card-ft">' +
+      '<button class="sb-shr" type="button" data-sbshr="' + esc(playerShare) + '">[SHARE]</button>' +
+      '<span>' + (ti ? 'ነዚ ረድፊ ደጊምካ ብምጥዋቕ ዕጸዎ' : 'Tap row again to collapse') + '</span>' +
+      '</div></div>'
+    );
+  }
+
+  function formatPlCell(colKey, r, isPrimary) {
+    const hi = isPrimary ? ' pl-hi' : '';
+    if (colKey === 'g') return '<td class="pl-num' + hi + '">' + r.g + '</td>';
+    if (colKey === 'a') return '<td class="pl-num' + hi + '">' + r.a + '</td>';
+    if (colKey === 'xg') return '<td class="pl-num' + hi + '">' + r.xg.toFixed(2) + '</td>';
+    if (colKey === 'xa') return '<td class="pl-num' + hi + '">' + r.xa.toFixed(2) + '</td>';
+    if (colKey === 'xgi') return '<td class="pl-num' + hi + '">' + r.xgi.toFixed(2) + '</td>';
+    if (colKey === 'm') return '<td class="pl-num sb-st">' + (r.m || '-') + '</td>';
+    if (colKey === 'cs') return '<td class="pl-num' + hi + '">' + r.cs + '</td>';
+    if (colKey === 'sv') return '<td class="pl-num' + (isPrimary ? hi : ' sb-st') + '">' + r.sv + '</td>';
+    if (colKey === 'gc') return '<td class="pl-num sb-st">' + r.gc + '</td>';
+    if (colKey === 'yc') return '<td class="pl-num sb-st">' + r.yc + '</td>';
+    if (colKey === 'pts') return '<td class="pl-num' + hi + '">' + r.pts + '</td>';
+    if (colKey === 'f') return '<td class="pl-num' + hi + '">' + r.f.toFixed(1) + '</td>';
+    if (colKey === 'pr') return '<td class="pl-num sb-st">' + fmtPriceCell(r.pr, r.cc) + '</td>';
+    if (colKey === 'ow') return '<td class="pl-num sb-st">' + r.ow.toFixed(1) + '%</td>';
+    if (colKey === 'ti') return '<td class="pl-num' + hi + '">+' + esc(fmtCount(r.ti)) + '</td>';
+    return '<td class="pl-num">-</td>';
+  }
+
+  function getFilteredPlRows() {
+    const all = (S.fpl && Array.isArray(S.fpl.players)) ? S.fpl.players : [];
+    const ti = S.lang === 'ti';
+    const preset = getPlPresetDef(S.plTab, ti);
+    const q = String(S.plQuery || '').trim().toLowerCase();
+
+    let rows = all.filter((p) => {
+      if (S.plPos !== 'ALL' && p.p !== S.plPos) return false;
+      if (S.plClub !== 'ALL' && p.t !== S.plClub) return false;
+      if (q) {
+        const hay = (p.n + ' ' + p.fn + ' ' + p.t + ' ' + (PL_CODES_TI[p.t] || '')).toLowerCase();
+        if (!hay.includes(q)) return false;
+        if (S.plTab === 'INJURIES' && !(p.s !== 'a' && p.nw.length > 0)) return false;
+        return true;
+      }
+      return preset.filter(p);
+    });
+
+    const sortKey = S.plSort || preset.defaultSort;
+    const dir = S.plDir === 'asc' ? 1 : -1;
+    rows.sort((a, b) => {
+      const av = Number(a[sortKey]) || 0;
+      const bv = Number(b[sortKey]) || 0;
+      if (av !== bv) return (av - bv) * dir;
+      if (sortKey === 'g' && b.a !== a.a) return (a.a - b.a) * dir;
+      if (sortKey === 'a' && b.g !== a.g) return (a.g - b.g) * dir;
+      if (sortKey === 'cs' && b.sv !== a.sv) return (a.sv - b.sv) * dir;
+      if ((sortKey === 'g' || sortKey === 'a') && a.m !== b.m) return a.m - b.m;
+      if (b.pts !== a.pts) return b.pts - a.pts;
+      return b.ow - a.ow;
+    });
+
+    return { rows, preset, sortKey, allCount: all.length };
+  }
+
+  function buildPlTableSectionHtml() {
+    const ti = S.lang === 'ti';
+    const { rows, preset, sortKey, allCount } = getFilteredPlRows();
+    const shown = rows.slice(0, S.plLimit);
+    const arrow = S.plDir === 'asc' ? ' ▲' : ' ▼';
+    const scopeSuffix =
+      (S.plClub === 'ALL' ? '' : ' (' + trPlCode(S.plClub) + ')') +
+      (S.plPos === 'ALL' ? '' : ' [' + S.plPos + ']');
+
+    let shareSummary = '';
+    let tableHtml = '';
+    const isInj = S.plTab === 'INJURIES';
+
+    if (!rows.length) {
+      tableHtml = '<div class="empty">' + (ti ? 'ዝተረኽበ ተጻዋታይ የለን' : 'NO MATCHING PLAYERS IN THIS VIEW') + '</div>';
+    } else if (isInj) {
+      shareSummary =
+        'PL ' + preset.label + scopeSuffix + ':\n' +
+        rows.slice(0, 5).map((r) => plStatusBadge(r, ti).txt + ' ' + r.n + ' (' + trPlCode(r.t) + '): ' + r.nw).join('\n');
+      const cols = preset.cols;
+      const colSpan = 4 + cols.length;
+      tableHtml =
+        '<div class="sb-wrap"><table class="sb-tbl"><thead><tr>' +
+        '<th>PLAYER</th><th>CLUB</th><th>STATUS</th>' +
+        cols
+          .map(
+            ([k, lbl]) =>
+              '<th class="pl-num pl-th-sort' + (sortKey === k ? ' on' : '') + '" data-plsort="' + k + '">' +
+              esc(lbl) + (sortKey === k ? arrow : '') + '</th>'
+          )
+          .join('') +
+        '<th>NEWS</th></tr></thead><tbody>' +
+        shown
+          .map((r) => {
+            const b = plStatusBadge(r, ti);
+            const open = S.openPlayer === r.id;
+            return (
+              '<tr class="pl-row' + (open ? ' open' : '') + '" data-plid="' + r.id + '">' +
+              '<td class="sb-tm"><span class="sb-exp">' + (open ? '[-]' : '[+]') + '</span>' + esc(r.n) + '</td>' +
+              '<td class="sb-tm">' + esc(trPlCode(r.t)) + '</td>' +
+              '<td class="' + b.cls + '">' + esc(b.txt) + '</td>' +
+              cols.map(([k], idx) => formatPlCell(k, r, idx === 0)).join('') +
+              '<td class="pl-news">' + esc(r.nw) + '</td></tr>' +
+              (open ? '<tr class="mc-row"><td colspan="' + colSpan + '">' + renderPlayerDetailCard(r, ti) + '</td></tr>' : '')
+            );
+          })
+          .join('') +
+        '</tbody></table></div>';
+    } else {
+      const cols = preset.cols;
+      const colSpan = 4 + cols.length;
+      shareSummary =
+        'PL ' + preset.label + scopeSuffix + ':\n' +
+        rows
+          .slice(0, 5)
+          .map((r, i) => {
+            if (S.plTab === 'XG_XA') return (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.xg.toFixed(2) + ' xG / ' + r.xa.toFixed(2) + ' xA';
+            if (S.plTab === 'CLEAN_SHEETS') return (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.cs + ' CS / ' + r.sv + ' SV';
+            if (S.plTab === 'TRENDING') return (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — +' + fmtCount(r.ti) + ' (Form ' + r.f.toFixed(1) + ')';
+            if (S.plTab === 'FORM') return (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.f.toFixed(1) + ' (' + r.pts + ' pts)';
+            return (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.g + 'G / ' + r.a + 'A · ' + r.pts + ' PTS';
+          })
+          .join('\n');
+
+      tableHtml =
+        '<div class="sb-wrap"><table class="sb-tbl"><thead><tr>' +
+        '<th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th>' +
+        cols
+          .map(
+            ([k, lbl]) =>
+              '<th class="pl-num pl-th-sort' + (sortKey === k ? ' on' : '') + '" data-plsort="' + k + '">' +
+              esc(lbl) + (sortKey === k ? arrow : '') + '</th>'
+          )
+          .join('') +
+        '</tr></thead><tbody>' +
+        shown
+          .map((r, i) => {
+            const open = S.openPlayer === r.id;
+            return (
+              '<tr class="pl-row' + (open ? ' open' : '') + '" data-plid="' + r.id + '">' +
+              '<td class="sb-st">' + (i + 1) + '</td>' +
+              '<td class="sb-tm"><span class="sb-exp">' + (open ? '[-]' : '[+]') + '</span>' + esc(r.n) + '</td>' +
+              '<td class="sb-tm">' + esc(trPlCode(r.t)) + '</td>' +
+              '<td class="sb-st">' + esc(r.p) + '</td>' +
+              cols.map(([k]) => formatPlCell(k, r, k === sortKey)).join('') +
+              '</tr>' +
+              (open ? '<tr class="mc-row"><td colspan="' + colSpan + '">' + renderPlayerDetailCard(r, ti) + '</td></tr>' : '')
+            );
+          })
+          .join('') +
+        '</tbody></table></div>';
+    }
+
+    const pagerHtml =
+      rows.length > shown.length
+        ? '<div class="pl-pager">' +
+          '<span>' + shown.length + ' / ' + rows.length + '</span>' +
+          '<button class="pl-pg-btn" type="button" data-plmore="50">[+ SHOW MORE]</button>' +
+          '<button class="pl-pg-btn" type="button" data-plmore="ALL">[SHOW ALL ' + rows.length + ']</button>' +
+          '</div>'
+        : '';
+
+    const metaParts = [rows.length + '/' + allCount + ' PLAYERS'];
+    if (S.plPos !== 'ALL') metaParts.push(S.plPos);
+    if (S.plClub !== 'ALL') metaParts.push(S.plClub);
+    $('meta').textContent = metaParts.join(' · ');
+
+    return (
+      tableHtml +
+      pagerHtml +
+      '<div class="pl-foot">' +
+      (shareSummary ? '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE]</button>' : '<span></span>') +
+      '<span>Premier League stats (' + allCount + ' players) · Not affiliated with the Premier League.</span>' +
+      '</div>'
+    );
+  }
+
+  function renderPlTableOnly() {
+    const host = $('plTableHost');
+    if (host) {
+      host.innerHTML = buildPlTableSectionHtml();
+    } else {
+      renderPlStats();
+    }
+  }
+
   function renderPlStats() {
     $('lgBar').classList.add('hide');
     if (S.fplLoading && !S.fpl) {
@@ -1012,7 +1431,7 @@
       $('wire').innerHTML = '<div class="empty">LOADING PL STATS...</div>';
       return;
     }
-    if (!S.fpl) {
+    if (!S.fpl || !Array.isArray(S.fpl.players)) {
       $('meta').textContent = 'PL STATS';
       $('wire').innerHTML = '<div class="empty">PL STATS SNAPSHOT NOT SYNCED YET — RUN SYNC TO POPULATE</div>';
       return;
@@ -1020,8 +1439,10 @@
 
     const ti = S.lang === 'ti';
     const tabs = [
+      ['ALL_PLAYERS', ti ? 'ኩሎም ተጻወትቲ' : 'ALL PLAYERS'],
       ['SCORERS', ti ? 'ሸቶታት' : 'SCORERS'],
       ['ASSISTS', ti ? 'ሓገዝ ሸቶ' : 'ASSISTS'],
+      ['XG_XA', 'xG / xA'],
       ['POINTS', ti ? 'ነጥቢ' : 'POINTS'],
       ['FORM', ti ? 'ብቕዓት' : 'FORM'],
       ['CLEAN_SHEETS', ti ? 'ዘይተመዝገቦም' : 'CLEAN SHEETS'],
@@ -1029,21 +1450,8 @@
       ['INJURIES', ti ? 'መጉዳእቲ' : 'INJURIES'],
     ];
 
-    const bucketMap = {
-      SCORERS: S.fpl.topScorers || [],
-      ASSISTS: S.fpl.topAssists || [],
-      POINTS: S.fpl.topPoints || [],
-      FORM: S.fpl.topForm || [],
-      CLEAN_SHEETS: S.fpl.cleanSheets || [],
-      TRENDING: S.fpl.trendingIn || [],
-      INJURIES: S.fpl.injuries || [],
-    };
-    const rawRows = bucketMap[S.plTab] || [];
-
-    // Dynamic Club Filter pill bar derived from clubs present in the active 50-row bucket
-    const clubsPresent = [...new Set(rawRows.map((r) => r.t).filter(Boolean))].sort();
+    const clubsPresent = [...new Set(S.fpl.players.map((r) => r.t).filter(Boolean))].sort();
     if (S.plClub !== 'ALL' && !clubsPresent.includes(S.plClub)) S.plClub = 'ALL';
-    const rows = S.plClub === 'ALL' ? rawRows : rawRows.filter((r) => r.t === S.plClub);
 
     const gw = S.fpl.nextGw;
     const gwNum = gw && gw.id ? 'GW' + gw.id : (gw && gw.name) || 'GW';
@@ -1064,6 +1472,23 @@
         .join('') +
       '</div>';
 
+    const positions = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
+    const ctlBar =
+      '<div class="pl-ctl">' +
+      '<input id="plSearch" class="pl-search" type="search" autocomplete="off" placeholder="' +
+      esc(ti ? 'ተጻዋታይ ድለ (ስም ወይ ክለብ)...' : 'Search all ' + S.fpl.players.length + ' PL players...') +
+      '" value="' + esc(S.plQuery) + '">' +
+      '<div class="pl-pos">' +
+      positions
+        .map(
+          (pos) =>
+            '<button class="pl-pb' + (S.plPos === pos ? ' on' : '') + '" data-plpos="' + pos + '" type="button">' +
+            esc(ti ? PL_POS_LABELS_TI[pos] : pos) +
+            '</button>'
+        )
+        .join('') +
+      '</div></div>';
+
     const clubBar = clubsPresent.length
       ? '<div class="pl-clubs">' +
         '<button class="pl-cb' + (S.plClub === 'ALL' ? ' on' : '') + '" data-plclub="ALL" type="button">ALL</button>' +
@@ -1078,149 +1503,12 @@
         '</div>'
       : '';
 
-    const scopeSuffix = S.plClub === 'ALL' ? '' : ' (' + trPlCode(S.plClub) + ')';
-    const activeTabObj = tabs.find((t) => t[0] === S.plTab);
-    const activeTabLbl = activeTabObj ? activeTabObj[1] : S.plTab;
-    let tableHtml = '';
-    let shareSummary = '';
-
-    const fmtPriceCell = (cost, cc) => {
-      const base = cost ? (cost / 10).toFixed(1) : '-';
-      if (!cc) return base;
-      const delta = (Math.abs(cc) / 10).toFixed(1);
-      return cc > 0
-        ? base + '<span class="pl-cc-up">↑' + delta + '</span>'
-        : base + '<span class="pl-cc-dn">↓' + delta + '</span>';
-    };
-
-    if (!rows.length) {
-      tableHtml = '<div class="empty">NO STATS IN THIS VIEW YET — RUN SYNC TO POPULATE</div>';
-    } else if (S.plTab === 'SCORERS' || S.plTab === 'ASSISTS') {
-      const isSc = S.plTab === 'SCORERS';
-      shareSummary =
-        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
-        rows
-          .slice(0, 5)
-          .map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + (isSc ? r.g + 'G / ' + r.a + 'A' : r.a + 'A / ' + r.g + 'G'))
-          .join('\n');
-      tableHtml =
-        '<div class="sb-wrap"><table class="sb-tbl">' +
-        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">' + (isSc ? 'G' : 'A') + '</th><th class="pl-num">' + (isSc ? 'A' : 'G') + '</th><th class="pl-num">MIN</th><th class="pl-num">PTS</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
-        rows
-          .map(
-            (r, i) =>
-              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
-              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' +
-              (isSc ? r.g : r.a) + '</td><td class="pl-num">' + (isSc ? r.a : r.g) + '</td><td class="pl-num sb-st">' +
-              (r.m || '-') + '</td><td class="pl-num">' + r.pts + '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
-          )
-          .join('') +
-        '</tbody></table></div>';
-    } else if (S.plTab === 'POINTS') {
-      shareSummary =
-        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
-        rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.pts + ' pts (' + r.g + 'G/' + r.a + 'A)').join('\n');
-      tableHtml =
-        '<div class="sb-wrap"><table class="sb-tbl">' +
-        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">PTS</th><th class="pl-num">G</th><th class="pl-num">A</th><th class="pl-num">£M</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
-        rows
-          .map(
-            (r, i) =>
-              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
-              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' + r.pts +
-              '</td><td class="pl-num">' + r.g + '</td><td class="pl-num">' + r.a + '</td><td class="pl-num sb-st">' +
-              (r.cost ? (r.cost / 10).toFixed(1) : '-') + '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
-          )
-          .join('') +
-        '</tbody></table></div>';
-    } else if (S.plTab === 'FORM') {
-      shareSummary =
-        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
-        rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.f + ' (' + r.pts + ' pts)').join('\n');
-      tableHtml =
-        '<div class="sb-wrap"><table class="sb-tbl">' +
-        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">FORM</th><th class="pl-num">PTS</th><th class="pl-num">£M</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
-        rows
-          .map(
-            (r, i) =>
-              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
-              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' + esc(r.f) +
-              '</td><td class="pl-num">' + r.pts + '</td><td class="pl-num sb-st">' + fmtPriceCell(r.cost, r.cc) +
-              '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
-          )
-          .join('') +
-        '</tbody></table></div>';
-    } else if (S.plTab === 'CLEAN_SHEETS') {
-      shareSummary =
-        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
-        rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ', ' + r.p + ') — ' + r.cs + ' CS').join('\n');
-      tableHtml =
-        '<div class="sb-wrap"><table class="sb-tbl">' +
-        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">CS</th><th class="pl-num">SAVES</th><th class="pl-num">PTS</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
-        rows
-          .map(
-            (r, i) =>
-              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
-              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' + r.cs +
-              '</td><td class="pl-num sb-st">' + r.sv + '</td><td class="pl-num">' + r.pts + '</td><td class="pl-num sb-st">' +
-              esc(r.own) + '%</td></tr>'
-          )
-          .join('') +
-        '</tbody></table></div>';
-    } else if (S.plTab === 'TRENDING') {
-      shareSummary =
-        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
-        rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — +' + fmtCount(r.tin) + ' (Form ' + r.f + ')').join('\n');
-      tableHtml =
-        '<div class="sb-wrap"><table class="sb-tbl">' +
-        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">+IN</th><th class="pl-num">FORM</th><th class="pl-num">£M</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
-        rows
-          .map(
-            (r, i) =>
-              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
-              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">+' + esc(fmtCount(r.tin)) +
-              '</td><td class="pl-num">' + esc(r.f) + '</td><td class="pl-num sb-st">' + fmtPriceCell(r.cost, r.cc) +
-              '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
-          )
-          .join('') +
-        '</tbody></table></div>';
-    } else {
-      const badgeFor = (r) => {
-        if (r.s === 's') return { cls: 'st-susp', txt: ti ? '[ቅጹዕ]' : '[SUSP]' };
-        if (r.ch === 75 || r.ch === 50 || r.ch === 25) {
-          return { cls: 'st-dbt', txt: ti ? '[ኣብ ጥርጣረ ' + r.ch + '%]' : '[' + r.ch + '%]' };
-        }
-        return { cls: 'st-out', txt: ti ? '[ኣይጻወትን]' : '[OUT]' };
-      };
-      shareSummary =
-        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
-        rows.slice(0, 5).map((r) => badgeFor(r).txt + ' ' + r.n + ' (' + trPlCode(r.t) + '): ' + r.news).join('\n');
-      tableHtml =
-        '<div class="sb-wrap"><table class="sb-tbl">' +
-        '<thead><tr><th>PLAYER</th><th>CLUB</th><th>STATUS</th><th class="pl-num">OWN%</th><th>NEWS</th></tr></thead><tbody>' +
-        rows
-          .map((r) => {
-            const b = badgeFor(r);
-            return (
-              '<tr><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' + esc(trPlCode(r.t)) +
-              '</td><td class="' + b.cls + '">' + esc(b.txt) + '</td><td class="pl-num sb-st">' + esc(r.own) +
-              '%</td><td class="pl-news">' + esc(r.news) + '</td></tr>'
-            );
-          })
-          .join('') +
-        '</tbody></table></div>';
-    }
-
-    $('meta').textContent = rows.length + ' ROWS' + (S.plClub === 'ALL' ? '' : ' · ' + S.plClub);
     $('wire').innerHTML =
       gwBanner +
       subBar +
+      ctlBar +
       clubBar +
-      tableHtml +
-      '<div class="pl-foot">' +
-      (shareSummary ? '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE]</button>' : '<span></span>') +
-      '<span>Premier League stats snapshot · Not affiliated with the Premier League.</span>' +
-      '</div>';
+      '<div id="plTableHost">' + buildPlTableSectionHtml() + '</div>';
   }
 
   function todayUtcKey() {
@@ -1879,18 +2167,58 @@
     const plTab = e.target.closest('[data-pltab]');
     if (plTab) {
       S.plTab = plTab.dataset.pltab;
+      S.plSort = '';
+      S.plDir = 'desc';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlStats();
+      return;
+    }
+    const plPos = e.target.closest('[data-plpos]');
+    if (plPos) {
+      S.plPos = plPos.dataset.plpos;
+      S.plLimit = 50;
+      S.openPlayer = 0;
       renderPlStats();
       return;
     }
     const plClub = e.target.closest('[data-plclub]');
     if (plClub) {
       S.plClub = plClub.dataset.plclub;
+      S.plLimit = 50;
+      S.openPlayer = 0;
       renderPlStats();
+      return;
+    }
+    const plSort = e.target.closest('[data-plsort]');
+    if (plSort) {
+      const k = plSort.dataset.plsort;
+      const curSort = S.plSort || getPlPresetDef(S.plTab, S.lang === 'ti').defaultSort;
+      if (curSort === k) {
+        S.plDir = S.plDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        S.plSort = k;
+        S.plDir = 'desc';
+      }
+      renderPlTableOnly();
+      return;
+    }
+    const plMore = e.target.closest('[data-plmore]');
+    if (plMore) {
+      S.plLimit = plMore.dataset.plmore === 'ALL' ? 1000 : S.plLimit + 50;
+      renderPlTableOnly();
       return;
     }
     const sbShr = e.target.closest('[data-sbshr]');
     if (sbShr) {
       shareText(sbShr.dataset.sbshr, sbShr);
+      return;
+    }
+    const plRow = e.target.closest('[data-plid]');
+    if (plRow) {
+      const pid = Number(plRow.dataset.plid) || 0;
+      S.openPlayer = S.openPlayer === pid ? 0 : pid;
+      renderPlTableOnly();
       return;
     }
     const mRow = e.target.closest('[data-mkey]');
@@ -1922,10 +2250,24 @@
     render();
   });
 
+  $('wire').addEventListener('input', (e) => {
+    if (e.target && e.target.id === 'plSearch') {
+      S.plQuery = e.target.value || '';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlTableOnly();
+    }
+  });
+
   window.__leonHandleBack = () => {
     if (S.glossOpen) {
       S.glossOpen = false;
       renderGlossary();
+      return true;
+    }
+    if (S.openPlayer) {
+      S.openPlayer = 0;
+      renderPlTableOnly();
       return true;
     }
     if (S.openMatch) {

@@ -38,6 +38,8 @@ const {
   buildCompactTablesSnapshot,
   syncLeagueTablesSnapshot,
   FPL_BUCKET_LIMIT,
+  FPL_MAX_RAW_BYTES,
+  deriveFplLeaderboards,
   buildFplSnapshotFromBootstrap,
   fetchFplSnapshot,
   syncFplSnapshot,
@@ -642,19 +644,33 @@ async function main() {
       { id: 17, name: 'Gameweek 17', is_current: false, is_next: true, deadline_time: '2026-12-19T11:00:00Z' },
     ],
     elements: [
-      { web_name: 'Haaland', team: 13, element_type: 4, goals_scored: 16, assists: 2, minutes: 1400, total_points: 118, form: '7.8', now_cost: 151, cost_change_event: 1, selected_by_percent: '68.4', clean_sheets: 7, saves: 0, transfers_in_event: 95000, transfers_in: 900000, status: 'a', chance_of_playing_next_round: null, news: '' },
-      { web_name: 'Salah', team: 12, element_type: 3, goals_scored: 14, assists: 10, minutes: 1420, total_points: 142, form: '9.2', now_cost: 134, cost_change_event: -1, selected_by_percent: '61.5', clean_sheets: 9, saves: 0, transfers_in_event: 120000, transfers_in: 1100000, status: 'a', chance_of_playing_next_round: null, news: '' },
-      { web_name: 'Saka', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1300, total_points: 112, form: '6.5', now_cost: 105, selected_by_percent: '42.1', clean_sheets: 6, saves: 0, transfers_in_event: 45000, transfers_in: 750000, status: 'd', chance_of_playing_next_round: 75, news: 'Hamstring knock - 75% chance of playing' },
-      { web_name: 'Odegaard', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1100, total_points: 98, form: '5.1', now_cost: 83, selected_by_percent: '15.0', clean_sheets: 5, saves: 0, transfers_in_event: 30000, transfers_in: 420000, status: 'i', chance_of_playing_next_round: 0, news: 'Ankle injury - Expected back 26 Dec' },
-      { web_name: 'Raya', team: 1, element_type: 1, goals_scored: 0, assists: 0, minutes: 1440, total_points: 88, form: '5.8', now_cost: 56, selected_by_percent: '28.5', clean_sheets: 8, saves: 46, transfers_in_event: 25000, transfers_in: 510000, status: 'a', chance_of_playing_next_round: null, news: '' },
-      { web_name: 'Gabriel', team: 1, element_type: 2, goals_scored: 3, assists: 1, minutes: 1380, total_points: 92, form: '6.0', now_cost: 62, selected_by_percent: '31.2', clean_sheets: 8, saves: 0, transfers_in_event: 40000, transfers_in: 620000, status: 'a', chance_of_playing_next_round: null, news: '' },
-      { web_name: 'Rodri', team: 13, element_type: 3, goals_scored: 0, assists: 0, minutes: 90, total_points: 4, form: '0.0', now_cost: 63, selected_by_percent: '2.1', clean_sheets: 1, saves: 0, transfers_in_event: 0, transfers_in: 12000, status: 'i', chance_of_playing_next_round: 0, news: 'Knee injury - Unknown return date' },
-      { web_name: 'BenchDef', team: 1, element_type: 2, goals_scored: 0, assists: 0, minutes: 0, total_points: 0, form: '0.0', now_cost: 40, selected_by_percent: '0.5', clean_sheets: 0, saves: 0, transfers_in_event: 0, transfers_in: 500, status: 'i', chance_of_playing_next_round: 0, news: '' },
+      { id: 101, first_name: 'Erling', second_name: 'Haaland', web_name: 'Haaland', team: 13, element_type: 4, goals_scored: 16, assists: 2, expected_goals: '14.25', expected_assists: '1.80', expected_goal_involvements: '16.05', minutes: 1400, starts: 16, goals_conceded: 12, expected_goals_conceded: '11.40', yellow_cards: 1, red_cards: 0, bonus: 22, bps: 510, total_points: 118, form: '7.8', now_cost: 151, cost_change_event: 1, selected_by_percent: '68.4', clean_sheets: 7, saves: 0, transfers_in_event: 95000, transfers_out_event: 12000, transfers_in: 900000, transfers_out: 150000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { id: 102, first_name: 'Mohamed', second_name: 'Salah', web_name: 'Salah', team: 12, element_type: 3, goals_scored: 14, assists: 10, expected_goals: '12.10', expected_assists: '7.40', expected_goal_involvements: '19.50', minutes: 1420, starts: 16, goals_conceded: 10, expected_goals_conceded: '10.80', yellow_cards: 0, red_cards: 0, bonus: 26, bps: 560, total_points: 142, form: '9.2', now_cost: 134, cost_change_event: -1, selected_by_percent: '61.5', clean_sheets: 9, saves: 0, transfers_in_event: 120000, transfers_out_event: 8000, transfers_in: 1100000, transfers_out: 90000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { id: 103, first_name: 'Bukayo', second_name: 'Saka', web_name: 'Saka', team: 1, element_type: 3, goals_scored: 9, assists: 11, expected_goals: '7.85', expected_assists: '8.20', expected_goal_involvements: '16.05', minutes: 1300, starts: 15, goals_conceded: 11, expected_goals_conceded: '9.90', yellow_cards: 2, red_cards: 0, bonus: 19, bps: 430, total_points: 112, form: '6.5', now_cost: 105, selected_by_percent: '42.1', clean_sheets: 6, saves: 0, transfers_in_event: 45000, transfers_out_event: 30000, transfers_in: 750000, transfers_out: 180000, status: 'd', chance_of_playing_next_round: 75, news: 'Hamstring knock - 75% chance of playing' },
+      { id: 104, first_name: 'Martin', second_name: 'Odegaard', web_name: 'Odegaard', team: 1, element_type: 3, goals_scored: 9, assists: 11, expected_goals: '6.40', expected_assists: '9.10', expected_goal_involvements: '15.50', minutes: 1100, starts: 13, goals_conceded: 9, expected_goals_conceded: '8.20', yellow_cards: 1, red_cards: 0, bonus: 15, bps: 390, total_points: 98, form: '5.1', now_cost: 83, selected_by_percent: '15.0', clean_sheets: 5, saves: 0, transfers_in_event: 30000, transfers_out_event: 22000, transfers_in: 420000, transfers_out: 95000, status: 'i', chance_of_playing_next_round: 0, news: 'Ankle injury - Expected back 26 Dec' },
+      { id: 105, first_name: 'David', second_name: 'Raya', web_name: 'Raya', team: 1, element_type: 1, goals_scored: 0, assists: 0, expected_goals: '0.00', expected_assists: '0.10', expected_goal_involvements: '0.10', minutes: 1440, starts: 16, goals_conceded: 12, expected_goals_conceded: '13.50', yellow_cards: 2, red_cards: 0, bonus: 11, bps: 340, total_points: 88, form: '5.8', now_cost: 56, selected_by_percent: '28.5', clean_sheets: 8, saves: 46, transfers_in_event: 25000, transfers_out_event: 9000, transfers_in: 510000, transfers_out: 110000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { id: 106, first_name: 'Gabriel', second_name: 'Magalhaes', web_name: 'Gabriel', team: 1, element_type: 2, goals_scored: 3, assists: 1, expected_goals: '2.60', expected_assists: '0.50', expected_goal_involvements: '3.10', minutes: 1380, starts: 15, goals_conceded: 11, expected_goals_conceded: '12.10', yellow_cards: 3, red_cards: 0, bonus: 14, bps: 375, total_points: 92, form: '6.0', now_cost: 62, selected_by_percent: '31.2', clean_sheets: 8, saves: 0, transfers_in_event: 40000, transfers_out_event: 11000, transfers_in: 620000, transfers_out: 125000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { id: 107, first_name: 'Rodrigo', second_name: 'Hernandez', web_name: 'Rodri', team: 13, element_type: 3, goals_scored: 0, assists: 0, minutes: 90, starts: 1, total_points: 4, form: '0.0', now_cost: 63, selected_by_percent: '2.1', clean_sheets: 1, saves: 0, transfers_in_event: 0, transfers_in: 12000, status: 'i', chance_of_playing_next_round: 0, news: 'Knee injury - Unknown return date' },
+      { id: 108, first_name: 'Bench', second_name: 'Def', web_name: 'BenchDef', team: 1, element_type: 2, goals_scored: 0, assists: 0, minutes: 0, starts: 0, total_points: 0, form: '0.0', now_cost: 40, selected_by_percent: '0.5', clean_sheets: 0, saves: 0, transfers_in_event: 0, transfers_in: 500, status: 'i', chance_of_playing_next_round: 0, news: '' },
     ],
   };
 
   const fplSnap = buildFplSnapshotFromBootstrap(mockFplBootstrap, new Date('2026-12-14T10:00:00Z'));
+  assert.equal(fplSnap.schemaVersion, 2);
   assert.equal(fplSnap.nextGw.id, 17);
+  assert.equal(fplSnap.players.length, 8, 'Unified fpl_pl snapshot must retain all squad players');
+  const haalandRow = fplSnap.players.find((p) => p.id === 101);
+  assert.equal(haalandRow.fn, 'Erling Haaland');
+  assert.equal(haalandRow.p, 'FWD');
+  assert.equal(haalandRow.xg, 14.25);
+  assert.equal(haalandRow.xgi, 16.05);
+  assert.equal(haalandRow.st, 16);
+  assert.equal(haalandRow.bp, 510);
+  assert.equal(haalandRow.to, 12000);
+  assert.equal(fplSnap.players.find((p) => p.id === 105).p, 'GK', 'Goalkeeper position code must be GK');
+  assert.equal('nw' in haalandRow, false, 'Empty injury news must be omitted to save bytes');
+  assert.equal(fplSnap.players.find((p) => p.id === 103).nw, 'Hamstring knock - 75% chance of playing');
+  assert.equal('topScorers' in JSON.parse(JSON.stringify(fplSnap)), false, 'Serialized Firestore doc must not duplicate Top-50 arrays');
   assert.equal(fplSnap.topScorers[0].n, 'Haaland');
   assert.equal(fplSnap.topScorers[0].m, 1400, 'topScorers must include minutes (m)');
   // Tiebreak on fewer minutes: Odegaard (1100m) ahead of Saka (1300m) when both have 9G / 11A
@@ -716,6 +732,52 @@ async function main() {
   assert.equal(capSnap.trendingIn[0].tin, 60000, 'trendingIn must fall back to transfers_in when all event transfers are 0');
   assert.equal(capSnap.injuries.length, 50, 'injuries capped at 50');
 
+  // Verify 700-player full-league payload stays strictly under 250 KB raw cap
+  const synthetic700 = [];
+  for (let i = 1; i <= 700; i++) {
+    const active = i <= 420;
+    synthetic700.push({
+      id: i,
+      first_name: `First${i}`,
+      second_name: `Player${i}`,
+      web_name: `Player${i}`,
+      team: [1, 12, 13][i % 3],
+      element_type: (i % 4) + 1,
+      goals_scored: active ? i % 15 : 0,
+      assists: active ? i % 10 : 0,
+      expected_goals: active ? ((i % 14) + 0.35).toFixed(2) : '0.00',
+      expected_assists: active ? ((i % 8) + 0.15).toFixed(2) : '0.00',
+      expected_goal_involvements: active ? ((i % 18) + 0.5).toFixed(2) : '0.00',
+      minutes: active ? 450 + (i % 900) : 0,
+      starts: active ? 5 + (i % 12) : 0,
+      clean_sheets: active ? i % 9 : 0,
+      goals_conceded: active ? i % 20 : 0,
+      expected_goals_conceded: active ? ((i % 18) + 0.4).toFixed(2) : '0.00',
+      saves: i % 4 === 0 && active ? i % 50 : 0,
+      yellow_cards: active ? i % 5 : 0,
+      red_cards: i % 40 === 0 ? 1 : 0,
+      bonus: active ? i % 20 : 0,
+      bps: active ? 100 + (i % 400) : 0,
+      form: active ? ((i % 90) / 10).toFixed(1) : '0.0',
+      total_points: active ? 15 + (i % 120) : 0,
+      now_cost: 40 + (i % 110),
+      cost_change_event: i % 10 === 0 ? 1 : 0,
+      selected_by_percent: ((i % 450) / 10).toFixed(1),
+      transfers_in_event: active ? i * 120 : 0,
+      transfers_out_event: active ? i * 80 : 0,
+      status: i % 12 === 0 ? 'i' : 'a',
+      chance_of_playing_next_round: i % 12 === 0 ? 25 : null,
+      news: i % 12 === 0 ? 'Hamstring injury - Expected back 26 Dec' : '',
+    });
+  }
+  const full700Snap = buildFplSnapshotFromBootstrap(
+    { teams: mockFplBootstrap.teams, events: mockFplBootstrap.events, elements: synthetic700 },
+    new Date('2026-12-14T10:00:00Z')
+  );
+  const full700Bytes = Buffer.byteLength(JSON.stringify(full700Snap), 'utf8');
+  assert.equal(full700Snap.players.length, 700);
+  assert.ok(full700Bytes < FPL_MAX_RAW_BYTES, `700-player fpl_pl doc must be < 250 KB raw, got ${full700Bytes} bytes`);
+
   const fplDb = createMockDb();
   const fplWriteRes = await syncFplSnapshot(fplDb, {
     now: new Date('2026-12-14T10:00:00Z'),
@@ -725,6 +787,8 @@ async function main() {
   assert.equal(fplWriteRes.ok, true);
   assert.equal(fplWriteRes.written, true);
   assert.ok(fplWriteRes.bytes > 0 && fplWriteRes.bytes < 6000);
+  assert.equal(fplWriteRes.playerCount, 8);
+  assert.equal(fplWriteRes.counts.players, 8);
   assert.equal(fplWriteRes.counts.scorers, 5);
   assert.equal(fplWriteRes.counts.assists, 5);
   assert.equal(fplWriteRes.counts.points, 7);
@@ -732,7 +796,8 @@ async function main() {
   assert.equal(fplWriteRes.counts.cleanSheets, 2);
   assert.equal(fplWriteRes.counts.trendingIn, 6);
   assert.equal(fplWriteRes.counts.injuries, 3);
-  assert.equal(fplDb.scoreboardStore.get('fpl_pl').topScorers[0].n, 'Haaland');
+  assert.equal(fplDb.scoreboardStore.get('fpl_pl').players.length, 8);
+  assert.equal(deriveFplLeaderboards(fplDb.scoreboardStore.get('fpl_pl').players).topScorers[0].n, 'Haaland');
 
   // Fault isolation: HTTP 403 / 500 must NEVER throw and must preserve existing fpl_pl doc
   const fpl403 = await syncFplSnapshot(fplDb, {
@@ -741,7 +806,7 @@ async function main() {
   });
   assert.equal(fpl403.ok, false);
   assert.equal(fpl403.written, false);
-  assert.equal(fplDb.scoreboardStore.get('fpl_pl').topScorers[0].n, 'Haaland', 'Existing fpl_pl doc must remain untouched on 403');
+  assert.equal(fplDb.scoreboardStore.get('fpl_pl').players.length, 8, 'Existing fpl_pl doc must remain untouched on 403');
 
   const fplErr = await fetchFplSnapshot({
     fetchImpl: async () => {
