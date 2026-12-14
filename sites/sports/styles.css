@@ -62,6 +62,9 @@ a:hover{text-decoration:underline}
 .pl-sub{padding:7px 12px;border-bottom:1px solid var(--ln);display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:11.5px/1 var(--mono)}
 .pl-tab{padding:4px 8px;color:var(--mt);border:1px solid var(--ln)}
 .pl-tab.on{color:var(--gn);border-color:var(--gn);font-weight:700}
+.pl-clubs{padding:6px 12px;border-bottom:1px solid var(--ln);display:flex;align-items:center;gap:5px;flex-wrap:wrap;font:11px/1 var(--mono);background:var(--bg)}
+.pl-cb{padding:3px 6px;color:var(--mt);border:1px solid transparent}
+.pl-cb.on{color:var(--am);border-color:var(--am);font-weight:700}
 .pl-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pl-hi{color:var(--gn);font-weight:700}
 .st-out{color:var(--rd);font-weight:700;white-space:nowrap}

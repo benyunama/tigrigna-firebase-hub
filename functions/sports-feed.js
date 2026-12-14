@@ -52,6 +52,7 @@ const RSS_FETCH_TIMEOUT_MS = 8000;
 const FOOTBALL_DATA_TIMEOUT_MS = 12000;
 const FPL_BOOTSTRAP_URL = 'https://fantasy.premierleague.com/api/bootstrap-static/';
 const FPL_FETCH_TIMEOUT_MS = 10000;
+const FPL_BUCKET_LIMIT = 50;
 const FPL_POS_CODES = Object.freeze({ 1: 'GKP', 2: 'DEF', 3: 'MID', 4: 'FWD' });
 const FOOTBALL_DATA_SITE_URL = 'https://www.football-data.org/';
 const DEFAULT_OPML_PATH = path.resolve(__dirname, '..', 'config', 'feeds.opml');
@@ -1060,13 +1061,14 @@ async function syncScoreboardSnapshot({
 }
 
 /**
- * Compresses the ~1.8 MB FPL `bootstrap-static/` payload into one ultra-compact
- * (< 6 KB raw / < 2 KB gzip) snapshot for `apps/sports/scoreboard/fpl_pl`.
+ * Compresses the ~1.8 MB FPL `bootstrap-static/` payload into one compact
+ * 50-row x 7-bucket snapshot (~6-8 KB gzip) for `apps/sports/scoreboard/fpl_pl`.
  */
-function buildFplSnapshotFromBootstrap(data, now = new Date()) {
+function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUCKET_LIMIT } = {}) {
   const teams = Array.isArray(data?.teams) ? data.teams : [];
   const events = Array.isArray(data?.events) ? data.events : [];
   const elements = Array.isArray(data?.elements) ? data.elements : [];
+  const cap = Math.max(1, Math.min(50, Number(limit) || FPL_BUCKET_LIMIT));
 
   const teamById = new Map();
   for (const t of teams) {
@@ -1088,13 +1090,18 @@ function buildFplSnapshotFromBootstrap(data, now = new Date()) {
     n: String(el?.web_name || el?.second_name || '').trim(),
     t: teamById.get(Number(el?.team)) || 'PL',
     p: FPL_POS_CODES[Number(el?.element_type)] || 'MID',
+    _type: Number(el?.element_type) || 3,
     g: Number(el?.goals_scored) || 0,
     a: Number(el?.assists) || 0,
+    m: Number(el?.minutes) || 0,
     pts: Number(el?.total_points) || 0,
+    cs: Number(el?.clean_sheets) || 0,
+    sv: Number(el?.saves) || 0,
     own: String(el?.selected_by_percent ?? '0.0').trim(),
-    _min: Number(el?.minutes) || 0,
     _form: Number(el?.form) || 0,
     _cost: Number(el?.now_cost) || 0,
+    _tinEv: Number(el?.transfers_in_event) || 0,
+    _tinAll: Number(el?.transfers_in) || 0,
     _ownNum: Number(el?.selected_by_percent) || 0,
     _status: String(el?.status || 'a').trim().toLowerCase(),
     _ch: el?.chance_of_playing_next_round == null ? null : Number(el.chance_of_playing_next_round),
@@ -1102,23 +1109,30 @@ function buildFplSnapshotFromBootstrap(data, now = new Date()) {
   });
 
   const normalized = elements.map(mapPlayerBase).filter((p) => p.n);
+  const useEventTransfers = normalized.some((p) => p._tinEv > 0);
 
   const topScorers = [...normalized]
     .filter((p) => p.g > 0)
-    .sort((a, b) => b.g - a.g || b.a - a.a || a._min - b._min || b.pts - a.pts)
-    .slice(0, 10)
-    .map(({ n, t, p, g, a, pts, own }) => ({ n, t, p, g, a, pts, own }));
+    .sort((a, b) => b.g - a.g || b.a - a.a || a.m - b.m || b.pts - a.pts)
+    .slice(0, cap)
+    .map(({ n, t, p, g, a, m, pts, own }) => ({ n, t, p, g, a, m, pts, own }));
 
   const topAssists = [...normalized]
     .filter((p) => p.a > 0)
-    .sort((a, b) => b.a - a.a || b.g - a.g || a._min - b._min || b.pts - a.pts)
-    .slice(0, 10)
-    .map(({ n, t, p, g, a, pts, own }) => ({ n, t, p, g, a, pts, own }));
+    .sort((a, b) => b.a - a.a || b.g - a.g || a.m - b.m || b.pts - a.pts)
+    .slice(0, cap)
+    .map(({ n, t, p, g, a, m, pts, own }) => ({ n, t, p, g, a, m, pts, own }));
+
+  const topPoints = [...normalized]
+    .filter((p) => p.pts > 0)
+    .sort((a, b) => b.pts - a.pts || b.g - a.g || b.a - a.a || a.m - b.m)
+    .slice(0, cap)
+    .map(({ n, t, p, g, a, pts, _cost, own }) => ({ n, t, p, g, a, pts, cost: _cost, own }));
 
   const topForm = [...normalized]
     .filter((p) => p._form > 0)
-    .sort((a, b) => b._form - a._form || b.pts - a.pts || a._min - b._min)
-    .slice(0, 10)
+    .sort((a, b) => b._form - a._form || b.pts - a.pts || a.m - b.m)
+    .slice(0, cap)
     .map(({ n, t, p, _form, pts, _cost, own }) => ({
       n,
       t,
@@ -1129,10 +1143,31 @@ function buildFplSnapshotFromBootstrap(data, now = new Date()) {
       own,
     }));
 
+  const cleanSheets = [...normalized]
+    .filter((p) => (p._type === 1 || p._type === 2) && p.cs > 0)
+    .sort((a, b) => b.cs - a.cs || b.sv - a.sv || b.pts - a.pts || a.m - b.m)
+    .slice(0, cap)
+    .map(({ n, t, p, cs, sv, pts, own }) => ({ n, t, p, cs, sv, pts, own }));
+
+  const trendingIn = [...normalized]
+    .map((p) => ({ ...p, _tin: useEventTransfers ? p._tinEv : p._tinAll }))
+    .filter((p) => p._tin > 0)
+    .sort((a, b) => b._tin - a._tin || b._form - a._form || b.pts - a.pts)
+    .slice(0, cap)
+    .map(({ n, t, p, _tin, _form, _cost, own }) => ({
+      n,
+      t,
+      p,
+      tin: _tin,
+      f: _form.toFixed(1),
+      cost: _cost,
+      own,
+    }));
+
   const injuries = [...normalized]
     .filter((p) => p._status !== 'a' && p._news.length > 0)
     .sort((a, b) => b._ownNum - a._ownNum || b.pts - a.pts)
-    .slice(0, 12)
+    .slice(0, cap)
     .map(({ n, t, _status, _ch, _news, own }) => ({
       n,
       t,
@@ -1147,7 +1182,10 @@ function buildFplSnapshotFromBootstrap(data, now = new Date()) {
     nextGw,
     topScorers,
     topAssists,
+    topPoints,
     topForm,
+    cleanSheets,
+    trendingIn,
     injuries,
   };
 }
@@ -1223,7 +1261,10 @@ async function syncFplSnapshot(
       counts: {
         scorers: res.snapshot.topScorers.length,
         assists: res.snapshot.topAssists.length,
+        points: res.snapshot.topPoints.length,
         form: res.snapshot.topForm.length,
+        cleanSheets: res.snapshot.cleanSheets.length,
+        trendingIn: res.snapshot.trendingIn.length,
         injuries: res.snapshot.injuries.length,
       },
       snapshot: res.snapshot,
@@ -2655,6 +2696,7 @@ module.exports = {
   CPT_PRIOR_LEAK_TOKENS,
   FOOTBALL_DATA_SITE_URL,
   FPL_BOOTSTRAP_URL,
+  FPL_BUCKET_LIMIT,
   DEFAULT_OPML_PATH,
   FOOTBALL_DATA_COMPETITIONS,
   STANDINGS_LEAGUES,

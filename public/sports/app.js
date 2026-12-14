@@ -6,8 +6,8 @@
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FPL_API = BASE + '/scoreboard/fpl_pl';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v48';
-  const FPL_CACHE_KEY = 'leon_fpl_v48';
+  const CACHE_KEY = 'leon_fb_v49';
+  const FPL_CACHE_KEY = 'leon_fpl_v49';
   const SITE_URL = 'https://leonfootball.web.app';
   const CACHE_TTL = 300000;
   const FPL_CACHE_TTL = 600000;
@@ -90,6 +90,7 @@
     filter: 'ALL',
     league: 'ALL',
     plTab: 'SCORERS',
+    plClub: 'ALL',
     items: [],
     scoreboard: { updatedAt: '', sourceUrl: FD_SITE, results: [], fixtures: [] },
     fpl: null,
@@ -170,7 +171,11 @@
           p: String(fv(m, 'p') || ''),
           g: fnum(m, 'g') || 0,
           a: fnum(m, 'a') || 0,
+          m: fnum(m, 'm') || 0,
           pts: fnum(m, 'pts') || 0,
+          cs: fnum(m, 'cs') || 0,
+          sv: fnum(m, 'sv') || 0,
+          tin: fnum(m, 'tin') || 0,
           f: String(fv(m, 'f') || ''),
           cost: fnum(m, 'cost') || 0,
           own: String(fv(m, 'own') || ''),
@@ -193,7 +198,10 @@
         : null,
       topScorers: decodeFplList(f.topScorers),
       topAssists: decodeFplList(f.topAssists),
+      topPoints: decodeFplList(f.topPoints),
       topForm: decodeFplList(f.topForm),
+      cleanSheets: decodeFplList(f.cleanSheets),
+      trendingIn: decodeFplList(f.trendingIn),
       injuries: decodeFplList(f.injuries),
     };
   }
@@ -304,6 +312,10 @@
 
   function shareText(text, btnEl) {
     const payload = String(text || '').trim() + '\n' + SITE_URL;
+    if (window.LeonFootballAndroid && typeof window.LeonFootballAndroid.shareText === 'function') {
+      window.LeonFootballAndroid.shareText('LEON FOOTBALL', payload);
+      return;
+    }
     if (navigator.share) {
       navigator.share({ title: 'LEON FOOTBALL', text: payload }).catch(() => {});
       return;
@@ -528,6 +540,13 @@
     return base + ' · ' + cd;
   }
 
+  function fmtCount(n) {
+    const v = Number(n) || 0;
+    if (v >= 1000000) return (v / 1000000).toFixed(1) + 'M';
+    if (v >= 1000) return (v / 1000).toFixed(1) + 'k';
+    return String(v);
+  }
+
   function renderPlStats() {
     $('lgBar').classList.add('hide');
     if (S.fplLoading && !S.fpl) {
@@ -545,9 +564,28 @@
     const tabs = [
       ['SCORERS', ti ? 'ሸቶታት' : 'SCORERS'],
       ['ASSISTS', ti ? 'ሓገዝ ሸቶ' : 'ASSISTS'],
+      ['POINTS', ti ? 'ነጥቢ' : 'POINTS'],
       ['FORM', ti ? 'ብቕዓት' : 'FORM'],
+      ['CLEAN_SHEETS', ti ? 'ዘይተመዝገቦም' : 'CLEAN SHEETS'],
+      ['TRENDING', ti ? 'ተደለይቲ' : 'TRENDING'],
       ['INJURIES', ti ? 'መጉዳእቲ' : 'INJURIES'],
     ];
+
+    const bucketMap = {
+      SCORERS: S.fpl.topScorers || [],
+      ASSISTS: S.fpl.topAssists || [],
+      POINTS: S.fpl.topPoints || [],
+      FORM: S.fpl.topForm || [],
+      CLEAN_SHEETS: S.fpl.cleanSheets || [],
+      TRENDING: S.fpl.trendingIn || [],
+      INJURIES: S.fpl.injuries || [],
+    };
+    const rawRows = bucketMap[S.plTab] || [];
+
+    // Dynamic Club Filter pill bar derived from clubs present in the active 50-row bucket
+    const clubsPresent = [...new Set(rawRows.map((r) => r.t).filter(Boolean))].sort();
+    if (S.plClub !== 'ALL' && !clubsPresent.includes(S.plClub)) S.plClub = 'ALL';
+    const rows = S.plClub === 'ALL' ? rawRows : rawRows.filter((r) => r.t === S.plClub);
 
     const gw = S.fpl.nextGw;
     const gwNum = gw && gw.id ? 'GW' + gw.id : (gw && gw.name) || 'GW';
@@ -568,38 +606,69 @@
         .join('') +
       '</div>';
 
+    const clubBar = clubsPresent.length
+      ? '<div class="pl-clubs">' +
+        '<button class="pl-cb' + (S.plClub === 'ALL' ? ' on' : '') + '" data-plclub="ALL" type="button">ALL</button>' +
+        clubsPresent
+          .map(
+            (c) =>
+              '<button class="pl-cb' + (S.plClub === c ? ' on' : '') + '" data-plclub="' + esc(c) + '" type="button">' +
+              esc(c) +
+              '</button>'
+          )
+          .join('') +
+        '</div>'
+      : '';
+
+    const scopeSuffix = S.plClub === 'ALL' ? '' : ' (' + trPlCode(S.plClub) + ')';
+    const activeTabObj = tabs.find((t) => t[0] === S.plTab);
+    const activeTabLbl = activeTabObj ? activeTabObj[1] : S.plTab;
     let tableHtml = '';
     let shareSummary = '';
-    let countLabel = 0;
 
-    if (S.plTab === 'SCORERS' || S.plTab === 'ASSISTS') {
+    if (!rows.length) {
+      tableHtml = '<div class="empty">NO STATS IN THIS VIEW YET — RUN SYNC TO POPULATE</div>';
+    } else if (S.plTab === 'SCORERS' || S.plTab === 'ASSISTS') {
       const isSc = S.plTab === 'SCORERS';
-      const rows = isSc ? S.fpl.topScorers : S.fpl.topAssists;
-      countLabel = rows.length;
       shareSummary =
-        'PL ' + (isSc ? (ti ? 'ሸቶታት' : 'TOP SCORERS') : (ti ? 'ሓገዝ ሸቶ' : 'TOP ASSISTS')) + ':\n' +
+        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
         rows
           .slice(0, 5)
           .map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + (isSc ? r.g + 'G / ' + r.a + 'A' : r.a + 'A / ' + r.g + 'G'))
           .join('\n');
       tableHtml =
         '<div class="sb-wrap"><table class="sb-tbl">' +
-        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">G</th><th class="pl-num">A</th><th class="pl-num">PTS</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
+        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">' + (isSc ? 'G' : 'A') + '</th><th class="pl-num">' + (isSc ? 'A' : 'G') + '</th><th class="pl-num">MIN</th><th class="pl-num">PTS</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
         rows
           .map(
             (r, i) =>
               '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
-              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num' + (isSc ? ' pl-hi' : '') + '">' +
-              r.g + '</td><td class="pl-num' + (!isSc ? ' pl-hi' : '') + '">' + r.a + '</td><td class="pl-num">' + r.pts +
-              '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
+              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' +
+              (isSc ? r.g : r.a) + '</td><td class="pl-num">' + (isSc ? r.a : r.g) + '</td><td class="pl-num sb-st">' +
+              (r.m || '-') + '</td><td class="pl-num">' + r.pts + '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
+          )
+          .join('') +
+        '</tbody></table></div>';
+    } else if (S.plTab === 'POINTS') {
+      shareSummary =
+        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
+        rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.pts + ' pts (' + r.g + 'G/' + r.a + 'A)').join('\n');
+      tableHtml =
+        '<div class="sb-wrap"><table class="sb-tbl">' +
+        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">PTS</th><th class="pl-num">G</th><th class="pl-num">A</th><th class="pl-num">£M</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
+        rows
+          .map(
+            (r, i) =>
+              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
+              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' + r.pts +
+              '</td><td class="pl-num">' + r.g + '</td><td class="pl-num">' + r.a + '</td><td class="pl-num sb-st">' +
+              (r.cost ? (r.cost / 10).toFixed(1) : '-') + '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
           )
           .join('') +
         '</tbody></table></div>';
     } else if (S.plTab === 'FORM') {
-      const rows = S.fpl.topForm;
-      countLabel = rows.length;
       shareSummary =
-        'PL ' + (ti ? 'ብቕዓት (TOP FORM)' : 'TOP FORM') + ':\n' +
+        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
         rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — ' + r.f + ' (' + r.pts + ' pts)').join('\n');
       tableHtml =
         '<div class="sb-wrap"><table class="sb-tbl">' +
@@ -614,9 +683,41 @@
           )
           .join('') +
         '</tbody></table></div>';
+    } else if (S.plTab === 'CLEAN_SHEETS') {
+      shareSummary =
+        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
+        rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ', ' + r.p + ') — ' + r.cs + ' CS').join('\n');
+      tableHtml =
+        '<div class="sb-wrap"><table class="sb-tbl">' +
+        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">CS</th><th class="pl-num">SAVES</th><th class="pl-num">PTS</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
+        rows
+          .map(
+            (r, i) =>
+              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
+              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">' + r.cs +
+              '</td><td class="pl-num sb-st">' + r.sv + '</td><td class="pl-num">' + r.pts + '</td><td class="pl-num sb-st">' +
+              esc(r.own) + '%</td></tr>'
+          )
+          .join('') +
+        '</tbody></table></div>';
+    } else if (S.plTab === 'TRENDING') {
+      shareSummary =
+        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
+        rows.slice(0, 5).map((r, i) => (i + 1) + '. ' + r.n + ' (' + trPlCode(r.t) + ') — +' + fmtCount(r.tin) + ' (Form ' + r.f + ')').join('\n');
+      tableHtml =
+        '<div class="sb-wrap"><table class="sb-tbl">' +
+        '<thead><tr><th>#</th><th>PLAYER</th><th>CLUB</th><th>POS</th><th class="pl-num">+IN</th><th class="pl-num">FORM</th><th class="pl-num">£M</th><th class="pl-num">OWN%</th></tr></thead><tbody>' +
+        rows
+          .map(
+            (r, i) =>
+              '<tr><td class="sb-st">' + (i + 1) + '</td><td class="sb-tm">' + esc(r.n) + '</td><td class="sb-tm">' +
+              esc(trPlCode(r.t)) + '</td><td class="sb-st">' + esc(r.p) + '</td><td class="pl-num pl-hi">+' + esc(fmtCount(r.tin)) +
+              '</td><td class="pl-num">' + esc(r.f) + '</td><td class="pl-num sb-st">' + (r.cost ? (r.cost / 10).toFixed(1) : '-') +
+              '</td><td class="pl-num sb-st">' + esc(r.own) + '%</td></tr>'
+          )
+          .join('') +
+        '</tbody></table></div>';
     } else {
-      const rows = S.fpl.injuries;
-      countLabel = rows.length;
       const badgeFor = (r) => {
         if (r.s === 's') return { cls: 'st-susp', txt: ti ? '[ቅጹዕ]' : '[SUSP]' };
         if (r.ch === 75 || r.ch === 50 || r.ch === 25) {
@@ -625,7 +726,7 @@
         return { cls: 'st-out', txt: ti ? '[ኣይጻወትን]' : '[OUT]' };
       };
       shareSummary =
-        'PL ' + (ti ? 'መጉዳእቲ' : 'INJURIES') + ':\n' +
+        'PL ' + activeTabLbl + scopeSuffix + ':\n' +
         rows.slice(0, 5).map((r) => badgeFor(r).txt + ' ' + r.n + ' (' + trPlCode(r.t) + '): ' + r.news).join('\n');
       tableHtml =
         '<div class="sb-wrap"><table class="sb-tbl">' +
@@ -643,13 +744,14 @@
         '</tbody></table></div>';
     }
 
-    $('meta').textContent = countLabel + ' PLAYERS';
+    $('meta').textContent = rows.length + ' ROWS' + (S.plClub === 'ALL' ? '' : ' · ' + S.plClub);
     $('wire').innerHTML =
       gwBanner +
       subBar +
+      clubBar +
       tableHtml +
       '<div class="pl-foot">' +
-      '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE TOP 5]</button>' +
+      (shareSummary ? '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE]</button>' : '<span></span>') +
       '<span>Premier League stats snapshot · Not affiliated with the Premier League.</span>' +
       '</div>';
   }
@@ -821,6 +923,12 @@
       renderPlStats();
       return;
     }
+    const plClub = e.target.closest('[data-plclub]');
+    if (plClub) {
+      S.plClub = plClub.dataset.plclub;
+      renderPlStats();
+      return;
+    }
     const sbShr = e.target.closest('[data-sbshr]');
     if (sbShr) {
       shareText(sbShr.dataset.sbshr, sbShr);
@@ -846,6 +954,17 @@
     S.itemLang[id] = eff === 'en' ? 'ti' : 'en';
     render();
   });
+
+  window.__leonHandleBack = () => {
+    if (S.filter !== 'ALL') {
+      S.filter = 'ALL';
+      S.league = 'ALL';
+      document.querySelectorAll('.flt').forEach((x) => x.classList.toggle('on', x.dataset.f === 'ALL'));
+      render();
+      return true;
+    }
+    return false;
+  };
 
   loadAll(false);
 })();

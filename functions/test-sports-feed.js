@@ -35,6 +35,7 @@ const {
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
   syncScoreboardSnapshot,
+  FPL_BUCKET_LIMIT,
   buildFplSnapshotFromBootstrap,
   fetchFplSnapshot,
   syncFplSnapshot,
@@ -591,7 +592,8 @@ async function main() {
   assert.equal(standingsFetchRes.requestsMade, 1);
   assert.equal(standingsFetchRes.standingsByLeague.PL.table[0].team, 'Arsenal');
 
-  // 5d. Fault-isolated FPL PL STATS snapshot (`apps/sports/scoreboard/fpl_pl`, $0 GPU)
+  // 5d. Fault-isolated FPL PL STATS snapshot (`apps/sports/scoreboard/fpl_pl`, 50 rows x 7 buckets, $0 GPU)
+  assert.equal(FPL_BUCKET_LIMIT, 50, 'FPL_BUCKET_LIMIT must default to 50 rows per category');
   const mockFplBootstrap = {
     teams: [
       { id: 1, short_name: 'ARS' },
@@ -603,25 +605,76 @@ async function main() {
       { id: 17, name: 'Gameweek 17', is_current: false, is_next: true, deadline_time: '2026-12-19T11:00:00Z' },
     ],
     elements: [
-      { web_name: 'Haaland', team: 13, element_type: 4, goals_scored: 16, assists: 2, minutes: 1400, total_points: 118, form: '7.8', now_cost: 151, selected_by_percent: '68.4', status: 'a', chance_of_playing_next_round: null, news: '' },
-      { web_name: 'Salah', team: 12, element_type: 3, goals_scored: 14, assists: 10, minutes: 1420, total_points: 142, form: '9.2', now_cost: 134, selected_by_percent: '61.5', status: 'a', chance_of_playing_next_round: null, news: '' },
-      { web_name: 'Saka', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1300, total_points: 112, form: '6.5', now_cost: 105, selected_by_percent: '42.1', status: 'd', chance_of_playing_next_round: 75, news: 'Hamstring knock - 75% chance of playing' },
-      { web_name: 'Odegaard', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1100, total_points: 98, form: '5.1', now_cost: 83, selected_by_percent: '15.0', status: 'i', chance_of_playing_next_round: 0, news: 'Ankle injury - Expected back 26 Dec' },
-      { web_name: 'Rodri', team: 13, element_type: 3, goals_scored: 0, assists: 0, minutes: 90, total_points: 4, form: '0.0', now_cost: 63, selected_by_percent: '2.1', status: 'i', chance_of_playing_next_round: 0, news: 'Knee injury - Unknown return date' },
-      { web_name: 'BenchPlayer', team: 1, element_type: 2, goals_scored: 0, assists: 0, minutes: 0, total_points: 0, form: '0.0', now_cost: 40, selected_by_percent: '0.5', status: 'i', chance_of_playing_next_round: 0, news: '' },
+      { web_name: 'Haaland', team: 13, element_type: 4, goals_scored: 16, assists: 2, minutes: 1400, total_points: 118, form: '7.8', now_cost: 151, selected_by_percent: '68.4', clean_sheets: 7, saves: 0, transfers_in_event: 95000, transfers_in: 900000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Salah', team: 12, element_type: 3, goals_scored: 14, assists: 10, minutes: 1420, total_points: 142, form: '9.2', now_cost: 134, selected_by_percent: '61.5', clean_sheets: 9, saves: 0, transfers_in_event: 120000, transfers_in: 1100000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Saka', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1300, total_points: 112, form: '6.5', now_cost: 105, selected_by_percent: '42.1', clean_sheets: 6, saves: 0, transfers_in_event: 45000, transfers_in: 750000, status: 'd', chance_of_playing_next_round: 75, news: 'Hamstring knock - 75% chance of playing' },
+      { web_name: 'Odegaard', team: 1, element_type: 3, goals_scored: 9, assists: 11, minutes: 1100, total_points: 98, form: '5.1', now_cost: 83, selected_by_percent: '15.0', clean_sheets: 5, saves: 0, transfers_in_event: 30000, transfers_in: 420000, status: 'i', chance_of_playing_next_round: 0, news: 'Ankle injury - Expected back 26 Dec' },
+      { web_name: 'Raya', team: 1, element_type: 1, goals_scored: 0, assists: 0, minutes: 1440, total_points: 88, form: '5.8', now_cost: 56, selected_by_percent: '28.5', clean_sheets: 8, saves: 46, transfers_in_event: 25000, transfers_in: 510000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Gabriel', team: 1, element_type: 2, goals_scored: 3, assists: 1, minutes: 1380, total_points: 92, form: '6.0', now_cost: 62, selected_by_percent: '31.2', clean_sheets: 8, saves: 0, transfers_in_event: 40000, transfers_in: 620000, status: 'a', chance_of_playing_next_round: null, news: '' },
+      { web_name: 'Rodri', team: 13, element_type: 3, goals_scored: 0, assists: 0, minutes: 90, total_points: 4, form: '0.0', now_cost: 63, selected_by_percent: '2.1', clean_sheets: 1, saves: 0, transfers_in_event: 0, transfers_in: 12000, status: 'i', chance_of_playing_next_round: 0, news: 'Knee injury - Unknown return date' },
+      { web_name: 'BenchDef', team: 1, element_type: 2, goals_scored: 0, assists: 0, minutes: 0, total_points: 0, form: '0.0', now_cost: 40, selected_by_percent: '0.5', clean_sheets: 0, saves: 0, transfers_in_event: 0, transfers_in: 500, status: 'i', chance_of_playing_next_round: 0, news: '' },
     ],
   };
 
   const fplSnap = buildFplSnapshotFromBootstrap(mockFplBootstrap, new Date('2026-12-14T10:00:00Z'));
   assert.equal(fplSnap.nextGw.id, 17);
   assert.equal(fplSnap.topScorers[0].n, 'Haaland');
+  assert.equal(fplSnap.topScorers[0].m, 1400, 'topScorers must include minutes (m)');
   // Tiebreak on fewer minutes: Odegaard (1100m) ahead of Saka (1300m) when both have 9G / 11A
   assert.equal(fplSnap.topScorers[2].n, 'Odegaard');
+  assert.equal(fplSnap.topScorers.every((p) => p.g > 0), true, 'topScorers must exclude 0-goal players');
   assert.equal(fplSnap.topAssists[0].n, 'Odegaard');
+  assert.equal(fplSnap.topAssists[0].m, 1100, 'topAssists must include minutes (m)');
+  assert.equal(fplSnap.topAssists.every((p) => p.a > 0), true, 'topAssists must exclude 0-assist players');
+  assert.equal(fplSnap.topPoints[0].n, 'Salah', 'topPoints must sort descending by total_points');
+  assert.equal(fplSnap.topPoints[0].cost, 134, 'topPoints must include cost');
   assert.equal(fplSnap.topForm[0].n, 'Salah');
+  // cleanSheets: GKP/DEF only with cs > 0; Raya (8 CS, 46 saves) beats Gabriel (8 CS, 0 saves); Salah (MID, 9 CS) excluded
+  assert.equal(fplSnap.cleanSheets.length, 2, 'cleanSheets must include only GKP/DEF with clean_sheets > 0');
+  assert.equal(fplSnap.cleanSheets[0].n, 'Raya');
+  assert.equal(fplSnap.cleanSheets[0].sv, 46);
+  assert.equal(fplSnap.cleanSheets[1].n, 'Gabriel');
+  assert.equal(fplSnap.trendingIn[0].n, 'Salah');
+  assert.equal(fplSnap.trendingIn[0].tin, 120000);
   assert.equal(fplSnap.injuries.length, 3, 'Players with empty news must be excluded from injuries');
   assert.equal(fplSnap.injuries[0].n, 'Saka', 'Injuries must sort descending by ownership');
   assert.equal(fplSnap.injuries[0].ch, 75);
+
+  // Verify 50-row cap across all 7 buckets + transfers_in fallback when transfers_in_event === 0
+  const synthetic60 = [];
+  for (let i = 1; i <= 60; i++) {
+    synthetic60.push({
+      web_name: `Player${i}`,
+      team: i % 2 === 0 ? 1 : 13,
+      element_type: i <= 55 ? (i % 2 === 0 ? 1 : 2) : 3,
+      goals_scored: i <= 55 ? i : 0,
+      assists: i <= 54 ? i : 0,
+      minutes: 900 + i,
+      total_points: 20 + i,
+      form: (i / 10).toFixed(1),
+      now_cost: 45 + i,
+      selected_by_percent: (i / 2).toFixed(1),
+      clean_sheets: i <= 55 ? (i % 10) + 1 : 0,
+      saves: i % 2 === 0 ? i * 2 : 0,
+      transfers_in_event: 0,
+      transfers_in: i * 1000,
+      status: i <= 56 ? 'i' : 'a',
+      chance_of_playing_next_round: i <= 56 ? 25 : null,
+      news: i <= 56 ? `Knock #${i} - 25% chance of playing` : '',
+    });
+  }
+  const capSnap = buildFplSnapshotFromBootstrap(
+    { teams: mockFplBootstrap.teams, events: mockFplBootstrap.events, elements: synthetic60 },
+    new Date('2026-12-14T10:00:00Z')
+  );
+  assert.equal(capSnap.topScorers.length, 50, 'topScorers capped at 50');
+  assert.equal(capSnap.topAssists.length, 50, 'topAssists capped at 50');
+  assert.equal(capSnap.topPoints.length, 50, 'topPoints capped at 50');
+  assert.equal(capSnap.topForm.length, 50, 'topForm capped at 50');
+  assert.equal(capSnap.cleanSheets.length, 50, 'cleanSheets capped at 50');
+  assert.equal(capSnap.trendingIn.length, 50, 'trendingIn capped at 50');
+  assert.equal(capSnap.trendingIn[0].tin, 60000, 'trendingIn must fall back to transfers_in when all event transfers are 0');
+  assert.equal(capSnap.injuries.length, 50, 'injuries capped at 50');
 
   const fplDb = createMockDb();
   const fplWriteRes = await syncFplSnapshot(fplDb, {
@@ -632,6 +685,13 @@ async function main() {
   assert.equal(fplWriteRes.ok, true);
   assert.equal(fplWriteRes.written, true);
   assert.ok(fplWriteRes.bytes > 0 && fplWriteRes.bytes < 6000);
+  assert.equal(fplWriteRes.counts.scorers, 5);
+  assert.equal(fplWriteRes.counts.assists, 5);
+  assert.equal(fplWriteRes.counts.points, 7);
+  assert.equal(fplWriteRes.counts.form, 6);
+  assert.equal(fplWriteRes.counts.cleanSheets, 2);
+  assert.equal(fplWriteRes.counts.trendingIn, 6);
+  assert.equal(fplWriteRes.counts.injuries, 3);
   assert.equal(fplDb.scoreboardStore.get('fpl_pl').topScorers[0].n, 'Haaland');
 
   // Fault isolation: HTTP 403 / 500 must NEVER throw and must preserve existing fpl_pl doc
