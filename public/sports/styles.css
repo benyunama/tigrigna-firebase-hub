@@ -42,7 +42,8 @@ a:hover{text-decoration:underline}
 .tg{font:700 11px/1.4 var(--mono);color:var(--gn);white-space:nowrap}
 .tg.match{color:var(--am)}
 .blk{min-width:0}
-.body{font-size:15px;line-height:1.65;color:var(--tx);word-break:break-word;margin-bottom:7px}
+.body{font-size:15px;line-height:1.65;color:#cfd9e0;word-break:break-word;margin-bottom:7px}
+.lead{color:#f8fafc;font-weight:600}
 .act{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font:11.5px/1 var(--mono);color:var(--mt)}
 .act button{color:var(--gn)}
 .act button:hover{text-decoration:underline}

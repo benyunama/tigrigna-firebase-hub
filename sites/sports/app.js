@@ -5,7 +5,7 @@
   const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const FD_SITE = 'https://www.football-data.org/';
-  const CACHE_KEY = 'leon_fb_v41';
+  const CACHE_KEY = 'leon_fb_v42';
   const CACHE_TTL = 300000;
 
   const LEAGUES = {
@@ -328,6 +328,22 @@
     return /[\u1200-\u135A]/.test(String(str || ''));
   }
 
+  function formatBodyHtml(text, isNews, useEn) {
+    const s = String(text || '');
+    if (!isNews) return esc(s);
+    const sep = useEn ? ': ' : '፡ ';
+    const idx = s.indexOf(sep);
+    if (idx >= 6 && idx <= 120) {
+      return (
+        '<span class="lead">' +
+        esc(s.slice(0, idx + 1)) +
+        '</span> ' +
+        esc(s.slice(idx + sep.length))
+      );
+    }
+    return esc(s);
+  }
+
   function renderArticles() {
     $('lgBar').classList.add('hide');
     let list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
@@ -367,7 +383,7 @@
           '<span class="tg' + (it.type === 'MATCH' ? ' match' : '') + '">' + esc(badge) + '</span>' +
           '</div>' +
           '<div class="blk">' +
-          '<p class="body">' + esc(text) + '</p>' +
+          '<p class="body">' + formatBodyHtml(text, it.type === 'NEWS', useEn) + '</p>' +
           '<div class="act">' +
           (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
           (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">[↗ ' + esc(it.src) + ']</a>' : '<span>' + esc(it.src) + '</span>') +

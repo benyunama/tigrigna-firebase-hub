@@ -557,6 +557,74 @@ function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
   return { reject: false, reason: 'ok' };
 }
 
+const DEPENDENT_SUBJECT_START_RE =
+  /^(?:(?:The\s+)?(?:Striker|Forward|Winger|Midfielder|Defender|Goalkeeper|Keeper|Manager|Boss|Coach|Captain|Player|Star|Teenager|Club|Side|Team|Hosts|Visitors|Champions|Leaders)\b|(?:He|She|They|His|Her|Their|It|Its|This|That)\b)/i;
+
+const TITLE_NON_ENTITY_CAPS = new Set([
+  'the', 'a', 'an', 'and', 'but', 'for', 'with', 'from', 'into', 'onto', 'over', 'under', 'after', 'before',
+  'how', 'why', 'what', 'when', 'where', 'who', 'new', 'old', 'big', 'top', 'all', 'not', 'now', 'out', 'off',
+  'two', 'three', 'four', 'five', 'six', 'first', 'second', 'third', 'last', 'next', 'more', 'most', 'only',
+  'latest', 'report', 'breaking', 'exclusive', 'update', 'news', 'transfer', 'transfers', 'football', 'soccer',
+  'league', 'cup', 'match', 'game', 'win', 'wins', 'draw', 'draws', 'loss', 'defeat', 'victory', 'goal', 'goals',
+  'former', 'boss', 'manager', 'coach', 'striker', 'forward', 'midfielder', 'defender', 'keeper', 'goalkeeper',
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+]);
+
+function extractTitleProperNouns(cleanTitle) {
+  const cleaned = String(cleanTitle || '').replace(PUBLISHER_PIPE_RE, '').trim();
+  if (!cleaned) return [];
+  const tokens = cleaned.match(/\b(?:[A-Z]{2,6}|[A-Z][a-zA-Z'’-]{2,})\b/g) || [];
+  const seen = new Set();
+  const entities = [];
+  for (const raw of tokens) {
+    const base = raw.replace(/(?:'s|’s)$/i, '');
+    const lower = base.toLowerCase();
+    if (base.length < 2 || TITLE_NON_ENTITY_CAPS.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    entities.push(base);
+  }
+  return entities;
+}
+
+/**
+ * Determines whether a passing NEWS brief needs the cleaned RSS `<title>` prepended inline
+ * as a factual context lead (`Lead: Body` / `Lead፡ Body`):
+ *   - Skips when `enBody` already starts with or closely duplicates the title.
+ *   - Prepends when: (a) `enBody` is missing key proper nouns from `<title>`, OR
+ *     (b) `enBody` opens with a dependent/generic subject (`Striker`, `Manager`, `He`, `The club`, etc.), OR
+ *     (c) `enBody` is a short single-sentence standfirst (< 140 chars).
+ */
+function needsInlineLead(rawTitle, enBody) {
+  const title = cleanHeadlineForTranslation(String(rawTitle || '').replace(PUBLISHER_PIPE_RE, '').replace(/\s+/g, ' ').trim())
+    .replace(/[.…]+$/, '')
+    .trim();
+  const body = String(enBody || '').replace(/\s+/g, ' ').trim();
+  if (!title || !body) return { prepend: false, reason: 'empty', cleanTitle: title, missingEntities: [] };
+
+  const normTitle = title.toLowerCase();
+  const normBody = body.toLowerCase();
+  if (normBody.startsWith(normTitle) || titleJaccardOverlap(title, body.slice(0, title.length + 60)) >= 0.72) {
+    return { prepend: false, reason: 'already_present', cleanTitle: title, missingEntities: [] };
+  }
+
+  if (DEPENDENT_SUBJECT_START_RE.test(body)) {
+    return { prepend: true, reason: 'dependent_subject', cleanTitle: title, missingEntities: [] };
+  }
+
+  const entities = extractTitleProperNouns(title);
+  const missingEntities = entities.filter((ent) => !normBody.includes(ent.toLowerCase()));
+  if (missingEntities.length > 0) {
+    return { prepend: true, reason: 'missing_entities', cleanTitle: title, missingEntities };
+  }
+
+  if (body.length < 140 && splitIntoSentences(body).length <= 1) {
+    return { prepend: true, reason: 'short_standfirst', cleanTitle: title, missingEntities: [] };
+  }
+
+  return { prepend: false, reason: 'self_contained', cleanTitle: title, missingEntities: [] };
+}
+
 /**
  * Builds a single cohesive 2-3 sentence factual English brief (~400 chars max) directly
  * from the cleaned RSS description/body (never copying clickbait headline phrasing).
@@ -1038,6 +1106,9 @@ function parseRssXml(xmlString, feedMeta) {
 
     const publishedAt = parsePubDate(rawDate);
     const summarized = summarizeEnglishForTranslation(enTitle, enSnippet, { maxSentences: 3 });
+    const leadCheck = needsInlineLead(enTitle, summarized.enBody);
+    const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
+    const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
 
     items.push({
       articleId,
@@ -1047,8 +1118,9 @@ function parseRssXml(xmlString, feedMeta) {
       url,
       publishedAt,
       enTitle: summarized.headline || enTitle,
-      enBody: summarized.enBody,
-      enSummary: summarized.enBody,
+      inlineLead,
+      enBody: fullEnBody,
+      enSummary: fullEnBody,
       summaryLines: summarized.lines,
     });
   }
@@ -1293,8 +1365,67 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     }
   }
 
-  const tiBody = finalLines.join(' ').trim();
-  const enBody = (keptEnLines.length > 0 ? keptEnLines : summaryLines).join(' ').trim();
+  const tiLinesText = finalLines.join(' ').trim();
+  const enLinesText = (keptEnLines.length > 0 ? keptEnLines : summaryLines).join(' ').trim();
+
+  // Optional inline context lead for NEWS items whose description lacked named subject/context
+  let cleanTiLead = '';
+  let cleanEnLead = '';
+  const rawInlineLead = !isMatch ? String(item.inlineLead || '').trim() : '';
+  if (rawInlineLead && tiLinesText) {
+    const punctuatedLead = /[.!?]$/.test(rawInlineLead) ? rawInlineLead : `${rawInlineLead}.`;
+    let tiLead = await callTranslate(
+      `Translate this short football news lead accurately into natural Eritrean Tigrigna. Output only Ge'ez script:\n\n${punctuatedLead}`,
+      140
+    );
+    if (!hasSufficientGeez(tiLead)) {
+      retryTriggered = true;
+      const retryGeezLead = await callTranslate(
+        `Translate this English football news lead into Tigrigna only. Output strictly in Ge'ez script:\n\n${punctuatedLead}`,
+        140
+      );
+      if (hasSufficientGeez(retryGeezLead)) tiLead = retryGeezLead;
+    }
+
+    const leadPrior1 = checkCptPriorLeak(punctuatedLead, tiLead);
+    if (leadPrior1.leaked) {
+      retryTriggered = true;
+      const rLeadPrior = await callTranslate(
+        `Translate ONLY the exact facts in the English lead below literally into Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${punctuatedLead}`,
+        140
+      );
+      if (rLeadPrior && hasSufficientGeez(rLeadPrior) && !checkCptPriorLeak(punctuatedLead, rLeadPrior).leaked) {
+        tiLead = rLeadPrior;
+      } else {
+        tiLead = '';
+        droppedPriorSentences++;
+      }
+    }
+
+    if (tiLead && hasSufficientGeez(tiLead)) {
+      const leadScore = checkScoreGuard(punctuatedLead, tiLead);
+      if (leadScore.needsRetry) {
+        retryTriggered = true;
+        const rLeadScore = await callTranslate(
+          `Translate this football lead accurately into Tigrigna, keeping every score and number exact and inventing nothing:\n\n${punctuatedLead}`,
+          140
+        );
+        if (
+          rLeadScore &&
+          hasSufficientGeez(rLeadScore) &&
+          !checkCptPriorLeak(punctuatedLead, rLeadScore).leaked &&
+          checkScoreGuard(punctuatedLead, rLeadScore).mismatchCount < leadScore.mismatchCount
+        ) {
+          tiLead = rLeadScore;
+        }
+      }
+      cleanTiLead = tiLead.replace(/[።.:\s]+$/, '').trim();
+      cleanEnLead = rawInlineLead.replace(/[.:\s]+$/, '').trim();
+    }
+  }
+
+  const tiBody = cleanTiLead ? `${cleanTiLead}፡ ${tiLinesText}` : tiLinesText;
+  const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
 
   return {
     tiBody,
@@ -1663,6 +1794,8 @@ module.exports = {
   titleWordSet,
   titleJaccardOverlap,
   isEditorialClickbaitOrFluff,
+  extractTitleProperNouns,
+  needsInlineLead,
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
   fetchScoreboardSnapshot,

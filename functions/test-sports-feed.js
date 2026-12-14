@@ -25,6 +25,8 @@ const {
   scrubRssSnippetBylines,
   titleJaccardOverlap,
   isEditorialClickbaitOrFluff,
+  extractTitleProperNouns,
+  needsInlineLead,
   summarizeEnglishForTranslation,
   normalizeScoreboardMatch,
   syncScoreboardSnapshot,
@@ -229,6 +231,52 @@ async function main() {
   assert.ok(usmntRes.tiBody.includes('4-0 ስዒራታ።'), 'Sentence 1 should be retained with proper Ge-ez punctuation');
   assert.ok(usmntRes.tiBody.includes('ሜክሲኮ ክጻወቱ እዮም።'), 'Sentence 3 should be preserved with proper Ge-ez punctuation');
   assert.equal(usmntRes.enBody.includes('Two goals in each half'), false, 'EN body should stay aligned with kept sentences');
+
+  // 4d. Smart inline Lead:Body context anchoring (dependent standfirst vs. self-contained brief)
+  assert.deepEqual(extractTitleProperNouns('Arsenal open to Gabriel Jesus exit | The Standard'), ['Arsenal', 'Gabriel', 'Jesus']);
+
+  const depCheck = needsInlineLead(
+    'Arsenal open to Gabriel Jesus exit',
+    'Striker widely expected to leave in January.'
+  );
+  assert.equal(depCheck.prepend, true, 'Dependent standfirst must trigger inline lead');
+  assert.equal(depCheck.reason, 'dependent_subject');
+
+  const selfCheck = needsInlineLead(
+    'Real Madrid beat Arsenal 4-2 in Champions League',
+    'Real Madrid made a major statement with a 4-2 victory away to Arsenal in the Champions League. Kylian Mbappe scored twice in the opening 20 minutes.'
+  );
+  assert.equal(selfCheck.prepend, false, 'Self-contained brief naming all key entities must NOT duplicate title');
+
+  const leadItem = {
+    type: 'NEWS',
+    enTitle: 'Arsenal open to Gabriel Jesus exit',
+    inlineLead: 'Arsenal open to Gabriel Jesus exit',
+    summaryLines: ['Striker widely expected to leave in January.'],
+  };
+  const leadTranslated = await translateWireItem(leadItem, {
+    completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+    apiKey: 'tok',
+    modelTag: 'full100_sft_v4',
+    timeoutMs: 10000,
+    callUpstream: async ({ payload }) => {
+      const u = payload.messages[1].content;
+      if (u.includes('Arsenal open to Gabriel Jesus exit.')) {
+        return { model: 'full100_sft_v4', reply: 'ኣርሰናል ጋብሪኤል ጀሱስ ክወጽእ ፍቓደኛ እያ።' };
+      }
+      return { model: 'full100_sft_v4', reply: 'እቲ ኣጥቃዓይ ኣብ ጥሪ ክወጽእ ብሰፊሑ ይጽበ ኣሎ።' };
+    },
+  });
+  assert.equal(
+    leadTranslated.tiBody,
+    'ኣርሰናል ጋብሪኤል ጀሱስ ክወጽእ ፍቓደኛ እያ፡ እቲ ኣጥቃዓይ ኣብ ጥሪ ክወጽእ ብሰፊሑ ይጽበ ኣሎ።',
+    'Dependent standfirst must stitch inline lead with Ge-ez colon (፡ )'
+  );
+  assert.equal(
+    leadTranslated.enBody,
+    'Arsenal open to Gabriel Jesus exit: Striker widely expected to leave in January.',
+    'EN body must stitch inline lead with ASCII colon (: )'
+  );
 
   const newsBrief = summarizeEnglishForTranslation(
     'CLICKBAIT TITLE THAT SHOULD NOT BE IN BODY',
