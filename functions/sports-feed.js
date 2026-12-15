@@ -58,6 +58,7 @@ const MAX_SNIPPET_CHARS = 450;
 const MAX_BRIEF_CHARS = 400;
 const RSS_FETCH_TIMEOUT_MS = 8000;
 const FOOTBALL_DATA_TIMEOUT_MS = 12000;
+const MIN_FD_GAP_MS = 6500;
 const FPL_BOOTSTRAP_URL = 'https://fantasy.premierleague.com/api/bootstrap-static/';
 const FPL_FETCH_TIMEOUT_MS = 10000;
 const FPL_BUCKET_LIMIT = 50;
@@ -200,8 +201,8 @@ const FOOTBALL_TI_GLOSSARY = Object.freeze({
     'real sociedad': 'ሪያል ሶሴዳድ',
     villarreal: 'ቪያሪያል',
     sevilla: 'ሰቪያ',
-    betis: 'ሪያል ቤቲስ',
-    'real betis': 'ሪያል ቤቲስ',
+    betis: 'ሪያል በቲስ',
+    'real betis': 'ሪያል በቲስ',
     valencia: 'ቫለንስያ',
     girona: 'ጂሮና',
     inter: 'ኢንተር ሚላን',
@@ -341,6 +342,9 @@ function decodeXmlEntities(str) {
     .replace(/&rdquo;|&ldquo;/gi, '"')
     .replace(/&hellip;/gi, '…')
     .replace(/&nbsp;/gi, ' ')
+    .replace(/&euro;/gi, '€')
+    .replace(/&pound;/gi, '£')
+    .replace(/&yen;/gi, '¥')
     .replace(/&ndash;|&mdash;/gi, '-')
     .replace(/&#(\d+);/g, (_, code) => {
       const n = Number(code);
@@ -354,7 +358,7 @@ function decodeXmlEntities(str) {
 
 function deriveShortTag(title, url) {
   const cleanTitle = String(title || '').trim();
-  // Honor explicit compact 2-5 char uppercase OPML tags (e.g. BBC, 101G, F365, FOOTY, SPIEL)
+  // Honor explicit compact 2-5 char uppercase OPML tags (e.g. BBC, 101G, F365, ASEN, BULI, GFFN)
   if (/^[A-Z0-9]{2,5}$/.test(cleanTitle)) {
     return cleanTitle;
   }
@@ -365,6 +369,12 @@ function deriveShortTag(title, url) {
   if (hay.includes('uefa.com') || hay.includes('uefa')) return 'UEFA';
   if (hay.includes('espn')) return 'ESPN';
   if (hay.includes('france24') || hay.includes('france 24')) return 'F24';
+  if (hay.includes('en.as.com') || hay.includes('feeds.as.com') || hay.includes('diario as')) return 'ASEN';
+  if (hay.includes('getfootballnewsspain')) return 'GFNS';
+  if (hay.includes('bulinews')) return 'BULI';
+  if (hay.includes('getfootballnewsgermany')) return 'GFNG';
+  if (hay.includes('rss.dw.com') || hay.includes('dw sport')) return 'DWFB';
+  if (hay.includes('getfootballnewsfrance')) return 'GFFN';
   if (hay.includes('football-italia') || hay.includes('italia')) return 'ITA';
   if (hay.includes('transfermarkt')) return 'TMKT';
   if (hay.includes('transfermarketweb')) return 'TMW';
@@ -431,7 +441,7 @@ function parseOpmlXml(xmlString) {
 
     const tag = deriveShortTag(titleAttr || textAttr, url);
     const id = `${tag.toLowerCase()}_${feeds.length + 1}`;
-    const footballOnly = /france24\.com\/en\/sport/i.test(url);
+    const footballOnly = /(?:france24\.com\/en\/sport|rss\.dw\.com\/rdf\/rss-en-sports)/i.test(url);
 
     feeds.push({
       id,
@@ -517,12 +527,14 @@ function stripHtmlToSnippet(rawHtml, maxChars = MAX_SNIPPET_CHARS) {
     .replace(/<br\s*\/?>/gi, '. ')
     .replace(/<[^>]+>/g, ' ');
 
-  const collapsed = decodeXmlEntities(punctuated)
-    .replace(/\s+/g, ' ')
-    .replace(/\s+([.,!?;:])/g, '$1')
-    .replace(/([.!?])\s*\.(?!\s*\.)/g, '$1')
-    .replace(/^\s*[.,;:]+\s*/, '')
-    .trim();
+  const collapsed = scrubRssSnippetBylines(
+    decodeXmlEntities(punctuated)
+      .replace(/\s+/g, ' ')
+      .replace(/\s+([.,!?;:])/g, '$1')
+      .replace(/([.!?])\s*\.(?!\s*\.)/g, '$1')
+      .replace(/^\s*[.,;:]+\s*/, '')
+      .trim()
+  );
 
   // Handle RSS truncation markers ([…], [...], …, ..., . . .) BEFORE sentence capping
   const trunc = cleanTruncatedExcerpt(collapsed);
@@ -614,14 +626,18 @@ function titleJaccardOverlap(titleA, titleB) {
 const MIN_RSS_BODY_CHARS = 100;
 const MIN_RSS_BODY_WORDS = 15;
 
-// Upfront clickbait / opinion / non-news / betting / promo / tabloid / non-European filters (run BEFORE LLM calls)
+// Upfront clickbait / opinion / non-news / betting / promo / tabloid / non-European / mid-sentence cutoff filters (run BEFORE LLM calls)
 const NON_NEWS_TITLE_RE =
-  /(?:\b(?:watch|video|opinion|comment|analysis)\s*:|\b(?:quiz|live\s*blog|live\s*updates|live\s*ticker|gossip|transfer\s*rumours?|rumour\s*mill|talking\s*points|player\s*ratings|predicted\s*xi|fpl|fantasy\s*football)\b)/i;
+  /(?:\b(?:watch|video|opinion|comment|analysis)\s*:|\b(?:quiz|live\s*blog|live\s*updates|live\s*ticker|gossip|transfer\s*rumours?|rumour\s*mill|talking\s*points|player\s*ratings|predicted\s*xi|fpl|fantasy\s*football|football\s+weekly)\b|(?:–|—|-)\s*video\s*$|\|\s*[^|]*?(?:–|—|-)\s*video\s*$)/i;
 const LIVE_BLOG_TITLE_RE = /(?:[-–—]\s*live!?\s*$|\blive\s*:\s*)/i;
+const LIVE_BLOG_BOILERPLATE_RE =
+  /(?:\bwelcome\s+to\b[^.]{0,100}\blive\s+(?:coverage|updates|blog)\b|\bfollow\s+live\s+(?:updates|coverage|text)\b|\bminute-by-minute\s+coverage\b)/i;
 const BETTING_SPAM_RE =
-  /(?:(?:^|\s)[+-]\d{3}\b|\b(?:betonline|draftkings|fanduel|bet365|betmgm|caesars|william\s*hill|paddy\s*power|betfair|sky\s*bet|ladbrokes|unibet|odds|moneyline|parlay|point\s*spread|betting|free\s*picks|best\s*bets|wager|bookmaker|bookmakers|accumulator)\b)/i;
+  /(?:(?:^|\s)[+-]\d{3}\b|\b(?:betonline|draftkings|fanduel|bet365|betmgm|caesars|william\s*hill|paddy\s*power|betfair|sky\s*bet|ladbrokes|unibet|odds|moneyline|parlay|point\s*spread|betting|betting\s+preview|tip\s+of\s+the\s+day|free\s*picks|best\s*bets|betting\s+tips?|wager|bookmaker|bookmakers|accumulator)\b)/i;
 const PROMO_OR_MAGAZINE_RE =
-  /\b(?:in\s+this\s+issue|issue\s+\d+|magazine|podcast|podcasts|episode\s*\d*|listen\s+now|subscribe|watch\s+live|how\s+to\s+watch|tv\s+channel|live\s+stream|out\s+now)\b/i;
+  /\b(?:in\s+this\s+issue|issue\s+\d+|magazine|podcast|podcasts|episode\s*\d*|listen\s+now|subscribe|watch\s+live|how\s+to\s+watch|where\s+to\s+watch|get\s+all\s+the\s+details\s+here|tv\s+channel|live\s+stream|out\s+now)\b/i;
+const TRUNCATED_FRAGMENT_END_RE =
+  /(?:^|\s)(?:The\s+\d+-year-old|(?:in|of|to|for|on|at|from|by|into|about|over|under|after|before|between|against|during)\s+(?:the|a|an|his|her|their)|with\s+(?:the|a|an)|ahead\s+of\s+(?:the|a|an)|according\s+to|set\s+to|poised\s+to|linked\s+with|interested\s+in|expected\s+to)\.\s*$/i;
 const TABLOID_TEASER_RE =
   /\b(?:drops\s+a\s+hint|drops\s+a\s+bombshell|breaks\s+(?:his|her|their)?\s*silence|(?:makes|made)\s+(?:a\s+)?(?:[a-z]+\s+)?admission|sends\s+(?:a\s+)?(?:[a-z]+\s+)?message|sends\s+(?:a\s+)?(?:[a-z]+\s+)?warning|opens\s+up\s+on|teases)\b/i;
 const NON_EUROPEAN_LEAGUE_RE =
@@ -637,9 +653,11 @@ const COLUMNIST_BYLINE_PIPE_RE = /\s\|\s*[A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2}\s*
 /**
  * Deterministic upfront editorial filter for RSS items (runs BEFORE LLM calls).
  * Checks BOTH title and description for:
- *   - clickbait questions, quote teasers, non-news formats, columnist bylines
- *   - betting/gambling/American odds spam
- *   - magazine/podcast/watch/subscribe promos
+ *   - clickbait questions, quote teasers, non-news formats, video/podcast episodes, columnist bylines
+ *   - live-blog welcome boilerplate
+ *   - betting/gambling/tip/American odds spam
+ *   - TV/watch-guide & magazine/podcast/subscribe promos
+ *   - truncated WordPress excerpts (`[…]`, `[...]`) & mid-sentence fragment cutoffs (`The 21-year-old.`, `in the.`)
  *   - UK tabloid teaser idioms ("drops a bombshell", "breaks silence", etc.)
  *   - non-European domestic leagues (unless tied to a European club/competition)
  *   - thin stubs (< 100 chars OR < 15 words)
@@ -656,8 +674,12 @@ function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
 
   if (!title) return { reject: true, reason: 'empty_title' };
   if (title.includes('?')) return { reject: true, reason: 'question_title' };
-  if (LIVE_BLOG_TITLE_RE.test(title)) return { reject: true, reason: 'live_blog' };
-  if (TRUNCATION_MARKER_RE.test(title)) return { reject: true, reason: 'truncated_excerpt' };
+  if (LIVE_BLOG_TITLE_RE.test(title) || LIVE_BLOG_BOILERPLATE_RE.test(combined)) {
+    return { reject: true, reason: 'live_blog' };
+  }
+  if (TRUNCATION_MARKER_RE.test(title) || TRUNCATED_FRAGMENT_END_RE.test(snippet)) {
+    return { reject: true, reason: 'truncated_excerpt' };
+  }
   if (QUOTE_TEASER_TITLE_RE.test(title)) return { reject: true, reason: 'quote_teaser' };
   if (BETTING_SPAM_RE.test(combined)) return { reject: true, reason: 'betting_spam' };
   if (PROMO_OR_MAGAZINE_RE.test(combined)) return { reject: true, reason: 'promo_or_magazine' };
@@ -980,6 +1002,9 @@ async function fetchScoreboardSnapshot({
       logger.warn('football-data scoreboard results warning', { error: err?.message || String(err) });
     }
   }
+
+  // Strictly pace >= 6.5s between consecutive football-data.org calls (10 req/min free tier)
+  await sleepImpl(MIN_FD_GAP_MS);
 
   try {
     requestsMade++;
@@ -1640,7 +1665,9 @@ async function fetchLeagueStandings({
   const errors = [];
   let requestsMade = 0;
 
-  for (const lg of leagues) {
+  for (let i = 0; i < leagues.length; i++) {
+    const lg = leagues[i];
+    if (i > 0) await sleepImpl(MIN_FD_GAP_MS);
     try {
       requestsMade++;
       const json = await fetchFootballDataJson(
@@ -2143,11 +2170,13 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
     const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
     if (editorialCheck.reject) continue;
 
+    const cleanSnippet = cleanTruncatedExcerpt(enSnippet).text || enSnippet;
+
     const articleId = buildArticleId(url);
     if (seenIds.has(articleId)) continue;
     seenIds.add(articleId);
 
-    const summarized = summarizeEnglishForTranslation(enTitle, enSnippet, { maxSentences: 3 });
+    const summarized = summarizeEnglishForTranslation(enTitle, cleanSnippet, { maxSentences: 3 });
     const leadCheck = needsInlineLead(enTitle, summarized.enBody);
     const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
     const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
@@ -2190,11 +2219,34 @@ async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_
   }
 }
 
+const RSS_TAG_LEAGUE_BUCKET = Object.freeze({
+  ASEN: 'LIGA',
+  GFNS: 'LIGA',
+  ESP: 'LIGA',
+  ITA: 'SERA',
+  BULI: 'BL1',
+  GFNG: 'BL1',
+  DWFB: 'BL1',
+  GFFN: 'L1',
+  F24: 'L1',
+  UEFA: 'EU',
+  TMKT: 'EU',
+  ESPN: 'EU',
+  FOOTY: 'EU',
+  WSOC: 'EU',
+});
+
+function getRssLeagueBucket(tag) {
+  const key = String(tag || '').trim().toUpperCase();
+  return RSS_TAG_LEAGUE_BUCKET[key] || 'PL';
+}
+
 /**
- * Fair round-robin candidate selector with per-source cap (`maxPerSource = 3` default):
- *   - Groups NEWS items by source (`tag`/`src`), sorts each source newest-first, and rotates
- *     1 item per source per round so high-volume outlets cannot crowd out smaller Feedly feeds.
- *   - Interleaves structured `MATCH` items with round-robin `NEWS` items while deduplicating
+ * League-balanced fair round-robin candidate selector with per-source cap (`maxPerSource = 3` default):
+ *   - Groups NEWS sources into European league buckets (`PL`, `LIGA`, `SERA`, `BL1`, `L1`, `EU`)
+ *     so high-volume UK/PL outlets cannot crowd out La Liga, Serie A, Bundesliga, or Ligue 1 feeds.
+ *   - Within each league bucket, rotates 1 item per source per turn up to `maxPerSource` per outlet.
+ *   - Interleaves structured `MATCH` items with balanced `NEWS` items while deduplicating
  *     near-identical stories (`titleJaccardOverlap >= 0.50`) across all sources.
  */
 function selectWireCandidates(items, { jaccardThreshold = 0.5, maxPerSource = MAX_NEWS_PER_SOURCE_PER_RUN } = {}) {
@@ -2214,32 +2266,60 @@ function selectWireCandidates(items, { jaccardThreshold = 0.5, maxPerSource = MA
   const byNewest = (a, b) => b.publishedAt.getTime() - a.publishedAt.getTime();
   matches.sort(byNewest);
 
-  const sourceQueues = [];
+  const bucketsMap = new Map();
   for (const [srcKey, list] of newsBySource.entries()) {
     list.sort(byNewest);
-    sourceQueues.push({ srcKey, list, idx: 0, taken: 0, newestMs: list[0] ? list[0].publishedAt.getTime() : 0 });
+    const leagueBucket = getRssLeagueBucket(srcKey);
+    if (!bucketsMap.has(leagueBucket)) bucketsMap.set(leagueBucket, []);
+    bucketsMap.get(leagueBucket).push({
+      srcKey,
+      leagueBucket,
+      list,
+      idx: 0,
+      taken: 0,
+      newestMs: list[0] ? list[0].publishedAt.getTime() : 0,
+    });
   }
-  sourceQueues.sort((a, b) => b.newestMs - a.newestMs);
+
+  const leagueBuckets = [];
+  for (const [bucketKey, queues] of bucketsMap.entries()) {
+    queues.sort((a, b) => b.newestMs - a.newestMs);
+    leagueBuckets.push({
+      bucketKey,
+      queues,
+      qCursor: 0,
+      newestMs: queues[0] ? queues[0].newestMs : 0,
+    });
+  }
+  leagueBuckets.sort((a, b) => b.newestMs - a.newestMs);
 
   const selected = [];
   const isDup = (cand) => selected.some((k) => titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold);
 
-  // Build fair round-robin NEWS stream capped at `maxPerSource` per outlet
+  // Build league-balanced round-robin NEWS stream capped at `maxPerSource` per outlet
   const fairNews = [];
   let roundProgressed = true;
   while (roundProgressed) {
     roundProgressed = false;
-    for (const q of sourceQueues) {
-      if (q.taken >= maxPerSource) continue;
-      while (q.idx < q.list.length) {
-        const cand = q.list[q.idx++];
-        const dupInNews = fairNews.some((k) => titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold);
-        if (!dupInNews) {
-          fairNews.push(cand);
-          q.taken++;
-          roundProgressed = true;
-          break;
+    for (const bucket of leagueBuckets) {
+      const qCount = bucket.queues.length;
+      for (let attempt = 0; attempt < qCount; attempt++) {
+        const q = bucket.queues[(bucket.qCursor + attempt) % qCount];
+        if (q.taken >= maxPerSource) continue;
+        let pickedFromQ = false;
+        while (q.idx < q.list.length) {
+          const cand = q.list[q.idx++];
+          const dupInNews = fairNews.some((k) => titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold);
+          if (!dupInNews) {
+            fairNews.push(cand);
+            q.taken++;
+            bucket.qCursor = (bucket.qCursor + attempt + 1) % qCount;
+            roundProgressed = true;
+            pickedFromQ = true;
+            break;
+          }
         }
+        if (pickedFromQ) break;
       }
     }
   }
@@ -2937,6 +3017,7 @@ async function runSportsFeedSync({
   opmlPath = DEFAULT_OPML_PATH,
   competitions = FOOTBALL_DATA_COMPETITIONS,
   maxArticles = MAX_NEW_ARTICLES_PER_RUN,
+  skipRss = false,
   now = new Date(),
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
@@ -3012,10 +3093,11 @@ async function runSportsFeedSync({
     };
   }
 
-  // Sync compact league tables (`apps/sports/scoreboard/tables`, $0 GPU) reusing PL/CL standings
+  // Sync compact league tables (`apps/sports/scoreboard/tables`, $0 GPU) reusing ALL prefetched Big-5 + UCL standings
   const prefetchedTables = {};
   const fdPlUclSt = plUclRes.sources?.footballData?.data?.standings || {};
-  for (const code of ['PL', 'CL']) {
+  for (const lg of TABLE_LEAGUES) {
+    const code = lg.code;
     if (fdPlUclSt[code]?.total?.length > 0) {
       prefetchedTables[code] = { code, table: fdPlUclSt[code].total };
     } else if (plUclRes.sources?.fotMob?.data?.[code]?.total?.length > 0) {
@@ -3071,22 +3153,24 @@ async function runSportsFeedSync({
     }
   }
 
-  // 3. OPML / Football RSS wire
+  // 3. OPML / Football RSS wire (skipped cleanly in `--fast-only` $0 GPU mode)
   let newsFetched = 0;
-  await Promise.all(
-    activeFeeds.map(async (feedMeta) => {
-      try {
-        const items = await fetchRssFeedItems(feedMeta, { fetchImpl, now });
-        newsFetched += items.length;
-        allFetched.push(...items);
-      } catch (err) {
-        feedErrors.push({ feed: feedMeta.id, error: err?.message || String(err) });
-        if (logger?.warn) {
-          logger.warn('RSS feed fetch warning', { feed: feedMeta.id, error: err?.message || String(err) });
+  if (!skipRss) {
+    await Promise.all(
+      activeFeeds.map(async (feedMeta) => {
+        try {
+          const items = await fetchRssFeedItems(feedMeta, { fetchImpl, now });
+          newsFetched += items.length;
+          allFetched.push(...items);
+        } catch (err) {
+          feedErrors.push({ feed: feedMeta.id, error: err?.message || String(err) });
+          if (logger?.warn) {
+            logger.warn('RSS feed fetch warning', { feed: feedMeta.id, error: err?.message || String(err) });
+          }
         }
-      }
-    })
-  );
+      })
+    );
+  }
 
   // Deduplicate by deterministic sha256(url)
   const byId = new Map();
@@ -3347,6 +3431,7 @@ module.exports = {
   MAX_BRIEF_CHARS,
   MIN_RSS_BODY_CHARS,
   MIN_RSS_BODY_WORDS,
+  MIN_FD_GAP_MS,
   CPT_PRIOR_LEAK_TOKENS,
   FOOTBALL_DATA_SITE_URL,
   FPL_BOOTSTRAP_URL,
@@ -3408,6 +3493,7 @@ module.exports = {
   checkMatchHallucinationGuard,
   sanitizeTigrignaOutput,
   ensureGeezSentenceEnd,
+  getRssLeagueBucket,
   selectWireCandidates,
   isFootballStory,
   parseRssXml,

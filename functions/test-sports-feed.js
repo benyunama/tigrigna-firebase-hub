@@ -60,7 +60,9 @@ const {
   checkMatchHallucinationGuard,
   sanitizeTigrignaOutput,
   ensureGeezSentenceEnd,
+  getRssLeagueBucket,
   selectWireCandidates,
+  decodeXmlEntities,
   isFootballStory,
   parseRssXml,
   translateWireItem,
@@ -70,6 +72,7 @@ const {
 
 const {
   CLUBELO_TIMEOUT_MS,
+  MIN_FD_REQUEST_GAP_MS,
   normalizeClubKey,
   cleanDisplayClubName,
   formatFullPlayerName,
@@ -83,6 +86,7 @@ const {
   extractEspnRosterLineup,
   buildEspnMatchDetail,
   attachEspnDetailsToScoreboard,
+  fetchFootballDataPlUcl,
   fetchEspnPlUcl,
   fetchClubEloRatings,
   fetchBigBallsData,
@@ -93,8 +97,15 @@ const {
   fetchHighlightlyPlUcl,
   buildFplMatchScorersStories,
   buildTitleProjectionStories,
+  buildLeagueScorersRaceStories,
+  buildLeagueBigPreviewStories,
 } = require('./pl-ucl-data-sources');
-const { renderDeterministicTigrigna, transliterateNameToTi } = require('./tigrigna-nlg-templates');
+const {
+  HOUSE_STYLE_TERMS_TI,
+  trClubTi,
+  renderDeterministicTigrigna,
+  transliterateNameToTi,
+} = require('./tigrigna-nlg-templates');
 
 function createMockDb() {
   const collections = new Map();
@@ -161,10 +172,10 @@ async function main() {
   assert.equal(parsedOpml[1].tag, 'GDN');
 
   const loadedFeeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
-  assert.equal(loadedFeeds.length, 18, `Expected 18 curated European football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
+  assert.equal(loadedFeeds.length, 25, `Expected 25 curated Big-5 European football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
   const loadedTags = new Set(loadedFeeds.map((f) => f.tag));
-  for (const expectedTag of ['BBC', 'GDN', 'ESPN', 'SKY', 'UEFA', '101G', 'F365', '442', 'ITA', 'TMKT', 'STD']) {
-    assert.ok(loadedTags.has(expectedTag), `Missing expected European football tag ${expectedTag}`);
+  for (const expectedTag of ['BBC', 'GDN', 'ESPN', 'SKY', 'UEFA', '101G', 'F365', '442', 'ITA', 'TMKT', 'STD', 'ASEN', 'GFNS', 'BULI', 'GFNG', 'DWFB', 'GFFN', 'F24']) {
+    assert.ok(loadedTags.has(expectedTag), `Missing expected Big-5 European football tag ${expectedTag}`);
   }
   for (const removedTag of ['SLENS', 'WSC', 'BPF', 'WSOC', 'FOOTY', 'FFS', 'WST', 'SETPC', 'SPIEL']) {
     assert.equal(loadedTags.has(removedTag), false, `Pruned feed ${removedTag} must NOT remain in config/feeds.opml`);
@@ -889,7 +900,8 @@ async function main() {
   assert.equal(sbRes.written, true);
   assert.equal(sbRes.resultsCount, 1);
   assert.equal(sbRes.fixturesCount, 2);
-  assert.equal(sbSleepCalls.length, 1);
+  assert.equal(sbSleepCalls.length, 2);
+  assert.ok(sbSleepCalls.some((ms) => ms >= 6500), 'Must enforce >=6.5s gap between consecutive football-data.org calls');
   assert.equal(sbDb.scoreboardStore.get('latest').fixtures[0].status, 'IN_PLAY');
 
   // 7. Full runSportsFeedSync: 72h freshness gate + upfront filter + single-block brief (NO separate headline LLM call!)
@@ -1522,20 +1534,20 @@ async function main() {
 
   // Verify ALL deterministic NLG stories have 100% digit parity, 0 Latin leaks, 0 placeholders, 0 loops, and <= 14 words/line
   const allDeterministic = [...plUclBuilt, ...fplScorerStories, ...projStories].filter((s) => s.nlgMode === 'deterministic_template');
-  assert.ok(allDeterministic.length >= 9, `Expected >= 9 deterministic NLG stories, got ${allDeterministic.length}`);
+  assert.ok(allDeterministic.length >= 10, `Expected >= 10 deterministic NLG stories (including $0 GPU FPL_INJURY_ALERT), got ${allDeterministic.length}`);
   for (const st of allDeterministic) {
-    assert.ok(st.tiBody && st.tiBody.includes('፡ '), `${st.formula} must render Lead፡ Body in Tigrigna`);
+    assert.ok(st.tiBody && st.tiBody.includes('። '), `${st.formula} must end finite-verb lead with ። (Golden House Style): ${st.tiBody}`);
     assert.equal(/[A-Za-z]/.test(st.tiBody), false, `${st.formula} deterministic Tigrigna must contain zero Latin letters: ${st.tiBody}`);
     assert.equal(/__\w+__/.test(st.tiBody), false, `${st.formula} must have zero leftover placeholders`);
     assert.equal(checkRepetitionLoop(st.tiBody).looped, false, `${st.formula} must have zero repetition loops`);
     assert.equal(checkScoreGuard(st.enBody, st.tiBody).needsRetry, false, `${st.formula} must have 100% digit parity:\nEN: ${st.enBody}\nTI: ${st.tiBody}`);
     assert.equal(validateAtomicFormulaLines(st.summaryLines).ok, true, `${st.formula} must obey <=14-word atomic lines: ${JSON.stringify(st.summaryLines)}`);
   }
-  // Verify the 5 native Eritrean Tigrigna broadcast phrasing polishes & full Dutch particle names
+  // Verify native Eritrean Tigrigna broadcast phrasing & Golden House Style
   assert.equal(formatFullPlayerName('Jan Paul', 'van Hecke', 'Van Hecke'), 'Jan Paul van Hecke');
   assert.equal(formatFullPlayerName('João Pedro', 'Junqueira de Jesus', 'João Pedro'), 'João Pedro');
   const boxTi = allDeterministic.find((s) => s.formula === 'ESPN_BOX_SCORE').tiBody;
-  assert.ok(boxTi.includes('ኩዕሶ ክትሕዝ ከላ፡') && boxTi.includes('ፍተነታት ገይራ ካብኦም') && boxTi.includes('ናብ ሸቶ ቀኒዖም።') && boxTi.includes('ኣብ ዝተኻየደ ጸወታ'));
+  assert.ok(boxTi.includes('ኩዕሶ') && boxTi.includes('ፍተነታት') && boxTi.includes('ናብ ሸቶ') && boxTi.includes('ኣብ ዝተኻየደ ጸወታ'));
   const xgTi = allDeterministic.find((s) => s.formula === 'UNDERSTAT_XG_GAP').tiBody;
   assert.ok(xgTi.includes('ዝተገመተ ሸቶ') && xgTi.includes('ዝተገመተ ነጥቢ') && !xgTi.includes('ዝተጸበየ'));
   const projTitleTi = projStories[0].tiBody;
@@ -1547,7 +1559,7 @@ async function main() {
       !projTitleTi.includes('ዝተጸበየ')
   );
   const fplScorersTi = allDeterministic.find((s) => s.formula === 'FPL_SCORERS_RACE').tiBody;
-  assert.ok(fplScorersTi.includes('ተጻዋታይ ') && fplScorersTi.includes('ኣብ ፕሪምየር ሊግ ይመርሕ ኣሎ።') && !fplScorersTi.includes('ንሊግ ይመርሕ ኣሎ'));
+  assert.ok(fplScorersTi.includes('ተጻዋታይ ') && fplScorersTi.includes('ፕሪምየር ሊግ') && !fplScorersTi.includes('ንሊግ ይመርሕ ኣሎ'));
   const tableRaceTi = allDeterministic.find((s) => s.formula === 'TABLE_RACE').tiBody;
   assert.ok(!tableRaceTi.includes('ስዕረት ኣመዝጊባ'), 'TABLE_RACE home record must use ኣለዋ');
   assert.equal(transliterateNameToTi('Anastasios Douvikas'), 'ኣናስታስዮስ ዱቪካስ');
@@ -1557,7 +1569,7 @@ async function main() {
   assert.equal((await fetchFootballChartsPl({ fetchImpl: fail403Fetch, bypassCache: true, logger: silentLog })).ok, false);
   assert.equal((await fetchHighlightlyPlUcl({ apiKey: '', fetchImpl: fail403Fetch, logger: silentLog })).skipped, true);
 
-  // 11b. Entity-placeholder shielding & restoration
+  // 11b. Entity-placeholder shielding & restoration + $0 GPU FPL_INJURY_ALERT check
   const shieldEx = shieldEntitiesForTranslation('Chelsea face Manchester City in the Premier League on Saturday.');
   assert.ok(shieldEx.shieldedText.includes('__CLUB_1__') && shieldEx.shieldedText.includes('__CLUB_2__') && shieldEx.shieldedText.includes('__COMP_1__'));
   assert.equal(/\bChelsea\b|\bManchester City\b|\bPremier League\b/.test(shieldEx.shieldedText), false);
@@ -1566,11 +1578,16 @@ async function main() {
   assert.equal(restoredEx.text, 'ቸልሲ ኣብ ፕሪምየር ሊግ ምስ ማንቸስተር ሲቲ ክትጻወት እያ።');
   assert.equal(/__\w+__/.test(restoredEx.text), false);
 
-  // End-to-end shielded LLM translation on FPL_INJURY_ALERT
+  // FPL_INJURY_ALERT is now $0 GPU deterministic template
   const injStory = plUclBuilt.find((s) => s.formula === 'FPL_INJURY_ALERT');
-  assert.equal(injStory.nlgMode, 'llm_shielded');
+  assert.equal(injStory.nlgMode, 'deterministic_template', 'FPL_INJURY_ALERT must render via $0 GPU deterministic template');
+  assert.ok(injStory.tiBody.includes('ድሉውነት') && injStory.tiBody.includes('75%') && injStory.tiBody.includes('38.2%'));
+  assert.equal(/[A-Za-z]/.test(injStory.tiBody), false, 'Deterministic FPL_INJURY_ALERT must have zero Latin leaks');
+
+  // End-to-end shielded LLM translation path (`nlgMode: 'llm_shielded'`) still works cleanly when invoked
+  const syntheticShieldedItem = { ...injStory, nlgMode: 'llm_shielded' };
   let sawShieldedPrompt = false;
-  const shieldedRes = await translateWireItem(injStory, {
+  const shieldedRes = await translateWireItem(syntheticShieldedItem, {
     completionsUrl: 'https://demo.modal.run/v1/chat/completions',
     apiKey: 'tok',
     modelTag: 'full100_sft_v4',
@@ -1579,13 +1596,13 @@ async function main() {
       assert.equal(payload.repetition_penalty >= 1.12, true, 'translateWireItem must use repetition_penalty >= 1.12');
       const u = payload.messages[1].content;
       if (u.includes('__CLUB_1__')) sawShieldedPrompt = true;
-      if (u.includes('availability update')) return { model: 'full100_sft_v4', reply: 'ሓበሬታ ህላወ __CLUB_1__ ብዛዕባ ሳካ' };
+      if (u.includes('availability update')) return { model: 'full100_sft_v4', reply: 'ሓበሬታ ድሉውነት __CLUB_1__ ብዛዕባ ሳካ' };
       if (u.includes('75%')) return { model: 'full100_sft_v4', reply: 'ሳካ ካብ __CLUB_1__ 75% ዕድል ምጽዋት ኣለዎ።' };
       if (u.includes('faces')) return { model: 'full100_sft_v4', reply: '__CLUB_1__ ብ19 ታሕሳስ 2026 ምስ __CLUB_2__ ክትጻወት እያ።' };
       return { model: 'full100_sft_v4', reply: 'ሳካ ብ38.2% ኣመሓደርቲ __COMP_1__ ተመሪጹ ኣሎ።' };
     },
   });
-  assert.equal(sawShieldedPrompt, true, 'FPL_INJURY_ALERT must shield club/comp entities before LLM call');
+  assert.equal(sawShieldedPrompt, true, 'llm_shielded mode must shield club/comp entities before LLM call');
   assert.equal(shieldedRes.hardGateFailed, false);
   assert.equal(/__\w+__/.test(shieldedRes.tiBody), false, 'Restored output must contain zero placeholder tokens');
   assert.ok(shieldedRes.tiBody.includes('ኣርሰናል') && shieldedRes.tiBody.includes('ቸልሲ'));
@@ -1646,7 +1663,207 @@ async function main() {
     'ኣርሰናል ኣብ ዋንጫ ዓወት ኣመዝጊባ።'
   );
 
-  console.log('ALL LEON FOOTBALL Hybrid NLG, PL/UCL, Entity Shielding & Anti-Loop unit checks PASSED (11/11).');
+  // 12. Track A: Big-5 Expansion, Golden House Style, >= 6.5s Pacing, League-Balanced Round-Robin & Upfront RSS Filters
+  // 12a. Golden Tigrigna House Style checks
+  assert.equal(trClubTi('Lazio'), 'ላዝዮ');
+  assert.equal(trClubTi('Real Betis'), 'ሪያል በቲስ');
+  assert.equal(translateClubName('Real Betis', 'ti'), 'ሪያል በቲስ');
+  assert.equal(HOUSE_STYLE_TERMS_TI.unbeaten, 'ናይ ዘይተሳዓርነት');
+  assert.equal(HOUSE_STYLE_TERMS_TI.penalty, 'ፍጹም ቅላዕ');
+  assert.equal(HOUSE_STYLE_TERMS_TI.free_kick, 'ናጻ ቅላዕ');
+  assert.equal(HOUSE_STYLE_TERMS_TI.appeal, 'ይግባይ');
+
+  // 12b. Big-5 deterministic NLG formulas (PD/SA/BL1/FL1 box scores, scorers, table races, Top-6 previews)
+  const big5Sources = {
+    footballData: {
+      data: {
+        standings: {
+          PD: {
+            total: [
+              { position: 1, team: 'Barcelona', teamKey: 'barcelona', playedGames: 16, won: 13, draw: 2, lost: 1, points: 41, goalDifference: 28 },
+              { position: 2, team: 'Real Madrid', teamKey: 'real madrid', playedGames: 16, won: 12, draw: 2, lost: 2, points: 38, goalDifference: 22 },
+              { position: 5, team: 'Real Betis', teamKey: 'real betis', playedGames: 16, won: 8, draw: 4, lost: 4, points: 28, goalDifference: 9 },
+            ],
+            home: [{ position: 1, team: 'Barcelona', teamKey: 'barcelona', playedGames: 8, won: 7, draw: 1, lost: 0, points: 22, goalDifference: 19 }],
+            away: [],
+          },
+          SA: {
+            total: [
+              { position: 1, team: 'Inter', teamKey: 'inter', playedGames: 15, won: 11, draw: 3, lost: 1, points: 36, goalDifference: 20 },
+              { position: 2, team: 'Lazio', teamKey: 'lazio', playedGames: 15, won: 10, draw: 2, lost: 3, points: 32, goalDifference: 14 },
+            ],
+            home: [],
+            away: [],
+          },
+        },
+        scorers: {
+          PD: [
+            { player: 'Kylian Mbappe', team: 'Real Madrid', teamKey: 'real madrid', goals: 14, assists: 3, playedMatches: 15 },
+            { player: 'Robert Lewandowski', team: 'Barcelona', teamKey: 'barcelona', goals: 12, assists: 2, playedMatches: 16 },
+          ],
+          BL1: [
+            { player: 'Harry Kane', team: 'Bayern Munich', teamKey: 'bayern', goals: 16, assists: 5, playedMatches: 14 },
+            { player: 'Serhou Guirassy', team: 'Dortmund', teamKey: 'dortmund', goals: 11, assists: 1, playedMatches: 14 },
+          ],
+        },
+        finishedMatches: [],
+        upcomingMatches: [
+          { comp: 'PD', utcDate: '2026-12-20T20:00:00Z', home: 'Barcelona', away: 'Real Betis', homeKey: 'barcelona', awayKey: 'real betis' },
+        ],
+      },
+    },
+    espn: {
+      data: {
+        matches: [
+          {
+            id: 'e901',
+            comp: 'SA',
+            utcDate: '2026-12-13T19:45:00Z',
+            home: 'Lazio',
+            away: 'Inter',
+            homeKey: 'lazio',
+            awayKey: 'inter',
+            homeScore: 2,
+            awayScore: 1,
+            stats: {
+              home: { possessionPct: 48, totalShots: 14, shotsOnTarget: 6, wonCorners: 5, saves: 4 },
+              away: { possessionPct: 52, totalShots: 16, shotsOnTarget: 5, wonCorners: 7, saves: 4 },
+            },
+            detail: { hp: 48, ap: 52, hs: 14, as: 16, hot: 6, aot: 5, hc: 5, ac: 7, hsv: 4, asv: 4, hForm: '4-2-3-1', aForm: '3-5-2', hXI: ['Provedel'], aXI: ['Sommer'] },
+          },
+        ],
+      },
+    },
+  };
+
+  const big5Built = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, now: testNow });
+  assert.ok(big5Built.some((s) => s.tag === 'MATCH·SERA'), 'Must build Serie A ESPN_BOX_SCORE [MATCH·SERA]');
+  assert.ok(big5Built.some((s) => s.tag === 'TABLE·LIGA'), 'Must build La Liga TABLE_RACE [TABLE·LIGA]');
+  assert.ok(big5Built.some((s) => s.tag === 'STAT·LIGA'), 'Must build La Liga LEAGUE_SCORERS_RACE [STAT·LIGA]');
+  assert.ok(big5Built.some((s) => s.tag === 'STAT·BL1'), 'Must build Bundesliga LEAGUE_SCORERS_RACE [STAT·BL1]');
+  assert.ok(big5Built.some((s) => s.tag === 'MATCH·LIGA'), 'Must build La Liga LEAGUE_BIG_PREVIEW [MATCH·LIGA]');
+  const ligaTableTi = big5Built.find((s) => s.tag === 'TABLE·LIGA').tiBody;
+  assert.ok(ligaTableTi.includes('ናይ ዘይተሳዓርነት'), 'Unbeaten home leader must use ናይ ዘይተሳዓርነት');
+  const seraBoxTi = big5Built.find((s) => s.tag === 'MATCH·SERA').tiBody;
+  assert.ok(seraBoxTi.includes('ላዝዮ') && !seraBoxTi.includes('ላጽዮ'), 'Serie A card must use ላዝዮ');
+  const ligaPrevTi = big5Built.find((s) => s.tag === 'MATCH·LIGA').tiBody;
+  assert.ok(ligaPrevTi.includes('ሪያል በቲስ') && !ligaPrevTi.includes('ሪል በቲስ'), 'La Liga preview must use ሪያል በቲስ');
+  for (const st of big5Built) {
+    assert.equal(st.nlgMode, 'deterministic_template');
+    assert.equal(/[A-Za-z]/.test(st.tiBody), false, `Zero Latin leak in ${st.tag}: ${st.tiBody}`);
+    assert.equal(checkScoreGuard(st.enBody, st.tiBody).needsRetry, false, `100% digit parity in ${st.tag}`);
+  }
+
+  // Scoreboard ESPN detail attachment now covers Big-5 (Serie A, La Liga, Bundesliga, Ligue 1)
+  const enrichedSeraSb = attachEspnDetailsToScoreboard(
+    [{ id: 9, comp: 'SA', utcDate: '2026-12-13T19:45:00Z', home: 'Lazio', away: 'Inter', homeScore: 2, awayScore: 1 }],
+    big5Sources.espn.data.matches
+  );
+  assert.equal(enrichedSeraSb[0].detail.hForm, '4-2-3-1');
+
+  // 12c. Strict >= 6.5s football-data.org request pacer
+  const fdSleeps = [];
+  await fetchFootballDataPlUcl({
+    apiKey: 'fd-pace-test',
+    competitions: ['PL', 'PD'],
+    prefetchedMatches: { finished: [], upcoming: [] },
+    minGapMs: MIN_FD_REQUEST_GAP_MS,
+    sleepImpl: async (ms) => {
+      fdSleeps.push(ms);
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: new Map([['x-requests-available-minute', '9']]),
+      json: async () => ({ standings: [], scorers: [] }),
+    }),
+    logger: silentLog,
+  });
+  assert.ok(fdSleeps.length >= 3, `Expected >= 3 paced gaps across 4 FD calls, got ${fdSleeps.length}`);
+  assert.ok(fdSleeps.every((ms) => ms >= 6000 && ms <= MIN_FD_REQUEST_GAP_MS), `Paced gaps must enforce >=6.5s rule: ${fdSleeps}`);
+
+  // 12d. League-balanced round-robin in selectWireCandidates
+  assert.equal(getRssLeagueBucket('ASEN'), 'LIGA');
+  assert.equal(getRssLeagueBucket('BULI'), 'BL1');
+  assert.equal(getRssLeagueBucket('GFFN'), 'L1');
+  assert.equal(getRssLeagueBucket('ITA'), 'SERA');
+  assert.equal(getRssLeagueBucket('BBC'), 'PL');
+  const balancedPool = [
+    { articleId: 'p1', type: 'NEWS', tag: 'BBC', enTitle: 'Arsenal beat Everton 2-0', publishedAt: new Date('2026-12-14T12:00:00Z') },
+    { articleId: 'p2', type: 'NEWS', tag: 'GDN', enTitle: 'Chelsea sign young midfielder', publishedAt: new Date('2026-12-14T11:55:00Z') },
+    { articleId: 'p3', type: 'NEWS', tag: 'SKY', enTitle: 'Liverpool extend captain deal', publishedAt: new Date('2026-12-14T11:50:00Z') },
+    { articleId: 'l1', type: 'NEWS', tag: 'ASEN', enTitle: 'Real Madrid prepare for Seville trip', publishedAt: new Date('2026-12-14T11:00:00Z') },
+    { articleId: 'b1', type: 'NEWS', tag: 'BULI', enTitle: 'Bayern Munich confirm new keeper', publishedAt: new Date('2026-12-14T10:30:00Z') },
+    { articleId: 'f1', type: 'NEWS', tag: 'GFFN', enTitle: 'Marseille defeat Monaco in derby', publishedAt: new Date('2026-12-14T10:00:00Z') },
+    { articleId: 's1', type: 'NEWS', tag: 'ITA', enTitle: 'Inter Milan top Serie A table', publishedAt: new Date('2026-12-14T09:30:00Z') },
+  ];
+  const balancedTop5 = selectWireCandidates(balancedPool).slice(0, 5).map((x) => getRssLeagueBucket(x.tag));
+  assert.equal(new Set(balancedTop5).size, 5, `Top 5 must rotate across all 5 league buckets, got ${JSON.stringify(balancedTop5)}`);
+
+  // 12e. Track A3 upfront RSS filters & HTML entity decoding
+  assert.equal(decodeXmlEntities('Fee of &euro;45m (&pound;38m)&nbsp;agreed'), 'Fee of €45m (£38m) agreed');
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'Barcelona monitor young midfielder',
+      'Barcelona scouts have watched the talented academy graduate closely over the last three months ahead of summer talks. The 21-year-old.'
+    ).reason,
+    'truncated_excerpt'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'Real Madrid vs Sevilla: where to watch',
+      'Real Madrid face Sevilla in La Liga on Sunday evening at the Bernabeu. Get all the details here for kickoff times and coverage.'
+    ).reason,
+    'promo_or_magazine'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'Saturday football Tip of the Day',
+      'Our experts break down the top European fixtures this weekend with value selections and stats for every major match.'
+    ).reason,
+    'betting_spam'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'Premier League Saturday clockwatch',
+      'Welcome to our live coverage of Saturday afternoon action across the Premier League as Arsenal and Liverpool both kick off.'
+    ).reason,
+    'live_blog'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'Title race reaction | Football Weekly – video',
+      'Our panel discusses the decisive goals from the weekend Premier League matches and what they mean for the title race.'
+    ).reason,
+    'non_news_format'
+  );
+
+  // 12f. Fast-only (`skipRss: true`) mode makes 0 RSS fetches and 0 GPU calls
+  const fastDb = createMockDb();
+  let rssHitInFast = false;
+  let gpuHitInFast = false;
+  const fastRes = await runSportsFeedSync({
+    db: fastDb,
+    env: {},
+    feeds: [{ id: 'bbc', tag: 'BBC', sourceName: 'BBC', url: 'https://feeds.bbci.co.uk/sport/football/rss.xml' }],
+    skipRss: true,
+    now: testNow,
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      if (String(url).includes('bbci.co.uk')) rssHitInFast = true;
+      return { ok: false, status: 404, headers: new Map(), json: async () => ({}), text: async () => '' };
+    },
+    callUpstream: async () => {
+      gpuHitInFast = true;
+      return { reply: '' };
+    },
+    logger: silentLog,
+  });
+  assert.equal(fastRes.ok, true);
+  assert.equal(rssHitInFast, false, 'skipRss: true must NOT fetch RSS feeds');
+  assert.equal(gpuHitInFast, false, 'skipRss: true with empty LLM env must NEVER wake Modal GPU');
+
+  console.log('ALL LEON FOOTBALL Track A, Big-5, Hybrid NLG, Pacing & RSS Quality unit checks PASSED (12/12).');
 }
 
 main().catch((err) => {

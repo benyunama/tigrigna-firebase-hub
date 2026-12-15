@@ -1,23 +1,36 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <opml version="2.0">
   <head>
-    <title>LEON FOOTBALL — Curated European Football News Subscriptions (18 Verified Feeds)</title>
+    <title>LEON FOOTBALL — Curated Big-5 European Football News Subscriptions (25 Verified Feeds)</title>
   </head>
   <body>
     <outline text="Football" title="Football">
+      <!-- Pan-European & Champions League -->
+      <outline type="rss" text="UEFA Champions League" title="UEFA" xmlUrl="https://www.uefa.com/rss/uefachampionsleague/rss.xml" htmlUrl="https://www.uefa.com" />
+      <outline type="rss" text="Transfermarkt" title="TMKT" xmlUrl="https://www.transfermarkt.co.uk/rss/news" htmlUrl="https://www.transfermarkt.co.uk" />
+      <outline type="rss" text="ESPN UK Football" title="ESPN" xmlUrl="https://www.espn.co.uk/espn/rss/football/news" htmlUrl="https://www.espn.co.uk/football/" />
+      <!-- La Liga (Spain) -->
+      <outline type="rss" text="Diario AS Soccer EN" title="ASEN" xmlUrl="https://feeds.as.com/mrss-s/pages/as/site/en.as.com/section/soccer/portada/" htmlUrl="https://en.as.com/soccer/" />
+      <outline type="rss" text="Get Spanish Football News" title="GFNS" xmlUrl="https://www.getfootballnewsspain.com/feed/" htmlUrl="https://www.getfootballnewsspain.com" />
+      <!-- Serie A (Italy) -->
+      <outline type="rss" text="Football Italia" title="ITA" xmlUrl="https://football-italia.net/feed/" htmlUrl="https://football-italia.net" />
+      <!-- Bundesliga (Germany) -->
+      <outline type="rss" text="Bulinews" title="BULI" xmlUrl="https://bulinews.com/rss.xml" htmlUrl="https://bulinews.com" />
+      <outline type="rss" text="Get German Football News" title="GFNG" xmlUrl="https://www.getfootballnewsgermany.com/feed/" htmlUrl="https://www.getfootballnewsgermany.com" />
+      <outline type="rss" text="DW Sports" title="DWFB" xmlUrl="https://rss.dw.com/rdf/rss-en-sports" htmlUrl="https://www.dw.com/en/sports/s-8171" />
+      <!-- Ligue 1 (France) -->
+      <outline type="rss" text="Get French Football News" title="GFFN" xmlUrl="https://www.getfootballnewsfrance.com/feed/" htmlUrl="https://www.getfootballnewsfrance.com" />
+      <outline type="rss" text="France 24 Football" title="F24" xmlUrl="https://www.france24.com/en/sport/rss" htmlUrl="https://www.france24.com/en/sport/" />
+      <!-- Premier League (England) -->
       <outline type="rss" text="BBC Sport Football" title="BBC" xmlUrl="https://feeds.bbci.co.uk/sport/football/rss.xml" htmlUrl="https://www.bbc.co.uk/sport/football" />
       <outline type="rss" text="The Guardian Football" title="GDN" xmlUrl="https://www.theguardian.com/football/rss" htmlUrl="https://www.theguardian.com/football" />
       <outline type="rss" text="Sky Sports Football" title="SKY" xmlUrl="https://www.skysports.com/rss/11095" htmlUrl="https://www.skysports.com/football" />
-      <outline type="rss" text="UEFA Champions League" title="UEFA" xmlUrl="https://www.uefa.com/rss/uefachampionsleague/rss.xml" htmlUrl="https://www.uefa.com" />
-      <outline type="rss" text="ESPN UK Football" title="ESPN" xmlUrl="https://www.espn.co.uk/espn/rss/football/news" htmlUrl="https://www.espn.co.uk/football/" />
       <outline type="rss" text="The Telegraph Football" title="TEL" xmlUrl="https://www.telegraph.co.uk/football/rss.xml" htmlUrl="https://www.telegraph.co.uk/football/" />
       <outline type="rss" text="Mail Online Football" title="MAIL" xmlUrl="https://www.dailymail.com/sport/football/index.rss" htmlUrl="https://www.dailymail.com/sport/football" />
       <outline type="rss" text="The Standard Football" title="STD" xmlUrl="https://www.standard.co.uk/sport/football/rss" htmlUrl="https://www.standard.co.uk/sport/football" />
       <outline type="rss" text="Mirror Football" title="MIR" xmlUrl="https://www.mirror.co.uk/sport/football/?service=rss" htmlUrl="https://www.mirror.co.uk/sport/football/" />
       <outline type="rss" text="Metro Football" title="METRO" xmlUrl="https://metro.co.uk/sport/football/feed/" htmlUrl="https://metro.co.uk/sport/football/" />
       <outline type="rss" text="Daily Express Football" title="EXP" xmlUrl="https://www.express.co.uk/posts/rss/67/football" htmlUrl="https://www.express.co.uk/sport/football" />
-      <outline type="rss" text="Football Italia" title="ITA" xmlUrl="https://football-italia.net/feed/" htmlUrl="https://football-italia.net" />
-      <outline type="rss" text="Transfermarkt" title="TMKT" xmlUrl="https://www.transfermarkt.co.uk/rss/news" htmlUrl="https://www.transfermarkt.co.uk" />
       <outline type="rss" text="Football365" title="F365" xmlUrl="https://www.football365.com/rss" htmlUrl="https://www.football365.com" />
       <outline type="rss" text="FourFourTwo" title="442" xmlUrl="https://www.fourfourtwo.com/feeds.xml" htmlUrl="https://www.fourfourtwo.com" />
       <outline type="rss" text="101 Great Goals" title="101G" xmlUrl="https://www.101greatgoals.com/feed/" htmlUrl="https://www.101greatgoals.com" />

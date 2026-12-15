@@ -16,8 +16,9 @@
   const PRED_STORE_KEY = 'leon_pred_v1';
   const QUIZ_STORE_KEY = 'leon_quiz_v1';
   const SITE_URL = 'https://leonfootball.web.app';
-  const CACHE_TTL = 300000;
+  const CACHE_TTL = 120000;
   const FPL_CACHE_TTL = 600000;
+  let lastSyncTs = 0;
 
   const PL_CODES_TI = {
     ARS: 'ኣርሰናል', AVL: 'ኣስቶን ቪላ', BOU: 'ቦርንማውዝ', BRE: 'ብሬንትፎርድ',
@@ -1977,6 +1978,7 @@
     if (cached && Array.isArray(cached.items) && cached.items.length) {
       S.items = cached.items;
       if (cached.scoreboard) S.scoreboard = cached.scoreboard;
+      lastSyncTs = cached.ts || 0;
       setUpdated(new Date(cached.ts).toISOString());
       render();
       if (!bypass && Date.now() - cached.ts < CACHE_TTL) {
@@ -1993,6 +1995,7 @@
         const parsed = docs.map(decodeDoc).filter(Boolean);
         S.items = parsed.length ? parsed : FALLBACK_ARTICLES;
         const now = Date.now();
+        lastSyncTs = now;
         setUpdated(new Date(now).toISOString());
         writeCache(now);
         render();
@@ -2284,6 +2287,21 @@
     }
     return false;
   };
+
+  let resumeRefreshTimer = null;
+  function maybeRefreshOnReturn() {
+    if (document.visibilityState && document.visibilityState !== 'visible') return;
+    if (Date.now() - lastSyncTs < CACHE_TTL) return;
+    if (resumeRefreshTimer) return;
+    resumeRefreshTimer = setTimeout(() => {
+      resumeRefreshTimer = null;
+      loadAll(true);
+      if (S.filter === 'TABLES') loadTables(true);
+      if (S.filter === 'PL_STATS') loadFpl(true);
+    }, 350);
+  }
+  document.addEventListener('visibilitychange', maybeRefreshOnReturn);
+  window.addEventListener('focus', maybeRefreshOnReturn);
 
   loadAll(false);
 })();

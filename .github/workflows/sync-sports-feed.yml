@@ -1,9 +1,9 @@
-name: Sync LEON Football Feed
+name: Sync LEON Football RSS + LLM Feed
 
 on:
   schedule:
-    # Runs every 4 hours (comfortably within GitHub Actions free tier + low Modal L4 GPU spend)
-    - cron: '0 */4 * * *'
+    # Every 2 hours during European active hours (07:00-23:00 UTC); skips Modal GPU wake if 0 net-new RSS items exist
+    - cron: '0 7,9,11,13,15,17,19,21,23 * * *'
   workflow_dispatch:
     inputs:
       max_articles:
