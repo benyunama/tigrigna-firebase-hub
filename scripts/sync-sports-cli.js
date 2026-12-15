@@ -25,6 +25,8 @@ const {
   DEFAULT_OPML_PATH,
   loadConfiguredFeeds,
   fetchRssFeedItems,
+  fetchRecentArticlesForDedup,
+  dedupeNewsItemsWithinWindow,
   runSportsFeedSync,
   syncScoreboardSnapshot,
   syncLeagueTablesSnapshot,
@@ -63,7 +65,7 @@ function parseArgs(argv) {
   return { maxArticles, dryRun, purgeExisting, plUclDryRun, fastOnly };
 }
 
-async function countNetNewOrPendingRss(db, { logger = console } = {}) {
+async function countNetNewOrPendingRss(db, { TimestampClass = null, logger = console } = {}) {
   const feeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
   const fetched = [];
   await Promise.all(
@@ -80,10 +82,12 @@ async function countNetNewOrPendingRss(db, { logger = console } = {}) {
   for (const it of fetched) {
     if (it && it.articleId && !uniq.has(it.articleId)) uniq.set(it.articleId, it);
   }
+  const recentItems = await fetchRecentArticlesForDedup(db, { TimestampClass });
+  const { kept } = dedupeNewsItemsWithinWindow([...uniq.values()], recentItems);
   const colRef = db.collection('apps').doc('sports').collection('articles');
   let netNewOrPending = 0;
-  for (const id of uniq.keys()) {
-    const snap = await colRef.doc(id).get();
+  for (const it of kept) {
+    const snap = await colRef.doc(it.articleId).get();
     if (!snap.exists) {
       netNewOrPending++;
     } else {
@@ -91,7 +95,7 @@ async function countNetNewOrPendingRss(db, { logger = console } = {}) {
       if (d.translationStatus === 'pending') netNewOrPending++;
     }
   }
-  return { totalPassingRss: uniq.size, netNewOrPending };
+  return { totalPassingRss: uniq.size, afterSixHourDedup: kept.length, netNewOrPending };
 }
 
 async function purgeExistingArticles(db) {
@@ -126,7 +130,7 @@ function loadLocalEnvFallback(env) {
     }
   }
   if (!merged.LLM_MODEL_TAG) {
-    merged.LLM_MODEL_TAG = 'full100_sft_v4';
+    merged.LLM_MODEL_TAG = 'full100_sft_v5';
   }
   if (!merged.LLM_TIMEOUT_MS) {
     merged.LLM_TIMEOUT_MS = DEFAULT_CLI_LLM_TIMEOUT_MS;
@@ -289,7 +293,7 @@ async function main() {
       const modeTag = st.nlgMode === 'deterministic_template' ? 'NLG:$0-GPU' : 'NLG:LLM-SHIELDED';
       console.log(`\n[${idx + 1}] [${st.tag}] (${st.formula}) [${modeTag}] id=${st.articleId}`);
       console.log(`  EN: ${st.enBody}`);
-      console.log(`  TI: ${st.tiBody || '(routed to full100_sft_v4 with entity-placeholder shielding)'}`);
+      console.log(`  TI: ${st.tiBody || '(routed to full100_sft_v5 with entity-placeholder shielding)'}`);
     });
     return;
   }
@@ -322,8 +326,10 @@ async function main() {
     } else {
       // Pre-flight check: if 0 net-new passing RSS items exist (and not purging), skip waking Modal GPU completely!
       if (!purgeExisting) {
-        const pre = await countNetNewOrPendingRss(db, { logger: log });
-        console.log(`[LEON Football Sync] RSS pre-flight: ${pre.totalPassingRss} passing, ${pre.netNewOrPending} net-new/pending.`);
+        const pre = await countNetNewOrPendingRss(db, { TimestampClass, logger: log });
+        console.log(
+          `[LEON Football Sync] RSS pre-flight: ${pre.totalPassingRss} passing, ${pre.afterSixHourDedup} after 6h entity dedup, ${pre.netNewOrPending} net-new/pending.`
+        );
         if (pre.netNewOrPending === 0) {
           console.log('[LEON Football Sync] 0 net-new RSS items — skipping Modal GPU wake ($0 GPU) and syncing data snapshots only.');
           skipRss = true;

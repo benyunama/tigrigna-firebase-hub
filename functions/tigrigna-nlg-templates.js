@@ -12,6 +12,13 @@
  */
 
 const crypto = require('node:crypto');
+const {
+  CLUBS_TI,
+  COMPETITIONS_TI,
+  PLAYERS_TI,
+  TERMS_TI,
+  normalizeTigrignaCanonical,
+} = require('./entities-normalizer');
 
 const MONTHS_TI = Object.freeze({
   January: 'ጥሪ',
@@ -28,255 +35,11 @@ const MONTHS_TI = Object.freeze({
   December: 'ታሕሳስ',
 });
 
-const COMPETITIONS_TI = Object.freeze({
-  PL: 'ፕሪምየር ሊግ',
-  CL: 'ሻምፕዮንስ ሊግ',
-  PD: 'ላ ሊጋ',
-  LIGA: 'ላ ሊጋ',
-  SA: 'ሴሪ ኣ',
-  SERA: 'ሴሪ ኣ',
-  BL1: 'ቡንደስሊጋ',
-  FL1: 'ሊግ 1',
-  L1: 'ሊግ 1',
-  'Premier League': 'ፕሪምየር ሊግ',
-  'Champions League': 'ሻምፕዮንስ ሊግ',
-  'UEFA Champions League': 'ሻምፕዮንስ ሊግ ኤውሮጳ',
-  'La Liga': 'ላ ሊጋ',
-  'Primera Division': 'ላ ሊጋ',
-  'Serie A': 'ሴሪ ኣ',
-  Bundesliga: 'ቡንደስሊጋ',
-  'Ligue 1': 'ሊግ 1',
-});
-
 const HOUSE_STYLE_TERMS_TI = Object.freeze({
-  penalty: 'ፍጹም ቅላዕ',
-  free_kick: 'ናጻ ቅላዕ',
-  unbeaten: 'ናይ ዘይተሳዓርነት',
-  appeal: 'ይግባይ',
-});
-
-const CLUBS_TI = Object.freeze({
-  // Premier League
-  arsenal: 'ኣርሰናል',
-  'aston villa': 'ኣስቶን ቪላ',
-  bournemouth: 'ቦርንማውዝ',
-  brentford: 'ብሬንትፎርድ',
-  brighton: 'ብራይተን',
-  burnley: 'በርንሊ',
-  chelsea: 'ቸልሲ',
-  coventry: 'ኮቨንትሪ ሲቲ',
-  'coventry city': 'ኮቨንትሪ ሲቲ',
-  'crystal palace': 'ክሪስታል ፓላስ',
-  everton: 'ኤቨርተን',
-  fulham: 'ፉልሃም',
-  hull: 'ሃል ሲቲ',
-  'hull city': 'ሃል ሲቲ',
-  ipswich: 'ኢፕስዊች',
-  leeds: 'ሊድስ ዩናይትድ',
-  leicester: 'ሌስተር ሲቲ',
-  liverpool: 'ሊቨርፑል',
-  'man city': 'ማንቸስተር ሲቲ',
-  'manchester city': 'ማንቸስተር ሲቲ',
-  'man united': 'ማንቸስተር ዩናይትድ',
-  'manchester united': 'ማንቸስተር ዩናይትድ',
-  newcastle: 'ኒውካስል ዩናይትድ',
-  'newcastle united': 'ኒውካስል ዩናይትድ',
-  'nottingham forest': 'ኖቲንግሃም ፎረስት',
-  southampton: 'ሳውዝሃምፕተን',
-  sunderland: 'ሳንደርላንድ',
-  tottenham: 'ቶተንሃም',
-  'tottenham hotspur': 'ቶተንሃም',
-  'west ham': 'ዌስት ሃም',
-  wolves: 'ዎልቭስ',
-  // La Liga (PD)
-  'real madrid': 'ሪያል ማድሪድ',
-  barcelona: 'ባርሴሎና',
-  'atletico madrid': 'ኣትለቲኮ ማድሪድ',
-  'athletic bilbao': 'ኣትለቲክ ቢልባኦ',
-  'athletic club': 'ኣትለቲክ ቢልባኦ',
-  'real sociedad': 'ሪያል ሶሴዳድ',
-  'real betis': 'ሪያል በቲስ',
-  betis: 'ሪያል በቲስ',
-  villarreal: 'ቪያሪያል',
-  sevilla: 'ሰቪያ',
-  valencia: 'ቫለንስያ',
-  girona: 'ጂሮና',
-  osasuna: 'ኦሳሱና',
-  'celta vigo': 'ሴልታ ቪጎ',
-  celta: 'ሴልታ ቪጎ',
-  mallorca: 'ማዮርካ',
-  getafe: 'ጌታፌ',
-  espanyol: 'ኤስፓኞል',
-  'rayo vallecano': 'ራዮ ቫየካኖ',
-  alaves: 'ኣላቬስ',
-  'las palmas': 'ላስ ፓልማስ',
-  leganes: 'ለጋኔስ',
-  valladolid: 'ቫያዶሊድ',
-  elche: 'ኤልቸ',
-  levante: 'ለቫንተ',
-  // Serie A (SA)
-  inter: 'ኢንተር ሚላን',
-  'inter milan': 'ኢንተር ሚላን',
-  'ac milan': 'ኤሲ ሚላን',
-  milan: 'ኤሲ ሚላን',
-  juventus: 'ጁቬንቱስ',
-  napoli: 'ናፖሊ',
-  atalanta: 'ኣታላንታ',
-  roma: 'ሮማ',
-  'as roma': 'ሮማ',
-  lazio: 'ላዝዮ',
-  fiorentina: 'ፊዮረንቲና',
-  bologna: 'ቦሎኛ',
-  torino: 'ቶሪኖ',
-  udinese: 'ኡዲኔዘ',
-  genoa: 'ጀኖዋ',
-  cagliari: 'ካልያሪ',
-  parma: 'ፓርማ',
-  verona: 'ቬሮና',
-  'hellas verona': 'ቬሮና',
-  lecce: 'ለቸ',
-  empoli: 'ኤምፖሊ',
-  monza: 'ሞንዛ',
-  venezia: 'ቬነዝያ',
-  como: 'ኮሞ',
-  sassuolo: 'ሳሱዎሎ',
-  // Bundesliga (BL1)
-  bayern: 'ባየርን ሙኒክ',
-  'bayern munich': 'ባየርን ሙኒክ',
-  dortmund: 'ቦሩስያ ዶርትሙንድ',
-  'borussia dortmund': 'ቦሩስያ ዶርትሙንድ',
-  leverkusen: 'ባየር ሌቨርኩሰን',
-  'bayer leverkusen': 'ባየር ሌቨርኩሰን',
-  leipzig: 'ላይፕዚግ',
-  'rb leipzig': 'ላይፕዚግ',
-  frankfurt: 'ፍራንክፈርት',
-  'eintracht frankfurt': 'ፍራንክፈርት',
-  stuttgart: 'ሽቱትጋርት',
-  freiburg: 'ፍራይቡርግ',
-  wolfsburg: 'ዎልፍስቡርግ',
-  'werder bremen': 'ቨርደር ብሬመን',
-  bremen: 'ቨርደር ብሬመን',
-  gladbach: 'ሞንቸንግላድባኽ',
-  'borussia monchengladbach': 'ሞንቸንግላድባኽ',
-  mainz: 'ማይንዝ',
-  augsburg: 'ኣውግስቡርግ',
-  hoffenheim: 'ሆፈንሃይም',
-  'union berlin': 'ዩንዮን በርሊን',
-  heidenheim: 'ሃይደንሃይም',
-  'st pauli': 'ሳንክት ፓውሊ',
-  bochum: 'ቦኹም',
-  kiel: 'ሆልሽታይን ኪል',
-  koln: 'ኮሎኝ',
-  cologne: 'ኮሎኝ',
-  hamburg: 'ሃምቡርግ',
-  // Ligue 1 (FL1)
-  psg: 'ፓሪስ ሳን ዠርመን',
-  'paris saint-germain': 'ፓሪስ ሳን ዠርመን',
-  'paris sg': 'ፓሪስ ሳን ዠርመን',
-  marseille: 'ማርሰይ',
-  monaco: 'ሞናኮ',
-  lille: 'ሊል',
-  lyon: 'ሊዮን',
-  nice: 'ኒስ',
-  lens: 'ለንስ',
-  rennes: 'ሬን',
-  'stade rennais': 'ሬን',
-  brest: 'ብሬስት',
-  'stade brestois': 'ብሬስት',
-  'stade de reims': 'ሬምስ',
-  'olympique lyonnais': 'ሊዮን',
-  'olympique de marseille': 'ማርሰይ',
-  strasbourg: 'ስትራስቡርግ',
-  toulouse: 'ቱሉዝ',
-  reims: 'ሬምስ',
-  nantes: 'ናንት',
-  auxerre: 'ኦክሴር',
-  angers: 'ኣንዠ',
-  'le havre': 'ለ ሃቭር',
-  montpellier: 'ሞንፐልየ',
-  'saint-etienne': 'ሳን ኤትየን',
-  // Other UCL clubs
-  benfica: 'ቤንፊካ',
-  porto: 'ፖርቶ',
-  'sporting cp': 'ስፖርቲንግ',
-  ajax: 'ኣያክስ',
-  psv: 'ፒኤስቪ',
-  feyenoord: 'ፌየኖርድ',
-  'club brugge': 'ክለብ ብሩዥ',
-  celtic: 'ሴልቲክ',
-  galatasaray: 'ጋላታሳራይ',
-  copenhagen: 'ኮፐንሃገን',
-  olympiacos: 'ኦሊምፕያኮስ',
-  'bodo glimt': 'ቦዶ ግሊምት',
-  'bodo/glimt': 'ቦዶ ግሊምት',
-  salzburg: 'ሳልዝቡርግ',
-  shakhtar: 'ሻኽታር',
-  'dinamo zagreb': 'ዲናሞ ዛግሬብ',
-  'slavia prague': 'ስላቭያ ፕራግ',
-  'sparta prague': 'ስፓርታ ፕራግ',
-  'sturm graz': 'ሽቱርም ግራዝ',
-  'red star belgrade': 'ሬድ ስታር ቤልግሬድ',
-  'union sg': 'ዩንዮን ሴንት ጂሉዋዝ',
-});
-
-// Curated canonical Eritrean Tigrigna spellings for top Big-5 & UCL players
-const PLAYERS_TI = Object.freeze({
-  'erling haaland': 'ኤርሊንግ ሃላንድ',
-  'mohamed salah': 'መሓመድ ሳላሕ',
-  'bukayo saka': 'ቡካዮ ሳካ',
-  'cole palmer': 'ኮል ፓልመር',
-  'nicolas jackson': 'ኒኮላስ ጃክሰን',
-  'florian wirtz': 'ፍሎሪያን ዊርትዝ',
-  'alexander isak': 'ኣለክሳንደር ኢሳክ',
-  'declan rice': 'ደክላን ራይስ',
-  'martin odegaard': 'ማርቲን ኦደጋርድ',
-  'bruno fernandes': 'ብሩኖ ፈርናንደዝ',
-  'joao pedro': 'ዦኣኦ ፐድሮ',
-  'phil foden': 'ፊል ፎደን',
-  'ollie watkins': 'ኦሊ ዋትኪንስ',
-  'son heung-min': 'ሶን ህዩንግ ሚን',
-  'heung-min son': 'ሶን ህዩንግ ሚን',
-  'jarrod bowen': 'ጃሮድ ቦወን',
-  'matheus cunha': 'ማተውስ ኩንያ',
-  'bryan mbeumo': 'ብራያን ምበውሞ',
-  'yoane wissa': 'ዮኣን ዊሳ',
-  'dominic solanke': 'ዶሚኒክ ሶላንኪ',
-  'kai havertz': 'ካይ ሃቨርትዝ',
-  'gabriel martinelli': 'ጋብሪኤል ማርቲነሊ',
-  'leandro trossard': 'ሊኣንድሮ ትሮሳርድ',
-  'david raya': 'ዳቪድ ራያ',
-  'gabriel dos santos magalhaes': 'ጋብሪኤል ማጋልያስ',
-  'mohammed kudus': 'መሓመድ ኩዱስ',
-  'alisson becker': 'ኣሊሶን በከር',
-  'virgil van dijk': 'ቨርጂል ቫን ዳይክ',
-  'jan paul van hecke': 'ያን ፓውል ቫን ሄከ',
-  'william saliba': 'ዊልያም ሳሊባ',
-  'jordan pickford': 'ጆርዳን ፒክፎርድ',
-  'emiliano martinez': 'ኤሚልያኖ ማርቲነዝ',
-  'bart verbruggen': 'ባርት ቨርብሩገን',
-  'dominic calvert-lewin': 'ዶሚኒክ ካልቨርት ሉዊን',
-  'kylian mbappe': 'ኪልያን ምባፐ',
-  'harry kane': 'ሃሪ ኬን',
-  'vinicius junior': 'ቪኒስዩስ ጁንዮር',
-  'jude bellingham': 'ጁድ ቤሊንግሃም',
-  'lamine yamal': 'ላሚን ያማል',
-  'robert lewandowski': 'ሮበርት ሌዋንዶውስኪ',
-  'raphinha': 'ራፊንያ',
-  'lautaro martinez': 'ላውታሮ ማርቲነዝ',
-  'marcus thuram': 'ማርኩስ ቱራም',
-  'mateo retegui': 'ማቴዎ ረተጊ',
-  'viktor gyokeres': 'ቪክቶር ዮከረስ',
-  'jamal musiala': 'ጃማል ሙስያላ',
-  'michael olise': 'ማይክል ኦሊሰ',
-  'omar marmoush': 'ዑመር ማርሙሽ',
-  'serhou guirassy': 'ሰርሁ ጊራሲ',
-  'ousmane dembele': 'ኡስማን ዴምበለ',
-  'bradley barcola': 'ብራድሊ ባርኮላ',
-  'mason greenwood': 'መይሰን ግሪንዉድ',
-  'antoine griezmann': 'ኣንትዋን ግሪዝማን',
-  'julian alvarez': 'ጁልያን ኣልቫረዝ',
-  'anastasios douvikas': 'ኣናስታስዮስ ዱቪካስ',
-  'nico paz': 'ኒኮ ፓዝ',
+  penalty: TERMS_TI.penalty || 'ፍጹም ቅላዕ',
+  free_kick: TERMS_TI.free_kick || 'ናጻ ቅላዕ',
+  unbeaten: TERMS_TI.unbeaten || 'ናይ ዘይተሳዓርነት',
+  appeal: TERMS_TI.appeal || 'ይግባይ',
 });
 
 // Phonetic Latin -> Ethiopic syllable table for unlisted international names (zero Latin leak fallback)
@@ -473,117 +236,119 @@ function formatScorersListTi(scorersArr) {
 }
 
 /**
- * Renders verified, broadcast-grade Eritrean Tigrigna using 2-3 varied skeletons per archetype
- * and our Golden Tigrigna House Style (`።` after finite-verb leads, `ላዝዮ`, `ሪያል በቲስ`,
- * `ዝተገመተ ሸቶ/ነጥቢ`, `ተጻዋታይ <Club> <Player>`).
+ * Renders verified, broadcast-grade Eritrean Tigrigna using Inverted Pyramid structure
+ * (concise headline hook + non-repetitive body sentences) and 2-3 varied skeletons per archetype.
  */
 function renderDeterministicTigrigna(nlg, seedKey = '') {
   if (!nlg || !nlg.template || !nlg.vars) return null;
   const v = nlg.vars;
   const seed = `${nlg.template}:${seedKey}`;
 
+  let rendered = null;
   switch (nlg.template) {
     case 'ESPN_BOX_SCORE': {
       const h = trClubTi(v.home);
       const a = trClubTi(v.away);
       const comp = trCompTi(v.comp);
-      const dtLead = v.dateStr ? `ብ${trDateTi(v.dateStr)} ኣብ ዝተኻየደ ጸወታ ${comp}፡ ` : `ኣብ ዝተኻየደ ጸወታ ${comp}፡ `;
+      const dtLead = v.dateStr ? `ብ${trDateTi(v.dateStr)} ኣብ ዝተኻየደ እዚ ጸወታ ${comp}፡ ` : `ኣብ ዝተኻየደ እዚ ጸወታ ${comp}፡ `;
       let lead;
-      let s1;
       if (v.homeScore > v.awayScore) {
+        const sc = `${v.homeScore}ብ${v.awayScore}`;
         lead = pickVariant(seed, [
-          `${h} ኣብ ${comp} ን${a} ${v.homeScore}-${v.awayScore} ስዒራ።`,
-          `${h} ኣብ ጸወታ ${comp} ኣብ ልዕሊ ${a} ${v.homeScore}-${v.awayScore} ተዓዊታ።`,
-          `ኣብ ውድድር ${comp} ${h} ብ${v.homeScore}-${v.awayScore} ን${a} ረቲዓ።`,
+          `${h} ኣብ ${comp} ን${a} ${sc} ስዒራ።`,
+          `${h} ኣብ ጸወታ ${comp} ኣብ ልዕሊ ${a} ${sc} ተዓዊታ።`,
+          `ኣብ ውድድር ${comp} ${h} ${sc} ን${a} ረቲዓ።`,
         ]);
-        s1 = `${dtLead}${h} ን${a} ${v.homeScore}-${v.awayScore} ስዒራታ።`;
       } else if (v.awayScore > v.homeScore) {
+        const sc = `${v.awayScore}ብ${v.homeScore}`;
         lead = pickVariant(seed, [
-          `${a} ኣብ ${comp} ን${h} ${v.awayScore}-${v.homeScore} ስዒራ።`,
-          `${a} ኣብ ጸወታ ${comp} ኣብ ልዕሊ ${h} ${v.awayScore}-${v.homeScore} ተዓዊታ።`,
-          `${a} ኣብ ሜዳ ${h} ኣብ ${comp} ${v.awayScore}-${v.homeScore} ዓወት ኣመዝጊባ።`,
+          `${a} ኣብ ${comp} ን${h} ${sc} ስዒራ።`,
+          `${a} ኣብ ጸወታ ${comp} ኣብ ልዕሊ ${h} ${sc} ተዓዊታ።`,
+          `${a} ኣብ ሜዳ ${h} ኣብ ${comp} ${sc} ዓወት ኣመዝጊባ።`,
         ]);
-        s1 = `${dtLead}${a} ን${h} ${v.awayScore}-${v.homeScore} ስዒራታ።`;
       } else {
+        const sc = `${v.homeScore}ብ${v.awayScore}`;
         lead = pickVariant(seed, [
-          `${h}ን ${a}ን ኣብ ${comp} ${v.homeScore}-${v.awayScore} ማዕረ ወጺአን።`,
-          `ጸወታ ${comp} ኣብ መንጎ ${h}ን ${a}ን ብ${v.homeScore}-${v.awayScore} ማዕረ ተዛዚሙ።`,
+          `${h}ን ${a}ን ኣብ ${comp} ${sc} ማዕረ ወጺአን።`,
+          `ጸወታ ${comp} ኣብ መንጎ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
         ]);
-        s1 = `${dtLead}${h}ን ${a}ን ${v.homeScore}-${v.awayScore} ማዕረ ተፈላልየን።`;
       }
+      // Inverted Pyramid: jump straight from result hook to match control & shot stats (no headline copy-paste)
       const statLines = pickVariant(`${seed}:stats`, [
         [
-          `${h} ${v.hPoss}% ኩዕሶ ክትሕዝ ከላ፡ ${v.hShots} ፍተነታት ገይራ ካብኦም ${v.hOn} ናብ ሸቶ ቀኒዖም።`,
-          `${a} ${v.aPoss}% ኩዕሶ ክትሕዝ ከላ፡ ${v.aShots} ፍተነታት ገይራ ካብኦም ${v.aOn} ናብ ሸቶ ቀኒዖም።`,
+          `${dtLead}${h} ${v.hPoss}% ዋንነት ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.hShots} ፈተነታት ገይራ ካብኦም ${v.hOn} ናብ ሸቶ ቀኒዖም።`,
+          `${a} ብወገና ${v.aPoss}% ዋንነት ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.aShots} ፈተነታት ገይራ ካብኦም ${v.aOn} ናብ ሸቶ ቀኒዖም።`,
         ],
         [
-          `ኣብቲ ጸወታ ${h} ${v.hPoss}% ኩዕሶ ሒዛ ${v.hShots} ፍተነታት ኣካይዳ፣ ${v.hOn} ድማ ናብ ሸቶ ቀኒዖም።`,
-          `${a} ብወገና ${v.aPoss}% ኩዕሶ ሒዛ ካብ ${v.aShots} ፍተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
+          `${dtLead}${h} ${v.hPoss}% ዋንነት ኩዕሶ ተቆጻጺራ ${v.hShots} ፈተነታት ኣካይዳ፣ ${v.hOn} ድማ ናብ ሸቶ ቀኒዖም።`,
+          `${a} ድማ ${v.aPoss}% ዋንነት ኩዕሶ ተቆጻጺራ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
         ],
       ]);
-      return `${lead} ${s1} ${statLines[0]} ${statLines[1]}`;
+      rendered = `${lead} ${statLines[0]} ${statLines[1]}`;
+      break;
     }
 
     case 'FPL_MATCH_SCORERS': {
       const h = trClubTi(v.home);
       const a = trClubTi(v.away);
-      const dt = v.dateStr ? `ብ${trDateTi(v.dateStr)} ` : '';
+      const dtLead = v.dateStr ? `ብ${trDateTi(v.dateStr)} ኣብ ዝተኻየደ እዚ ጸወታ፡ ` : 'ኣብዚ ጸወታ፡ ';
       let lead;
-      let s1;
       if (v.homeScore > v.awayScore) {
+        const sc = `${v.homeScore}ብ${v.awayScore}`;
         lead = pickVariant(seed, [
-          `${h} ኣብ ፕሪምየር ሊግ ን${a} ${v.homeScore}-${v.awayScore} ስዒራ።`,
-          `${h} ኣብ ልዕሊ ${a} ${v.homeScore}-${v.awayScore} ዓወት ፕሪምየር ሊግ ኣመዝጊባ።`,
-          `ኣብ ፕሪምየር ሊግ ${h} ን${a} ብ${v.homeScore}-${v.awayScore} ረቲዓ።`,
+          `${h} ኣብ ፕሪምየር ሊግ ን${a} ${sc} ስዒራ።`,
+          `${h} ኣብ ልዕሊ ${a} ${sc} ዓወት ፕሪምየር ሊግ ኣመዝጊባ።`,
+          `ኣብ ፕሪምየር ሊግ ${h} ን${a} ${sc} ረቲዓ።`,
         ]);
-        s1 = `${dt}${h} ን${a} ${v.homeScore}-${v.awayScore} ስዒራታ።`;
       } else if (v.awayScore > v.homeScore) {
+        const sc = `${v.awayScore}ብ${v.homeScore}`;
         lead = pickVariant(seed, [
-          `${a} ኣብ ፕሪምየር ሊግ ን${h} ${v.awayScore}-${v.homeScore} ስዒራ።`,
-          `${a} ኣብ ልዕሊ ${h} ${v.awayScore}-${v.homeScore} ዓወት ፕሪምየር ሊግ ኣመዝጊባ።`,
-          `${a} ኣብ ሜዳ ${h} ብ${v.awayScore}-${v.homeScore} ዓወት ፕሪምየር ሊግ ረኺባ።`,
+          `${a} ኣብ ፕሪምየር ሊግ ን${h} ${sc} ስዒራ።`,
+          `${a} ኣብ ልዕሊ ${h} ${sc} ዓወት ፕሪምየር ሊግ ኣመዝጊባ።`,
+          `${a} ኣብ ሜዳ ${h} ${sc} ዓወት ፕሪምየር ሊግ ረኺባ።`,
         ]);
-        s1 = `${dt}${a} ን${h} ${v.awayScore}-${v.homeScore} ስዒራታ።`;
       } else {
+        const sc = `${v.homeScore}ብ${v.awayScore}`;
         lead = pickVariant(seed, [
-          `${h}ን ${a}ን ኣብ ፕሪምየር ሊግ ${v.homeScore}-${v.awayScore} ማዕረ ወጺአን።`,
-          `ጸወታ ፕሪምየር ሊግ ${h}ን ${a}ን ብ${v.homeScore}-${v.awayScore} ማዕረ ተዛዚሙ።`,
+          `${h}ን ${a}ን ኣብ ፕሪምየር ሊግ ${sc} ማዕረ ወጺአን።`,
+          `ጸወታ ፕሪምየር ሊግ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
         ]);
-        s1 = `${dt}${h}ን ${a}ን ${v.homeScore}-${v.awayScore} ማዕረ ተፈላልየን።`;
       }
 
-      let s2 = 'ኣብቲ ጸወታ ክልቲአን ጋንታታት ሸቶ ኣየመዝገባን።';
+      // Inverted Pyramid: Sentence 1 leads directly with scorers & date (no redundant scoreline repeat)
+      let s1 = `${dtLead}ክልቲአን ጋንታታት ሸቶ ኣየመዝገባን።`;
       if (v.primaryScorers?.length > 0) {
         const scTeam = trClubTi(v.primaryScorerTeam);
         const scStr = formatScorersListTi(v.primaryScorers);
-        s2 =
+        s1 =
           v.primaryScorers.length === 1 && v.primaryScorers[0].count > 1
-            ? `${scStr} ን${scTeam} ኣመዝጊቡ።`
+            ? `${dtLead}${scStr} ን${scTeam} ኣመዝጊቡ።`
             : v.primaryScorers.length > 1
-              ? `${scStr} ን${scTeam} ሸቶታት ኣመዝጊቦም።`
-              : `${scStr} ን${scTeam} ሸቶ ኣመዝጊቡ።`;
+              ? `${dtLead}${scStr} ን${scTeam} ሸቶታት ኣመዝጊቦም።`
+              : `${dtLead}${scStr} ን${scTeam} ሸቶ ኣመዝጊቡ።`;
       }
 
-      let s3 = '';
+      let s2 = '';
       if (v.extraKind === 'red' && v.extraPlayer) {
-        s3 = `ተጻዋታይ ${trClubTi(v.extraTeam)} ${transliterateNameToTi(v.extraPlayer)} ቀይሕ ካርድ ተዋሂቡዎ።`;
+        s2 = `ተጻዋታይ ${trClubTi(v.extraTeam)} ${transliterateNameToTi(v.extraPlayer)} ቀይሕ ካርድ ተዋሂቡዎ።`;
       } else if (v.extraKind === 'other_scorers' && v.extraScorers?.length > 0) {
         const oTeam = trClubTi(v.extraTeam);
         const oStr = formatScorersListTi(v.extraScorers);
-        s3 =
+        s2 =
           v.extraScorers.length === 1 && v.extraScorers[0].count > 1
             ? `${oStr} ን${oTeam} ኣመዝጊቡ።`
             : v.extraScorers.length > 1
               ? `${oStr} ን${oTeam} ሸቶታት ኣመዝጊቦም።`
               : `${oStr} ን${oTeam} ሸቶ ኣመዝጊቡ።`;
       } else if (v.extraKind === 'saves' && v.extraPlayer) {
-        s3 = `${transliterateNameToTi(v.extraPlayer)} ን${trClubTi(v.extraTeam)} ${v.extraCount} ምድሓን ኩዕሶ ፈጺሙ።`;
+        s2 = `${transliterateNameToTi(v.extraPlayer)} ን${trClubTi(v.extraTeam)} ${v.extraCount} ምድሓን ኩዕሶ ፈጺሙ።`;
       } else if (v.extraKind === 'yellows' && v.extraCount > 0) {
-        s3 = `ኣብቲ ጸወታ ብጠቕላላ ${v.extraCount} ብጫ ካርድታት ተዋሂበን።`;
+        s2 = `ኣብቲ ጸወታ ብጠቕላላ ${v.extraCount} ብጫ ካርድታት ተዋሂበን።`;
       } else if (v.extraKind === 'bonus' && v.extraPlayer) {
-        s3 = `ተጻዋታይ ${trClubTi(v.extraTeam)} ${transliterateNameToTi(v.extraPlayer)} ${v.extraCount} ተወሳኺ ነጥቢ ረኺቡ።`;
+        s2 = `ተጻዋታይ ${trClubTi(v.extraTeam)} ${transliterateNameToTi(v.extraPlayer)} ${v.extraCount} ተወሳኺ ነጥቢ ረኺቡ።`;
       }
-      return `${lead} ${[s1, s2, s3].filter(Boolean).join(' ')}`;
+      rendered = `${lead} ${[s1, s2].filter(Boolean).join(' ')}`;
+      break;
     }
 
     case 'CLUBELO_UPSET': {
@@ -591,14 +356,15 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       const l = trClubTi(v.loser);
       const comp = trCompTi(v.comp);
       const dt = v.dateStr ? `ብ${trDateTi(v.dateStr)} ` : '';
+      const sc = `${v.wScore}ብ${v.lScore}`;
       const lead = pickVariant(seed, [
-        `${w} ኣብ ${comp} ን${l} ${v.wScore}-${v.lScore} ብምስዓር ዓቢ ሃንደበታዊ ዓወት ኣመዝጊባ።`,
-        `${w} ኣብ ${comp} ኣብ ልዕሊ ${l} ${v.wScore}-${v.lScore} ዘይተገመተ ዓወት ረኺባ።`,
+        `${w} ኣብ ${comp} ን${l} ${sc} ብምስዓር ዓቢ ሃንደበታዊ ዓወት ኣመዝጊባ።`,
+        `${w} ኣብ ${comp} ኣብ ልዕሊ ${l} ${sc} ዘይተገመተ ዓወት ረኺባ።`,
       ]);
-      const s1 = `${dt}${w} ን${l} ${v.wScore}-${v.lScore} ስዒራታ።`;
-      const s2 = `${l} ቅድሚ እቲ ጸወታ ${v.lElo} ደረጃ ሓይሊ ኢሎ ነይሩዋ።`;
-      const s3 = `${w} ብ${v.gap} ነጥቢ ዝተሓተ ${v.wElo} ደረጃ ሓይሊ ኢሎ ሒዛ እያ ኣትያ።`;
-      return `${lead} ${s1} ${s2} ${s3}`;
+      const s1 = `${dt}ቅድሚ ምጅማር እቲ ጸወታ ${l} ${v.lElo} ደረጃ ሓይሊ ኢሎ ነይሩዋ።`;
+      const s2 = `${w} ግን ብ${v.gap} ነጥቢ ዝተሓተ ${v.wElo} ደረጃ ሓይሊ ኢሎ ሒዛ ናብ ሜዳ ኣትያ ዓወት ሓፊሳ።`;
+      rendered = `${lead} ${s1} ${s2}`;
+      break;
     }
 
     case 'FPL_SCORERS_RACE':
@@ -609,45 +375,46 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       const t1 = trClubTi(v.team1);
       const n2 = transliterateNameToTi(v.name2);
       const t2 = trClubTi(v.team2);
+      // Inverted Pyramid: lead names leader + club + goal total; S1 moves directly to runner-up
       const lead = pickVariant(seed, [
-        `${n1} ንሰሌዳ ሸቶታት ${comp} ይመርሕ ኣሎ።`,
-        `ኣብ ውድድር ሸቶታት ${comp} ${n1} ቀዳማይ ደረጃ ሒዙ ኣሎ።`,
-        `ተጻዋታይ ${t1} ${n1} ኣብ ${comp} ቀዳማይ መመዝገቢ ሸቶ ኮይኑ ኣሎ።`,
+        `ተጻዋታይ ${t1} ${n1} ብ${v.goals1} ሸቶታት ሰሌዳ ${comp} ይመርሕ ኣሎ።`,
+        `ኣብ ውድድር ሸቶታት ${comp} ተጻዋታይ ${t1} ${n1} ብ${v.goals1} ሸቶታት ቀዳማይ ደረጃ ሒዙ ኣሎ።`,
       ]);
-      const s1 = pickVariant(`${seed}:s1`, [
-        `ተጻዋታይ ${t1} ${n1} ብ${v.goals1} ሸቶታት ኣብ ${comp} ይመርሕ ኣሎ።`,
-        `ኣብዚ ዓመተ-ውድድር ${comp} ተጻዋታይ ${t1} ${n1} ብ${v.goals1} ሸቶታት ቀዳማይ ኮይኑ ኣሎ።`,
-      ]);
-      const s2 =
+      const s1 =
         v.gap === 0
           ? `ተጻዋታይ ${t2} ${n2} ብ${v.goals2} ሸቶታት ማዕረ ቀዳማይ ደረጃ ሒዙ ኣሎ።`
           : `ተጻዋታይ ${t2} ${n2} ብ${v.gap} ሸቶ ድሒሩ ብ${v.goals2} ሸቶታት ካልኣይ ኮይኑ ኣሎ።`;
-      let s3 = '';
+      let s2 = '';
       if (v.assistName) {
-        s3 = `ተጻዋታይ ${trClubTi(v.assistTeam)} ${transliterateNameToTi(v.assistName)} ብ${v.assists1} ሓገዝ ሸቶ ቀዳማይ ኮይኑ ኣሎ።`;
+        s2 = `ተጻዋታይ ${trClubTi(v.assistTeam)} ${transliterateNameToTi(v.assistName)} ድማ ብ${v.assists1} ሓገዝ ሸቶ ቀዳማይ ኮይኑ ኣሎ።`;
       } else if (v.playedMatches > 0) {
-        s3 = `${n1} ኣብ ${v.playedMatches} ጸወታታት ${v.goals1} ሸቶታትን ${v.assists1} ሓገዝ ሸቶን ኣመዝጊቡ።`;
+        s2 = `${n1} ኣብ ${v.playedMatches} ጸወታታት ${v.goals1} ሸቶታትን ${v.assists1} ሓገዝ ሸቶን ኣመዝጊቡ ኣሎ።`;
       } else if (v.name3) {
-        s3 = `ተጻዋታይ ${trClubTi(v.team3)} ${transliterateNameToTi(v.name3)} ብ${v.goals3} ሸቶታት ሳልሳይ ኮይኑ ኣሎ።`;
+        s2 = `ተጻዋታይ ${trClubTi(v.team3)} ${transliterateNameToTi(v.name3)} ብ${v.goals3} ሸቶታት ሳልሳይ ኮይኑ ኣሎ።`;
       }
-      return `${lead} ${[s1, s2, s3].filter(Boolean).join(' ')}`;
+      rendered = `${lead} ${[s1, s2].filter(Boolean).join(' ')}`;
+      break;
     }
 
     case 'UNDERSTAT_XG_GAP': {
       const t = trClubTi(v.team);
+      // Natural Eritrean Tigrigna xG/xPTS phrasing (zero Latin xG/xPTS)
       const lead = v.isOver
         ? pickVariant(seed, [
-            `${t} ካብ ዝተገመተ ነጥቢ ፕሪምየር ሊግ ብ${v.absGap} ነጥቢ ጸብለል ኢላ።`,
-            `ኣብ ፕሪምየር ሊግ ${t} ካብ ዝተገመተ ነጥባ ብ${v.absGap} ነጥቢ ንላዕሊ ኣመዝጊባ።`,
+            `${t} ካብቲ ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ ፕሪምየር ሊግ ብ${v.absGap} ነጥቢ በሊጻ ትርከብ።`,
+            `ኣብ ፕሪምየር ሊግ ${t} ካብቲ ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ ብ${v.absGap} ነጥቢ በሊጻ ትርከብ።`,
           ])
         : pickVariant(seed, [
-            `${t} ካብ ዝተገመተ ነጥቢ ፕሪምየር ሊግ ብ${v.absGap} ነጥቢ ድሒራ።`,
-            `ኣብ ፕሪምየር ሊግ ${t} ካብ ዝተገመተ ነጥባ ብ${v.absGap} ነጥቢ ንታሕቲ ትርከብ።`,
+            `${t} ካብቲ ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ ፕሪምየር ሊግ ብ${v.absGap} ነጥቢ ትሒታ ትርከብ።`,
+            `ኣብ ፕሪምየር ሊግ ${t} ካብቲ ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ ብ${v.absGap} ነጥቢ ትሒታ ትርከብ።`,
           ]);
-      const s1 = `${t} ብ${v.points} ነጥቢ ኣብ ፕሪምየር ሊግ ${trOrdinalTi(v.rank)} ደረጃ ሒዛ ኣላ።`;
-      const s2 = `${t} ካብ ${v.xG} ዝተገመተ ሸቶ ${v.goals} ሸቶታት ኣመዝጊባ።`;
-      const s3 = `ብ${v.xPTS} ዝተገመተ ነጥቢ ኣብ ${trOrdinalTi(v.xRank)} ደረጃ ትርከብ፣ ፍልልዩ ድማ ${v.absGap} ነጥቢ እዩ።`;
-      return `${lead} ${s1} ${s2} ${s3}`;
+      const s1 = `እዛ ጋንታ ብ${v.points} ነጥቢ ኣብ ${trOrdinalTi(v.rank)} ደረጃ ክትርከብ ከላ፡ ብመሰረት ዝፈጠረቶ ዕድላት ግን ብ${v.xPTS} ነጥቢ ${trOrdinalTi(v.xRank)} ደረጃ ክትሕዝ ነይርዋ።`;
+      const underGoals = Number(v.goals) < Number(v.xG);
+      const s2 = underGoals
+        ? `ኣብ መስመር መጥቃዕቲ ድማ ካብቲ ከተመዝግቦ ዝግብኣ ${v.xG} ሸቶታት ${v.goals} ሸቶታት ጥራይ ኣመዝጊባ ኣላ።`
+        : `ኣብ መስመር መጥቃዕቲ ድማ ካብቲ ከተመዝግቦ ዝግብኣ ${v.xG} ሸቶታት ${v.goals} ሸቶታት ኣመዝጊባ ኣላ።`;
+      rendered = `${lead} ${s1} ${s2}`;
+      break;
     }
 
     case 'TABLE_RACE': {
@@ -655,24 +422,22 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       const t2 = trClubTi(v.team2);
       const comp = trCompTi(v.comp);
       const lead = pickVariant(seed, [
-        `${t1} ቅድሚ ${t2} ንሰሌዳ ${comp} ትመርሕ ኣላ።`,
-        `ኣብ ውድድር ${comp} ${t1} ኣብ ቅድሚ ${t2} መሪሕነት ሒዛ ኣላ።`,
+        `${t1} ን${t2} ቀዲማ ንሰሌዳ ${comp} ትመርሕ ኣላ።`,
+        `ኣብ ውድድር ${comp} ${t1} ን${t2} ቀዲማ መሪሕነት ሒዛ ኣላ።`,
         `ኣብ ቅድድም ዋንጫ ${comp} ${t1} ን${t2} ቀዲማ ትመርሕ ኣላ።`,
       ]);
-      const s1 = pickVariant(`${seed}:s1`, [
-        `${t1} ካብ ${v.played1} ጸወታታት ብ${v.points1} ነጥቢ ን${comp} ትመርሕ ኣላ።`,
-        `ድሕሪ ${v.played1} ጸወታታት ${t1} ብ${v.points1} ነጥቢ ቀዳመይቲ ደረጃ ${comp} ሒዛ ኣላ።`,
-      ]);
-      const s2 =
+      // Inverted Pyramid: S1 gives exact played/points/gap without repeating the lead verb
+      const s1 =
         v.gap === 0
-          ? `${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ኣላ።`
-          : `${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ኣላ።`;
-      const s3 = v.hasHome
+          ? `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ኣኪባ ክትርከብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ኣላ።`
+          : `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ኣኪባ ክትርከብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ኣላ።`;
+      const s2 = v.hasHome
         ? v.homeL === 0 && v.homeW >= 3
-          ? `ኣብ ሜዳኣ ${t1} ናይ ዘይተሳዓርነት ታሪኽ ብምዕቃብ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`
-          : `ኣብ ሜዳኣ ${t1} ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`
+          ? `${t1} ኣብ ሜዳኣ ናይ ዘይተሳዓርነት ጉዕዞ ብምዕቃብ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`
+          : `${t1} ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`
         : `${t1} ${v.gd1} ፍልልይ ሸቶ ሒዛ ኣላ።`;
-      return `${lead} ${s1} ${s2} ${s3}`;
+      rendered = `${lead} ${s1} ${s2}`;
+      break;
     }
 
     case 'TITLE_PROJECTION': {
@@ -682,10 +447,10 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
           `ኣብ ፕሪምየር ሊግ ድሕሪ 75 ደቒቕ ${v.lateGoals} ሸቶታት ተመዝጊበን።`,
           `ኣብ መወዳእታ ደቓይቕ ፕሪምየር ሊግ ድሕሪ 75 ደቒቕ ${v.lateGoals} ሸቶታት ኣትየን።`,
         ]);
-        const s1 = `ጋንታታት ፕሪምየር ሊግ ኣብ ${v.matches} ጸወታታት ${v.totalGoals} ሸቶታት ኣመዝጊበን።`;
-        const s2 = `ዝበዝሓ ሸቶታት ኣብ ደቓይቕ ${v.mostActivePeriod} ብ${v.peakCount} ሸቶታት ተመዝጊበን።`;
-        const s3 = `${lt} ${v.latePct}% ካብ ሸቶታታ ድሕሪ ደቒቕ 75 ኣመዝጊባ።`;
-        return `${lead} ${s1} ${s2} ${s3}`;
+        const s1 = `ብጠቕላላ ኣብ ${v.matches} ጸወታታት ${v.totalGoals} ሸቶታት ክምዝገባ ከለዋ፡ ዝበዝሓ ኣብ ደቓይቕ ${v.mostActivePeriod} ብ${v.peakCount} ሸቶታት ተረኺበን።`;
+        const s2 = `${lt} ${v.latePct}% ካብ ሸቶታታ ድሕሪ ደቒቕ 75 ኣመዝጊባ።`;
+        rendered = `${lead} ${s1} ${s2}`;
+        break;
       }
       const t1 = trClubTi(v.team1);
       const t2 = trClubTi(v.team2);
@@ -694,10 +459,11 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
         `${t1} ብ${v.titlePct1}% ዕድል ሻምፕዮንነት ፕሪምየር ሊግ ትመርሕ ኣላ።`,
         `ኣብ ግምት ሻምፕዮንነት ፕሪምየር ሊግ ${t1} ${v.titlePct1}% ዕድል ሒዛ ኣላ።`,
       ]);
-      const s1 = `${t1} ${v.titlePct1}% ዕድል ሻምፕዮንነት ክህልዋ ከሎ፡ ኣብ ላዕለዎት 4 ናይ ምውዳእ ${v.top4Pct1}% ዕድል ኣለዋ።`;
-      const s2 = `${t2} ብ${v.titlePct2}% ዕድል ሻምፕዮንነትን ${v.meanPts2} ዝተገመተ ነጥብን ካልኣይቲ ኮይና ኣላ።`;
-      const s3 = `${rt} ብ${v.relPct}% ኣብ ዝለዓለ ሓደጋ ምውራድ ትርከብ።`;
-      return `${lead} ${s1} ${s2} ${s3}`;
+      // Inverted Pyramid: S1 advances directly to Top-4 % + challenger (no repeating titlePct1)
+      const s1 = `ኣብ ላዕለዎት 4 ናይ ምውዳእ ${v.top4Pct1}% ዕድል ክህልዋ ከሎ፡ ${t2} ብ${v.titlePct2}% ዕድል ዋንጫን ${v.meanPts2} ዝተገመተ ነጥብን ካልኣይቲ ኮይና ኣላ።`;
+      const s2 = `${rt} ብ${v.relPct}% ኣብ ዝለዓለ ሓደጋ ምውራድ ትርከብ።`;
+      rendered = `${lead} ${s1} ${s2}`;
+      break;
     }
 
     case 'PL_BIG_PREVIEW':
@@ -706,23 +472,24 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       const h = trClubTi(v.home);
       const a = trClubTi(v.away);
       const comp = trCompTi(v.comp);
-      const dt = v.dateStr ? `ብ${trDateTi(v.dateStr)} ` : '';
+      const dtLead = v.dateStr ? `ብ${trDateTi(v.dateStr)} ኣብ ዝካየድ እዚ ጸወታ፡ ` : 'ኣብዚ መጋጠምያ፡ ';
       const lead = pickVariant(seed, [
         `${h} ኣብ ${comp} ምስ ${a} ክትጋጠም እያ።`,
         `ኣብ ዓቢ ጸወታ ${comp} ${h} ን${a} ክትቅበል እያ።`,
         `${h}ን ${a}ን ኣብ መሳጢ ጸወታ ${comp} ክራኸባ እየን።`,
       ]);
-      const s1 = `${dt}${h} ኣብ ${comp} ኣብ ሜዳኣ ምስ ${a} ክትጻወት እያ።`;
-      const s2 = `${h} ብ${v.homePts} ነጥቢ ${trOrdinalTi(v.homePos, true)} ክትከውን ከላ ${a} ብ${v.awayPts} ነጥቢ ${trOrdinalTi(v.awayPos, true)} ኮይና ኣላ።`;
-      let s3 = '';
+      // Inverted Pyramid: S1 advances immediately to kickoff date + table positions & points
+      const s1 = `${dtLead}${h} ብ${v.homePts} ነጥቢ ${trOrdinalTi(v.homePos, true)} ክትከውን ከላ ${a} ብ${v.awayPts} ነጥቢ ${trOrdinalTi(v.awayPos, true)} ኮይና ኣላ።`;
+      let s2 = '';
       if (v.formWins !== null && v.formPlayed >= 2) {
-        s3 = `${h} ካብ ዝሓለፉ ${v.formPlayed} ጸወታታት ${comp} ${v.formWins} ዓወት ኣመዝጊባ።`;
+        s2 = `${h} ካብ ዝሓለፉ ${v.formPlayed} ጸወታታት ${comp} ${v.formWins} ዓወት ኣመዝጊባ።`;
       } else if (v.homeScorer && v.awayScorer) {
-        s3 = `${transliterateNameToTi(v.homeScorer)} ${v.homeScorerGoals} ሸቶታት ከለዎ ${transliterateNameToTi(v.awayScorer)} ${v.awayScorerGoals} ሸቶታት ኣመዝጊቡ።`;
+        s2 = `${transliterateNameToTi(v.homeScorer)} ${v.homeScorerGoals} ሸቶታት ከለዎ ${transliterateNameToTi(v.awayScorer)} ${v.awayScorerGoals} ሸቶታት ኣመዝጊቡ።`;
       } else {
-        s3 = `${h} ካብ ${v.homePlayed} ጸወታታት ${v.homeGd} ፍልልይ ሸቶ ሒዛ ኣላ።`;
+        s2 = `${h} ካብ ${v.homePlayed} ጸወታታት ${v.homeGd} ፍልልይ ሸቶ ሒዛ ኣላ።`;
       }
-      return `${lead} ${s1} ${s2} ${s3}`;
+      rendered = `${lead} ${s1} ${s2}`;
+      break;
     }
 
     case 'FPL_INJURY_ALERT': {
@@ -749,12 +516,15 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
         ? `${club} ${dt}ኣብ ፕሪምየር ሊግ ምስ ${opp} ክትጋጠም እያ።`
         : `${club} ቅድሚ ዝመጽእ ሰሙን ፕሪምየር ሊግ ኩነታት ${player} ትከታተል ኣላ።`;
       const s3 = `${player} ብ${v.ownership}% ተጻወትቲ ፋንታሲ ፕሪምየር ሊግ ተመሪጹ ኣሎ።`;
-      return `${lead} ${s1} ${s2} ${s3}`;
+      rendered = `${lead} ${s1} ${s2} ${s3}`;
+      break;
     }
 
     default:
       return null;
   }
+
+  return rendered ? normalizeTigrignaCanonical(rendered).text : null;
 }
 
 module.exports = {

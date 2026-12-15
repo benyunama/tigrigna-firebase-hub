@@ -1,10 +1,10 @@
 /**
  * Pure ES Module gateway core for the LEON Multi-Domain Tigrigna LLM Cloudflare Worker.
  * Zero Node-only dependencies — uses standard Web Fetch / URL / AbortController APIs only.
- * Flagship domain: `leon_sports` powered by `full100_sft_v4` (Gemma-4-E4B Tigrigna).
+ * Flagship domain: `leon_sports` powered by `full100_sft_v5` (Gemma-4-E4B Tigrigna).
  */
 
-export const DEFAULT_MODEL_TAG = 'full100_sft_v4';
+export const DEFAULT_MODEL_TAG = 'full100_sft_v5';
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 95000;
 const MIN_TIMEOUT_MS = 5000;
 const MAX_TIMEOUT_MS = 110000;

@@ -14,15 +14,15 @@
  *      `https://www.football-data.org/` attribution.
  *   3. Structured Match Briefs (`type: 'MATCH'`):
  *      Turns recent finished matches & key fixtures into crisp 1-headline + 2-3 sentence factual
- *      English match briefs and translates via `full100_sft_v4` with an explicit anti-invention
+ *      English match briefs and translates via `full100_sft_v5` with an explicit anti-invention
  *      rule (never invent stadiums, scorers, or unstated facts).
  *   4. Football RSS Briefs (`type: 'NEWS'`):
  *      Extracts 1 crisp headline + 3-4 informative plain English sentences from the RSS
- *      description, translates via `full100_sft_v4`, runs at most 1 non-blocking retry ONLY if
- *      scores/digits mismatch, and ALWAYS publishes (`translationStatus: 'done'`).
+ *      description, translates via `full100_sft_v5`, runs Two-Stage Critic ("Auto-Repair -> Verify")
+ *      with max 1 retry per sentence, and ALWAYS publishes the best candidate (`translationStatus: 'done'`).
  *   5. Ultra-Compact Firestore Docs:
- *      Minimal byte footprint (`publishedAt`, `type`, `tag`, `src`, `tiTitle`, `tiSummary`,
- *      `enTitle`, `enSummary`, `url`, `translationStatus`, `modelTag`).
+ *      Minimal byte footprint (`publishedAt`, `type`, `tag`, `src`, `tiBody`, `tiSummary`,
+ *      `enTitle`, `enSummary`, `url`, `translationStatus`, `modelTag`, `criticRepairs`, `retryCount`).
  *
  * STRICT COPYRIGHT RULE: Parses RSS metadata & structured API stats ONLY (never scrapes pages).
  */
@@ -48,12 +48,30 @@ const {
   fetchAllPlUclSources,
   buildPlUclFormulaStories,
 } = require('./pl-ucl-data-sources');
+const {
+  ENTITIES_TI,
+  CLUBS_TI: CANONICAL_CLUBS_TI,
+  AMHARIC_ONLY_MARKERS,
+  TIGRAYAN_ENT_PREFIX_RE,
+  normalizeTigrignaMatchScores,
+  normalizeTigrignaCanonical,
+  stripForeignScriptGarble,
+  isFiniteVerbLeadTi,
+  repairHeadlineBodyOverlap,
+  autoRepairTigrignaOutput,
+  checkDialectPurity,
+  extractEntitySignature,
+  hasMatchingEntityPair,
+  getOutletPriority,
+} = require('./entities-normalizer');
 
 const MAX_NEW_ARTICLES_PER_RUN = 25;
 const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
 const MAX_NEWS_PER_SOURCE_PER_RUN = 3;
 const MAX_FORMULA_STORIES_PER_RUN = 7;
 const MAX_RSS_AGE_HOURS = 72;
+const DEDUP_WINDOW_HOURS = 6;
+const DEDUP_JACCARD_THRESHOLD = 0.7;
 const MAX_SNIPPET_CHARS = 450;
 const MAX_BRIEF_CHARS = 400;
 const RSS_FETCH_TIMEOUT_MS = 8000;
@@ -143,7 +161,7 @@ const FOOTBALL_TI_GLOSSARY = Object.freeze({
     PL: { code: 'PL', en: 'Premier League', ti: 'ፕሪምየር ሊግ' },
     CL: { code: 'UCL', en: 'Champions League', ti: 'ሻምፕዮንስ ሊግ' },
     PD: { code: 'LIGA', en: 'La Liga', ti: 'ላ ሊጋ' },
-    SA: { code: 'SERA', en: 'Serie A', ti: 'ሴሪ ኣ' },
+    SA: { code: 'SERA', en: 'Serie A', ti: 'ሰሪ ኣ' },
     BL1: { code: 'BL1', en: 'Bundesliga', ti: 'ቡንደስሊጋ' },
     FL1: { code: 'L1', en: 'Ligue 1', ti: 'ሊግ 1' },
     ELC: { code: 'CHMP', en: 'Championship', ti: 'ቻምፕዮንሺፕ' },
@@ -162,84 +180,7 @@ const FOOTBALL_TI_GLOSSARY = Object.freeze({
     POSTPONED: { en: 'PPD', ti: 'ዝተሰጋገረ' },
     HT: { en: 'HT', ti: '1ይ እብረ' },
   }),
-  clubs: Object.freeze({
-    arsenal: 'ኣርሰናል',
-    'aston villa': 'ኣስቶን ቪላ',
-    bournemouth: 'ቦርንማውዝ',
-    brentford: 'ብሬንትፎርድ',
-    brighton: 'ብራይተን',
-    'brighton hove': 'ብራይተን',
-    chelsea: 'ቸልሲ',
-    'crystal palace': 'ክሪስታል ፓላስ',
-    everton: 'ኤቨርተን',
-    fulham: 'ፉልሃም',
-    ipswich: 'ኢፕስዊች',
-    leicester: 'ሌስተር ሲቲ',
-    liverpool: 'ሊቨርፑል',
-    'man city': 'ማን ሲቲ',
-    'manchester city': 'ማን ሲቲ',
-    'man united': 'ማን ዩናይትድ',
-    'man utd': 'ማን ዩናይትድ',
-    'manchester united': 'ማን ዩናይትድ',
-    newcastle: 'ኒውካስል',
-    nottingham: 'ኖቲንግሃም',
-    'nottm forest': 'ኖቲንግሃም',
-    southampton: 'ሳውዝሃምፕተን',
-    tottenham: 'ቶተንሃም',
-    'west ham': 'ዌስት ሃም',
-    wolves: 'ዎልቭስ',
-    wolverhampton: 'ዎልቭስ',
-    'real madrid': 'ሪያል ማድሪድ',
-    barca: 'ባርሴሎና',
-    'barça': 'ባርሴሎና',
-    barcelona: 'ባርሴሎና',
-    atleti: 'ኣትለቲኮ ማድሪድ',
-    'atletico madrid': 'ኣትለቲኮ ማድሪድ',
-    'atlético madrid': 'ኣትለቲኮ ማድሪድ',
-    athletic: 'ኣትለቲክ ቢልባኦ',
-    'athletic club': 'ኣትለቲክ ቢልባኦ',
-    'real sociedad': 'ሪያል ሶሴዳድ',
-    villarreal: 'ቪያሪያል',
-    sevilla: 'ሰቪያ',
-    betis: 'ሪያል በቲስ',
-    'real betis': 'ሪያል በቲስ',
-    valencia: 'ቫለንስያ',
-    girona: 'ጂሮና',
-    inter: 'ኢንተር ሚላን',
-    'inter milan': 'ኢንተር ሚላን',
-    milan: 'ኤሲ ሚላን',
-    'ac milan': 'ኤሲ ሚላን',
-    juventus: 'ጁቬንቱስ',
-    napoli: 'ናፖሊ',
-    roma: 'ሮማ',
-    lazio: 'ላዝዮ',
-    atalanta: 'ኣታላንታ',
-    fiorentina: 'ፊዮረንቲና',
-    bologna: 'ቦሎኛ',
-    bayern: 'ባየርን ሙኒክ',
-    'bayern munich': 'ባየርን ሙኒክ',
-    dortmund: 'ዶርትሙንድ',
-    'borussia dortmund': 'ዶርትሙንድ',
-    leverkusen: 'ሌቨርኩሰን',
-    'bayer leverkusen': 'ሌቨርኩሰን',
-    'rb leipzig': 'ላይፕዚግ',
-    leipzig: 'ላይፕዚግ',
-    frankfurt: 'ፍራንክፈርት',
-    stuttgart: 'ሽቱትጋርት',
-    psg: 'ፒኤስጂ',
-    'paris sg': 'ፒኤስጂ',
-    'paris saint-germain': 'ፒኤስጂ',
-    marseille: 'ማርሰይ',
-    lyon: 'ሊዮን',
-    monaco: 'ሞናኮ',
-    lille: 'ሊል',
-    benfica: 'ቤንፊካ',
-    porto: 'ፖርቶ',
-    'sporting cp': 'ስፖርቲንግ',
-    ajax: 'ኣያክስ',
-    psv: 'ፒኤስቪ',
-    celtic: 'ሴልቲክ',
-  }),
+  clubs: CANONICAL_CLUBS_TI,
 });
 
 const MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT =
@@ -588,9 +529,15 @@ function scrubRssSnippetBylines(rawSnippet) {
   let out = String(rawSnippet || '').trim();
   if (!out) return '';
   out = out.replace(/\((?:Credits?|Photo|Picture|Image)\s*[.:]\s*[^)]{2,80}\)/gi, ' ');
+  // Strip `<Reporter Name> at <Stadium/Venue>:` or `<Reporter Name> in <City>:` dateline bylines
+  out = out.replace(
+    /^[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){1,3}\s+(?:at(?:\s+the)?|in)\s+[A-Z0-9][\w'’.-]*(?:\s+[A-Za-z0-9'’.-]+){0,4}\s*[:–—-]\s*/,
+    ''
+  );
   out = out.replace(/^By\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){0,3}\s*[-–—:|]\s*/i, '');
   out = out.replace(/\s*The\s+post\s+[\s\S]*?\s+appeared\s+first\s+on\s+[\s\S]*$/i, '');
-  out = out.replace(/\s*Read\s+more\s+at\s+[\s\S]*$/i, '');
+  out = out.replace(/\s*(?:Read\s+more(?:\s+(?:at|here|on|below))?|Read\s+the\s+full\s+(?:story|report|article))[\s\S]*$/i, '');
+  out = out.replace(/\s*(?:Full\s+(?:report|story|reaction|coverage)\s+)?(?:follows\s+below|more\s+to\s+follow|to\s+follow)[.!\u2026\s]*$/i, '');
   out = out.replace(/\s*[-–—|]\s*[A-Za-z0-9.-]+\.(?:com|co\.uk|net|org)\b\.?\s*$/i, '');
   out = out.replace(
     /(?:^|[.!?]\s+)(?:(?:France\s*24|BBC(?:\s+Sport)?|ESPN|Reuters|AFP)(?:'s|’s)?\s+(?:[A-Z][\w'.-]+\s+){1,3}(?:reports|reporting|writes|explains|looks|joins|discusses|breaks\s+down)[\s\S]*|(?:France\s*24|BBC(?:\s+Sport)?|ESPN)(?:'s|’s)?\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){1,2}\s*[.…]*)$/i,
@@ -598,6 +545,7 @@ function scrubRssSnippetBylines(rawSnippet) {
   );
   out = out.replace(/\s+By\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){0,3}\s*\.?\s*$/i, '');
   out = out.replace(/\s*Continue\s+reading\.{0,3}\s*$/i, '');
+  out = out.replace(/\s*(?:ቀጺሉ\s+ይቕረብ|ዝርዝር\s+ቀጺሉ\s+ይቕረብ)[።.!\u2026\s]*$/g, '');
   out = out.replace(/\bmiss(?:es|ed|ing)?\s+a\s+sitter\b/gi, 'missed an easy chance');
   return out.replace(/\s+/g, ' ').trim();
 }
@@ -2249,21 +2197,194 @@ function getRssLeagueBucket(tag) {
  *   - Interleaves structured `MATCH` items with balanced `NEWS` items while deduplicating
  *     near-identical stories (`titleJaccardOverlap >= 0.50`) across all sources.
  */
-function selectWireCandidates(items, { jaccardThreshold = 0.5, maxPerSource = MAX_NEWS_PER_SOURCE_PER_RUN } = {}) {
+function itemTimestampMs(item) {
+  const p = item?.publishedAt;
+  if (!p) return 0;
+  if (p instanceof Date) return p.getTime();
+  if (typeof p.toDate === 'function') return p.toDate().getTime();
+  const ms = new Date(p).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function getItemEntitySignature(item) {
+  if (!item) return { clubs: [], persons: [], pairs: [] };
+  if (item._entitySig) return item._entitySig;
+  const text = [item.enTitle, item.inlineLead, item.enBody || item.enSummary].filter(Boolean).join(' ');
+  const sig = extractEntitySignature(text);
+  item._entitySig = sig;
+  return sig;
+}
+
+/**
+ * Checks if two news stories are duplicates within `windowHours` (default 6h) using BOTH:
+ *   1. Token Jaccard overlap (`>= jaccardThreshold`, default 0.70) on title/summary, AND
+ *   2. Shared canonical entity-pair signature (`(Club + Player/Manager)` or `(Team A + Team B)`)
+ *      from `config/entities_ti.json`.
+ */
+function isStoryDuplicateWithinWindow(
+  cand,
+  existing,
+  { windowHours = DEDUP_WINDOW_HOURS, jaccardThreshold = DEDUP_JACCARD_THRESHOLD } = {}
+) {
+  if (!cand || !existing) return { dup: false, reason: '' };
+  if (cand.type === 'MATCH' || existing.type === 'MATCH') {
+    const ov = titleJaccardOverlap(cand.enTitle, existing.enTitle);
+    return ov >= jaccardThreshold ? { dup: true, reason: 'match_jaccard' } : { dup: false, reason: '' };
+  }
+
+  const tCand = itemTimestampMs(cand);
+  const tExist = itemTimestampMs(existing);
+  const windowMs = Math.max(1, Number(windowHours) || DEDUP_WINDOW_HOURS) * 3600 * 1000;
+  if (tCand > 0 && tExist > 0 && Math.abs(tCand - tExist) > windowMs) {
+    return { dup: false, reason: '' };
+  }
+
+  const titleOv = titleJaccardOverlap(cand.enTitle || cand.enBody, existing.enTitle || existing.enBody);
+  if (titleOv >= jaccardThreshold) {
+    return { dup: true, reason: 'jaccard_6h' };
+  }
+
+  const sigA = getItemEntitySignature(cand);
+  const sigB = getItemEntitySignature(existing);
+  if (hasMatchingEntityPair(sigA, sigB)) {
+    return { dup: true, reason: 'entity_signature_6h' };
+  }
+
+  return { dup: false, reason: '' };
+}
+
+/**
+ * Deduplicates incoming NEWS items against recent Firestore docs (last 6h) AND within the
+ * current batch, preferring major outlets (`BBC`, `ESPN`, `Football Italia`, `Bulinews`, `GFFN`).
+ */
+function dedupeNewsItemsWithinWindow(
+  newsItems,
+  existingRecentItems = [],
+  { windowHours = DEDUP_WINDOW_HOURS, jaccardThreshold = DEDUP_JACCARD_THRESHOLD } = {}
+) {
+  const ranked = [...(Array.isArray(newsItems) ? newsItems : [])].sort((a, b) => {
+    const prioDiff = getOutletPriority(b.tag || b.src) - getOutletPriority(a.tag || a.src);
+    if (prioDiff !== 0) return prioDiff;
+    return itemTimestampMs(b) - itemTimestampMs(a);
+  });
+
+  const kept = [];
+  const dropped = [];
+  const recentPool = Array.isArray(existingRecentItems) ? existingRecentItems : [];
+
+  for (const cand of ranked) {
+    const dupRecent = recentPool.find(
+      (ex) => isStoryDuplicateWithinWindow(cand, ex, { windowHours, jaccardThreshold }).dup
+    );
+    if (dupRecent) {
+      dropped.push({ item: cand, reason: 'recent_6h_dup', matchedId: dupRecent.articleId || dupRecent.id || '' });
+      continue;
+    }
+    const dupBatch = kept.find((ex) => isStoryDuplicateWithinWindow(cand, ex, { windowHours, jaccardThreshold }).dup);
+    if (dupBatch) {
+      dropped.push({ item: cand, reason: 'batch_6h_dup', matchedId: dupBatch.articleId || '' });
+      continue;
+    }
+    kept.push(cand);
+  }
+
+  return { kept, dropped };
+}
+
+/**
+ * Fetches recent published articles from Firestore within the last `windowHours` (default 6h)
+ * for pre-LLM entity-signature deduplication. Gracefully returns `[]` on mock/in-memory DBs.
+ */
+async function fetchRecentArticlesForDedup(db, { now = new Date(), windowHours = DEDUP_WINDOW_HOURS, TimestampClass = null } = {}) {
+  if (!db) return [];
+  try {
+    const colRef = db.collection('apps').doc('sports').collection('articles');
+    const cutoffDate = new Date(now.getTime() - windowHours * 3600 * 1000);
+    if (typeof colRef.where === 'function') {
+      const cutoffVal = TimestampClass ? TimestampClass.fromDate(cutoffDate) : cutoffDate.toISOString();
+      const snap = await colRef.where('publishedAt', '>=', cutoffVal).limit(120).get();
+      if (snap && Array.isArray(snap.docs)) {
+        return snap.docs.map((d) => {
+          const data = d.data() || {};
+          return {
+            id: d.id,
+            articleId: data.articleId || d.id,
+            type: data.type || 'NEWS',
+            tag: data.tag || '',
+            src: data.src || '',
+            enTitle: data.enTitle || '',
+            enBody: data.enBody || data.enSummary || '',
+            publishedAt: data.publishedAt,
+          };
+        });
+      }
+    } else if (db.store && db.store instanceof Map) {
+      const out = [];
+      for (const [id, data] of db.store.entries()) {
+        if (!data) continue;
+        const ms = itemTimestampMs(data);
+        if (ms >= cutoffDate.getTime()) {
+          out.push({
+            id,
+            articleId: data.articleId || id,
+            type: data.type || 'NEWS',
+            tag: data.tag || '',
+            src: data.src || '',
+            enTitle: data.enTitle || '',
+            enBody: data.enBody || data.enSummary || '',
+            publishedAt: data.publishedAt,
+          });
+        }
+      }
+      return out;
+    }
+  } catch (_) {}
+  return [];
+}
+
+/**
+ * League-balanced fair round-robin candidate selector with per-source cap (`maxPerSource = 3` default):
+ *   - Runs 6-hour entity-signature & headline dedup first (preferring major outlets: BBC, ESPN,
+ *     Football Italia, Bulinews, GFFN) before grouping NEWS sources into European league buckets.
+ *   - Within each league bucket, rotates 1 item per source per turn up to `maxPerSource` per outlet.
+ *   - Interleaves structured `MATCH` items with balanced `NEWS` items while deduplicating
+ *     near-identical stories across all sources.
+ */
+function selectWireCandidates(
+  items,
+  {
+    jaccardThreshold = 0.5,
+    maxPerSource = MAX_NEWS_PER_SOURCE_PER_RUN,
+    existingRecentItems = [],
+    dedupWindowHours = DEDUP_WINDOW_HOURS,
+    dedupJaccardThreshold = DEDUP_JACCARD_THRESHOLD,
+  } = {}
+) {
   const matches = [];
-  const newsBySource = new Map();
+  const rawNews = [];
 
   for (const it of items) {
     if (it.type === 'MATCH') {
       matches.push(it);
     } else {
-      const srcKey = String(it.tag || it.src || 'NEWS').toUpperCase();
-      if (!newsBySource.has(srcKey)) newsBySource.set(srcKey, []);
-      newsBySource.get(srcKey).push(it);
+      rawNews.push(it);
     }
   }
 
-  const byNewest = (a, b) => b.publishedAt.getTime() - a.publishedAt.getTime();
+  // 6-hour entity-signature + >= 0.70 Jaccard dedup preferring major outlets (BBC, ESPN, ITA, BULI, GFFN)
+  const { kept: dedupedNews } = dedupeNewsItemsWithinWindow(rawNews, existingRecentItems, {
+    windowHours: dedupWindowHours,
+    jaccardThreshold: dedupJaccardThreshold,
+  });
+
+  const newsBySource = new Map();
+  for (const it of dedupedNews) {
+    const srcKey = String(it.tag || it.src || 'NEWS').toUpperCase();
+    if (!newsBySource.has(srcKey)) newsBySource.set(srcKey, []);
+    newsBySource.get(srcKey).push(it);
+  }
+
+  const byNewest = (a, b) => itemTimestampMs(b) - itemTimestampMs(a);
   matches.sort(byNewest);
 
   const bucketsMap = new Map();
@@ -2277,13 +2398,14 @@ function selectWireCandidates(items, { jaccardThreshold = 0.5, maxPerSource = MA
       list,
       idx: 0,
       taken: 0,
-      newestMs: list[0] ? list[0].publishedAt.getTime() : 0,
+      priority: getOutletPriority(srcKey),
+      newestMs: list[0] ? itemTimestampMs(list[0]) : 0,
     });
   }
 
   const leagueBuckets = [];
   for (const [bucketKey, queues] of bucketsMap.entries()) {
-    queues.sort((a, b) => b.newestMs - a.newestMs);
+    queues.sort((a, b) => b.priority - a.priority || b.newestMs - a.newestMs);
     leagueBuckets.push({
       bucketKey,
       queues,
@@ -2294,7 +2416,17 @@ function selectWireCandidates(items, { jaccardThreshold = 0.5, maxPerSource = MA
   leagueBuckets.sort((a, b) => b.newestMs - a.newestMs);
 
   const selected = [];
-  const isDup = (cand) => selected.some((k) => titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold);
+  const isDup = (cand) =>
+    selected.some(
+      (k) =>
+        titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold ||
+        (cand.type !== 'MATCH' &&
+          k.type !== 'MATCH' &&
+          isStoryDuplicateWithinWindow(cand, k, {
+            windowHours: dedupWindowHours,
+            jaccardThreshold: dedupJaccardThreshold,
+          }).dup)
+    );
 
   // Build league-balanced round-robin NEWS stream capped at `maxPerSource` per outlet
   const fairNews = [];
@@ -2309,7 +2441,14 @@ function selectWireCandidates(items, { jaccardThreshold = 0.5, maxPerSource = MA
         let pickedFromQ = false;
         while (q.idx < q.list.length) {
           const cand = q.list[q.idx++];
-          const dupInNews = fairNews.some((k) => titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold);
+          const dupInNews = fairNews.some(
+            (k) =>
+              titleJaccardOverlap(k.enTitle, cand.enTitle) >= jaccardThreshold ||
+              isStoryDuplicateWithinWindow(cand, k, {
+                windowHours: dedupWindowHours,
+                jaccardThreshold: dedupJaccardThreshold,
+              }).dup
+          );
           if (!dupInNews) {
             fairNews.push(cand);
             q.taken++;
@@ -2371,6 +2510,7 @@ const CPT_PRIOR_LEAK_TOKENS = Object.freeze([
   'ቢንያም',
   'ኤሪቴል',
   'ባይክ ኤይድ',
+  'MTN',
 ]);
 
 /**
@@ -2442,14 +2582,14 @@ const SHIELD_ENTITY_CATALOG = Object.freeze([
   { kind: 'CLUB', en: 'Manchester United', ti: 'ማንቸስተር ዩናይትድ', re: /\bManchester\s+United\b/gi },
   { kind: 'CLUB', en: 'Manchester City', ti: 'ማንቸስተር ሲቲ', re: /\bManchester\s+City\b/gi },
   { kind: 'CLUB', en: 'Nottingham Forest', ti: 'ኖቲንግሃም ፎረስት', re: /\bNottingham\s+Forest\b/gi },
-  { kind: 'CLUB', en: 'Newcastle United', ti: 'ኒውካስል ዩናይትድ', re: /\bNewcastle\s+United\b/gi },
+  { kind: 'CLUB', en: 'Newcastle United', ti: 'ኒውካስል', re: /\bNewcastle\s+United\b/gi },
   { kind: 'CLUB', en: 'Tottenham Hotspur', ti: 'ቶተንሃም', re: /\bTottenham\s+Hotspur\b/gi },
   { kind: 'CLUB', en: 'Crystal Palace', ti: 'ክሪስታል ፓላስ', re: /\bCrystal\s+Palace\b/gi },
   { kind: 'CLUB', en: 'Atletico Madrid', ti: 'ኣትለቲኮ ማድሪድ', re: /\bAtl[eé]tico\s+Madrid\b/gi },
   { kind: 'CLUB', en: 'West Ham United', ti: 'ዌስት ሃም', re: /\bWest\s+Ham\s+United\b/gi },
-  { kind: 'CLUB', en: 'Paris Saint-Germain', ti: 'ፓሪስ ሳን ዠርመን', re: /\bParis\s+Saint-Germain\b/gi },
-  { kind: 'CLUB', en: 'Borussia Dortmund', ti: 'ቦሩስያ ዶርትሙንድ', re: /\bBorussia\s+Dortmund\b/gi },
-  { kind: 'CLUB', en: 'Bayer Leverkusen', ti: 'ባየር ሌቨርኩሰን', re: /\bBayer\s+Leverkusen\b/gi },
+  { kind: 'CLUB', en: 'Paris Saint-Germain', ti: 'ፓሪስ ሳን-ዠርመን', re: /\bParis\s+Saint-Germain\b/gi },
+  { kind: 'CLUB', en: 'Borussia Dortmund', ti: 'ቦሩሽያ ዶርትሙንድ', re: /\bBorussia\s+Dortmund\b/gi },
+  { kind: 'CLUB', en: 'Bayer Leverkusen', ti: 'ባየር ለቨርኩሰን', re: /\bBayer\s+Leverkusen\b/gi },
   { kind: 'CLUB', en: 'Real Sociedad', ti: 'ሪያል ሶሴዳድ', re: /\bReal\s+Sociedad\b/gi },
   { kind: 'CLUB', en: 'Real Madrid', ti: 'ሪያል ማድሪድ', re: /\bReal\s+Madrid\b/gi },
   { kind: 'CLUB', en: 'Bayern Munich', ti: 'ባየርን ሙኒክ', re: /\bBayern\s+Munich\b/gi },
@@ -2462,7 +2602,7 @@ const SHIELD_ENTITY_CATALOG = Object.freeze([
   { kind: 'CLUB', en: 'Tottenham', ti: 'ቶተንሃም', re: /\bTottenham\b/gi },
   { kind: 'CLUB', en: 'Bournemouth', ti: 'ቦርንማውዝ', re: /\bBournemouth\b/gi },
   { kind: 'CLUB', en: 'Brentford', ti: 'ብሬንትፎርድ', re: /\bBrentford\b/gi },
-  { kind: 'CLUB', en: 'Newcastle', ti: 'ኒውካስል ዩናይትድ', re: /\bNewcastle\b/gi },
+  { kind: 'CLUB', en: 'Newcastle', ti: 'ኒውካስል', re: /\bNewcastle\b/gi },
   { kind: 'CLUB', en: 'Juventus', ti: 'ጁቬንቱስ', re: /\bJuventus\b/gi },
   { kind: 'CLUB', en: 'Brighton', ti: 'ብራይተን', re: /\bBrighton\b/gi },
   { kind: 'CLUB', en: 'Chelsea', ti: 'ቸልሲ', re: /\bChelsea\b/gi },
@@ -2471,7 +2611,7 @@ const SHIELD_ENTITY_CATALOG = Object.freeze([
   { kind: 'CLUB', en: 'Fulham', ti: 'ፉልሃም', re: /\bFulham\b/gi },
   { kind: 'CLUB', en: 'Napoli', ti: 'ናፖሊ', re: /\bNapoli\b/gi },
   { kind: 'CLUB', en: 'Wolves', ti: 'ዎልቭስ', re: /\bWolves\b/gi },
-  { kind: 'CLUB', en: 'PSG', ti: 'ፓሪስ ሳን ዠርመን', re: /\bPSG\b/g },
+  { kind: 'CLUB', en: 'PSG', ti: 'ፓሪስ ሳን-ዠርመን', re: /\bPSG\b/g },
 ]);
 
 /**
@@ -2634,8 +2774,9 @@ function sanitizeTigrignaOutput(tiText) {
     ''
   );
 
-  // Strip redundant `ከፕ` immediately following `ዋንጫ` (`ዋንጫ ከፕ` -> `ዋንጫ`)
-  s = s.replace(/ዋንጫ\s+ከፕ/g, 'ዋንጫ');
+  // Stage-1 deterministic foreign-script stripping & canonical entity normalization ($0 GPU)
+  s = stripForeignScriptGarble(s).text;
+  s = normalizeTigrignaCanonical(s).text;
 
   return s.replace(/\s+/g, ' ').replace(/\s+([።፣፤.,!?;:])/g, '$1').trim();
 }
@@ -2653,13 +2794,74 @@ function ensureGeezSentenceEnd(tiSentence) {
 }
 
 /**
+ * Stage-2 Hard Verifier: checks digits/scores, Amharic-only markers, Tigrayan `እንት-` prefix leaks,
+ * unmentioned CPT priors (`ኤርትራ`, `ቢንያም`, `ኤሪቴል`, `MTN`), repetition loops, and (for matches)
+ * phantom stadiums / swapped clubs / unmentioned persons.
+ */
+function verifyTigrignaHardRules(srcText, tiCandidate, { isMatch = false, isStrictFormula = false } = {}) {
+  const reasons = [];
+  let severity = 0;
+
+  if (!tiCandidate || !hasSufficientGeez(tiCandidate)) {
+    reasons.push('insufficient_geez');
+    severity += 10;
+  }
+  if (isStrictFormula && /__\s*(?:CLUB|COMP)_\d+\s*__/i.test(String(tiCandidate || ''))) {
+    reasons.push('unrestored_placeholder');
+    severity += 10;
+  }
+  const lp = checkRepetitionLoop(tiCandidate);
+  if (lp.looped) {
+    reasons.push(`repetition_loop(${lp.sample.slice(0, 24)})`);
+    severity += 8;
+  }
+  const pr = checkCptPriorLeak(srcText, tiCandidate);
+  if (pr.leaked) {
+    reasons.push(`cpt_prior(${pr.matchedTokens.join(',')})`);
+    severity += 8;
+  }
+  const dp = checkDialectPurity(tiCandidate);
+  if (dp.amharicHits.length > 0) {
+    reasons.push(`amharic_marker(${dp.amharicHits.slice(0, 3).join(',')})`);
+    severity += 6;
+  }
+  if (dp.tigrayanHits.length > 0) {
+    reasons.push(`tigrayan_ent(${dp.tigrayanHits.slice(0, 2).join(',')})`);
+    severity += 6;
+  }
+  const sc = checkScoreGuard(srcText, tiCandidate);
+  if (sc.needsRetry) {
+    reasons.push(`digit_mismatch(missing:${sc.missingNumbers.join(',')}|invented:${sc.inventedNumbers.join(',')})`);
+    severity += 4 * sc.mismatchCount;
+  }
+  if (isMatch || isStrictFormula) {
+    const mh = checkMatchHallucinationGuard(srcText, tiCandidate);
+    if (mh.violated) {
+      reasons.push(`match_hallucination(${mh.reasons.join(',')})`);
+      severity += 7;
+    }
+  }
+
+  return {
+    passed: reasons.length === 0,
+    reasons,
+    severity,
+    looped: lp.looped,
+    cptLeaked: pr.leaked,
+    matchHallucinated: (isMatch || isStrictFormula) && reasons.some((r) => r.startsWith('match_hallucination')),
+    digitMismatchCount: sc.mismatchCount,
+  };
+}
+
+/**
  * Translates a single cohesive 2-3 sentence football content block (`tiBody` / `tiSummary`)
- * sentence-by-sentence via `full100_sft_v4` — NO separate clickbait headline call.
- * Applies:
- *   - Per-sentence surgical CPT-prior guard (1 targeted retry; drops only that sentence if it
- *     still leaks an unmentioned Eritrea prior while keeping remaining clean sentences).
- *   - Lightweight non-blocking 1-shot retry if scores/digits mismatch.
- *   - Clean Ge'ez sentence-ending punctuation (`።`).
+ * sentence-by-sentence via `full100_sft_v5` (never injecting un-trained `Glossary:` headers).
+ * Runs Two-Stage Critic ("Auto-Repair -> Verify"):
+ *   - Stage 1 (`$0 GPU`, zero extra retries): canonical entity normalizer (`config/entities_ti.json`),
+ *     foreign-script garble stripping, `።` after finite-verb leads, and >60% headline-vs-body overlap trim.
+ *   - Stage 2 (Max 1 retry per sentence): checks digits/scores, Amharic markers, `እንት-` Tigrayan
+ *     prefixes, unmentioned CPT priors (`ኤርትራ`, `ቢንያም`, `ኤሪቴል`, `MTN`), and repetition loops;
+ *     keeps the best candidate and records lightweight telemetry (`modelTag`, `criticRepairs`, `retryCount`).
  */
 async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
   const isMatch = item.type === 'MATCH';
@@ -2671,6 +2873,9 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   const systemPrompt = isMatch || isStrictFormula ? MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT : NEWS_TRANSLATOR_SYSTEM_PROMPT;
 
   let servedModel = modelTag;
+  const criticRepairsSet = new Set();
+  let retryCount = 0;
+
   const callTranslate = async (userContent, maxTokens = 200) => {
     const payload = {
       model: modelTag,
@@ -2685,6 +2890,15 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     const res = await callUpstream({ completionsUrl, apiKey, payload, timeoutMs });
     if (res?.model) servedModel = res.model;
     return String(res?.reply || '').trim();
+  };
+
+  const stage1RepairSentence = (rawTi) => {
+    const pre = stripModelLabelPrefix(String(rawTi || ''));
+    const f1 = stripForeignScriptGarble(pre);
+    f1.repairs.forEach((r) => criticRepairsSet.add(r));
+    const c1 = normalizeTigrignaCanonical(f1.text);
+    c1.repairs.forEach((r) => criticRepairsSet.add(r));
+    return sanitizeTigrignaOutput(c1.text);
   };
 
   // Helper that shields canonical club/competition names when translating dynamic LLM text (`llm_shielded`)
@@ -2705,53 +2919,41 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     return callTranslate(buildPrompt(rawSentence, false), maxTokens);
   };
 
-  const evaluateStrictGate = (srcText, tiCandidate) => {
-    const reasons = [];
-    if (!tiCandidate || !hasSufficientGeez(tiCandidate)) reasons.push('insufficient_geez');
-    if (/__\s*(?:CLUB|COMP)_\d+\s*__/i.test(String(tiCandidate || ''))) reasons.push('unrestored_placeholder');
-    const lp = checkRepetitionLoop(tiCandidate);
-    if (lp.looped) reasons.push(`repetition_loop(${lp.sample.slice(0, 24)})`);
-    const sc = checkScoreGuard(srcText, tiCandidate);
-    if (sc.needsRetry) {
-      reasons.push(`digit_mismatch(missing:${sc.missingNumbers.join(',')}|invented:${sc.inventedNumbers.join(',')})`);
-    }
-    const pr = checkCptPriorLeak(srcText, tiCandidate);
-    if (pr.leaked) reasons.push(`cpt_prior(${pr.matchedTokens.join(',')})`);
-    const mh = checkMatchHallucinationGuard(srcText, tiCandidate);
-    if (mh.violated) reasons.push(`match_hallucination(${mh.reasons.join(',')})`);
-    return { passed: reasons.length === 0, reasons };
-  };
-
   let retryTriggered = false;
   let droppedPriorSentences = 0;
 
-  // Hard-gated sentence-by-sentence translation for numbers-only / dynamic PL/UCL formula stories (`sourceType: 'leon-data'`)
+  // Hard-gated sentence-by-sentence translation for numbers-only / dynamic formula stories (`sourceType: 'leon-data'`)
   if (isStrictFormula) {
     const useShield = item.nlgMode === 'llm_shielded';
     const rawLead = String(item.inlineLead || item.enTitle || '').replace(/[.:\s]+$/, '').trim();
     let cleanTiLead = '';
-    let cleanEnLead = rawLead;
+    const cleanEnLead = rawLead;
 
     if (rawLead) {
       const punctuatedLead = /[.!?]$/.test(rawLead) ? rawLead : `${rawLead}.`;
-      let tiLead = await translateWithOptionalShield(
-        punctuatedLead,
-        (txt, shielded) =>
-          `Translate this football data lead accurately into Eritrean Tigrigna. Keep EVERY club name, player name, and number exact.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} NEVER invent stadiums or unmentioned facts:\n\n${txt}`,
-        140,
-        useShield
-      );
-      let leadGate = evaluateStrictGate(punctuatedLead, tiLead);
-      if (!leadGate.passed) {
-        retryTriggered = true;
-        tiLead = await translateWithOptionalShield(
+      let tiLead = stage1RepairSentence(
+        await translateWithOptionalShield(
           punctuatedLead,
           (txt, shielded) =>
-            `Translate ONLY the exact clubs, players, scores, percentages, and numbers in this English lead literally into Eritrean Tigrigna.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} Keep EVERY number identical, NEVER invent stadium names, NEVER repeat clauses, NEVER mention Eritrea/Asmara/Biniam unless stated, and NEVER substitute clubs. Output only Ge'ez Tigrigna:\n\n${txt}`,
+            `Translate this football data lead accurately into Eritrean Tigrigna. Keep EVERY club name, player name, and number exact.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} NEVER invent stadiums or unmentioned facts:\n\n${txt}`,
           140,
           useShield
+        )
+      );
+      let leadGate = verifyTigrignaHardRules(punctuatedLead, tiLead, { isMatch: true, isStrictFormula: true });
+      if (!leadGate.passed) {
+        retryTriggered = true;
+        retryCount++;
+        tiLead = stage1RepairSentence(
+          await translateWithOptionalShield(
+            punctuatedLead,
+            (txt, shielded) =>
+              `Translate ONLY the exact clubs, players, scores, percentages, and numbers in this English lead literally into pure Eritrean Tigrigna.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} Keep EVERY number identical, use zero Amharic or Tigrayan prefixes, NEVER invent stadium names, NEVER repeat clauses, NEVER mention Eritrea/Asmara/Biniam/MTN unless stated, and NEVER substitute clubs. Output only Ge'ez Tigrigna:\n\n${txt}`,
+            140,
+            useShield
+          )
         );
-        leadGate = evaluateStrictGate(punctuatedLead, tiLead);
+        leadGate = verifyTigrignaHardRules(punctuatedLead, tiLead, { isMatch: true, isStrictFormula: true });
         if (!leadGate.passed) {
           return {
             tiBody: '',
@@ -2759,6 +2961,8 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
             enBody: item.enBody || item.enSummary || '',
             enSummary: item.enBody || item.enSummary || '',
             retryTriggered: true,
+            retryCount,
+            criticRepairs: [...criticRepairsSet],
             droppedPriorSentences: 1,
             hardGateFailed: true,
             hardGateReason: `lead:${leadGate.reasons.join(';')}`,
@@ -2766,29 +2970,34 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
           };
         }
       }
-      cleanTiLead = sanitizeTigrignaOutput(tiLead).replace(/[።.:\s]+$/, '').trim();
+      cleanTiLead = tiLead.replace(/[።.:\s]+$/, '').trim();
     }
 
     const strictTiLines = [];
     for (const srcLine of summaryLines) {
-      let tiLine = await translateWithOptionalShield(
-        srcLine,
-        (txt, shielded) =>
-          `Translate this football statistics sentence accurately into Eritrean Tigrigna. Keep EVERY number, score, percentage, and club name exact.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} Do NOT invent stadium names or unstated facts:\n\n${txt}`,
-        200,
-        useShield
-      );
-      let lineGate = evaluateStrictGate(srcLine, tiLine);
-      if (!lineGate.passed) {
-        retryTriggered = true;
-        tiLine = await translateWithOptionalShield(
+      let tiLine = stage1RepairSentence(
+        await translateWithOptionalShield(
           srcLine,
           (txt, shielded) =>
-            `Translate ONLY the exact clubs, players, scores, percentages, and numbers in the English sentence below literally into Eritrean Tigrigna.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} Keep EVERY number identical, NEVER invent stadium names, NEVER repeat clauses, NEVER mention Eritrea/Asmara/Biniam unless stated, and NEVER substitute clubs. Output only the Tigrigna translation:\n\n${txt}`,
+            `Translate this football statistics sentence accurately into Eritrean Tigrigna. Keep EVERY number, score, percentage, and club name exact.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} Do NOT invent stadium names or unstated facts:\n\n${txt}`,
           200,
           useShield
+        )
+      );
+      let lineGate = verifyTigrignaHardRules(srcLine, tiLine, { isMatch: true, isStrictFormula: true });
+      if (!lineGate.passed) {
+        retryTriggered = true;
+        retryCount++;
+        tiLine = stage1RepairSentence(
+          await translateWithOptionalShield(
+            srcLine,
+            (txt, shielded) =>
+              `Translate ONLY the exact clubs, players, scores, percentages, and numbers in the English sentence below literally into pure Eritrean Tigrigna.${shielded ? ' Keep every __CLUB_N__ and __COMP_N__ token unchanged.' : ''} Keep EVERY number identical, use zero Amharic or Tigrayan prefixes, NEVER invent stadium names, NEVER repeat clauses, NEVER mention Eritrea/Asmara/Biniam/MTN unless stated, and NEVER substitute clubs. Output only the Tigrigna translation:\n\n${txt}`,
+            200,
+            useShield
+          )
         );
-        lineGate = evaluateStrictGate(srcLine, tiLine);
+        lineGate = verifyTigrignaHardRules(srcLine, tiLine, { isMatch: true, isStrictFormula: true });
         if (!lineGate.passed) {
           return {
             tiBody: '',
@@ -2796,6 +3005,8 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
             enBody: item.enBody || item.enSummary || '',
             enSummary: item.enBody || item.enSummary || '',
             retryTriggered: true,
+            retryCount,
+            criticRepairs: [...criticRepairsSet],
             droppedPriorSentences: 1,
             hardGateFailed: true,
             hardGateReason: `sentence:${lineGate.reasons.join(';')}`,
@@ -2807,16 +3018,18 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
       if (formatted) strictTiLines.push(formatted);
     }
 
-    const tiLinesText = strictTiLines.join(' ').trim();
+    const assembled = autoRepairTigrignaOutput({ lead: cleanTiLead, body: strictTiLines.join(' ').trim() });
+    assembled.repairs.forEach((r) => criticRepairsSet.add(r));
     const enLinesText = summaryLines.join(' ').trim();
-    const tiBody = cleanTiLead ? `${cleanTiLead}፡ ${tiLinesText}` : tiLinesText;
     const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
     return {
-      tiBody,
-      tiSummary: tiBody,
+      tiBody: assembled.text,
+      tiSummary: assembled.text,
       enBody,
       enSummary: enBody,
       retryTriggered,
+      retryCount,
+      criticRepairs: [...criticRepairsSet],
       droppedPriorSentences: 0,
       hardGateFailed: false,
       hardGateReason: null,
@@ -2831,86 +3044,31 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     const lineInstruction = isMatch
       ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
       : `Translate this football news sentence accurately into natural Eritrean Tigrigna:\n\n${srcLine}`;
-    let best = await callTranslate(lineInstruction, 200);
+    // Stage 1: Auto-Repair initial candidate ($0 GPU)
+    let best = stage1RepairSentence(await callTranslate(lineInstruction, 200));
+    let v1 = verifyTigrignaHardRules(srcLine, best, { isMatch, isStrictFormula: false });
 
-    // 1. Surgical per-sentence CPT-prior guard (1 retry, then drop ONLY that sentence if still leaked)
-    const prior1 = checkCptPriorLeak(srcLine, best);
-    if (prior1.leaked) {
+    // Stage 2: Max 1 retry per sentence ONLY if a hard verify rule fires
+    if (!v1.passed) {
       retryTriggered = true;
-      const rPrior = await callTranslate(
-        `Translate ONLY the exact facts in the English sentence below literally into Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${srcLine}`,
-        200
-      );
-      const prior2 = checkCptPriorLeak(srcLine, rPrior);
-      if (rPrior && hasSufficientGeez(rPrior) && !prior2.leaked) {
-        best = rPrior;
-      } else {
+      retryCount++;
+      const retryPrompt = v1.cptLeaked
+        ? `Translate ONLY the exact facts in the English sentence below literally into pure Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, MTN, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${srcLine}`
+        : v1.looped
+          ? `Translate this football news sentence concisely once into natural Eritrean Tigrigna without repeating any phrase:\n\n${srcLine}`
+          : `Translate this football sentence accurately into pure Eritrean Tigrigna, keeping every score and number exact. Use zero Amharic words or Tigrayan 'እንት-' prefixes, NEVER invent stadium names or unstated facts, and NEVER repeat phrases:\n\n${srcLine}`;
+      const cand2 = stage1RepairSentence(await callTranslate(retryPrompt, 200));
+      const v2 = verifyTigrignaHardRules(srcLine, cand2, { isMatch, isStrictFormula: false });
+
+      if (v2.passed || (cand2 && hasSufficientGeez(cand2) && v2.severity < v1.severity)) {
+        best = cand2;
+        v1 = v2;
+      }
+
+      // Drop individual sentence ONLY if severe corruption persists (CPT prior leak, repetition loop, or match hallucination)
+      if (v1.cptLeaked || v1.looped || v1.matchHallucinated) {
         droppedPriorSentences++;
         continue;
-      }
-    }
-
-    // 1b. MATCH phantom-venue & club-swap guard (retry once strictly, then drop corrupted sentence)
-    if (isMatch) {
-      const mh1 = checkMatchHallucinationGuard(srcLine, best);
-      if (mh1.violated) {
-        retryTriggered = true;
-        const rMatch = await callTranslate(
-          `Translate ONLY the exact clubs, scores, and table numbers in the English sentence below literally into Eritrean Tigrigna. NEVER invent stadium names and NEVER substitute different clubs. Output only the Tigrigna translation:\n\n${srcLine}`,
-          200
-        );
-        if (
-          rMatch &&
-          hasSufficientGeez(rMatch) &&
-          !checkCptPriorLeak(srcLine, rMatch).leaked &&
-          !checkMatchHallucinationGuard(srcLine, rMatch).violated
-        ) {
-          best = rMatch;
-        } else {
-          droppedPriorSentences++;
-          continue;
-        }
-      }
-    }
-
-    // 1c. Global consecutive repetition-loop guard on ALL items (1 retry, drop sentence if loop persists)
-    const lp1 = checkRepetitionLoop(best);
-    if (lp1.looped) {
-      retryTriggered = true;
-      const rLoop = await callTranslate(
-        `Translate this football news sentence concisely once into natural Eritrean Tigrigna without repeating any phrase:\n\n${srcLine}`,
-        200
-      );
-      if (
-        rLoop &&
-        hasSufficientGeez(rLoop) &&
-        !checkRepetitionLoop(rLoop).looped &&
-        !checkCptPriorLeak(srcLine, rLoop).leaked
-      ) {
-        best = rLoop;
-      } else {
-        droppedPriorSentences++;
-        continue;
-      }
-    }
-
-    // 2. Non-blocking 1-shot score/digit guard (never accept a retry that introduces a CPT prior, loop, or venue/club swap)
-    const g1 = checkScoreGuard(srcLine, best);
-    if (g1.needsRetry) {
-      retryTriggered = true;
-      const rTi = await callTranslate(
-        `Translate this football sentence accurately into Tigrigna, keeping every score and number exact and inventing nothing:\n\n${srcLine}`,
-        200
-      );
-      if (
-        rTi &&
-        hasSufficientGeez(rTi) &&
-        !checkRepetitionLoop(rTi).looped &&
-        !checkCptPriorLeak(srcLine, rTi).leaked &&
-        (!isMatch || !checkMatchHallucinationGuard(srcLine, rTi).violated) &&
-        checkScoreGuard(srcLine, rTi).mismatchCount < g1.mismatchCount
-      ) {
-        best = rTi;
       }
     }
 
@@ -2930,57 +3088,45 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   const rawInlineLead = !isMatch ? normalizeLeadCasing(String(item.inlineLead || '').trim()) : '';
   if (rawInlineLead && tiLinesText) {
     const punctuatedLead = /[.!?]$/.test(rawInlineLead) ? rawInlineLead : `${rawInlineLead}.`;
-    let tiLead = await callTranslate(
-      `Translate this short football news lead accurately into natural Eritrean Tigrigna. Output only Ge'ez script:\n\n${punctuatedLead}`,
-      140
+    let tiLead = stage1RepairSentence(
+      await callTranslate(
+        `Translate this short football news lead accurately into natural Eritrean Tigrigna. Output only Ge'ez script:\n\n${punctuatedLead}`,
+        140
+      )
     );
-    if (!hasSufficientGeez(tiLead)) {
-      retryTriggered = true;
-      const retryGeezLead = await callTranslate(
-        `Translate this English football news lead into Tigrigna only. Output strictly in Ge'ez script:\n\n${punctuatedLead}`,
-        140
-      );
-      if (hasSufficientGeez(retryGeezLead)) tiLead = retryGeezLead;
-    }
+    let lv1 = verifyTigrignaHardRules(punctuatedLead, tiLead, { isMatch: false, isStrictFormula: false });
 
-    const leadPrior1 = checkCptPriorLeak(punctuatedLead, tiLead);
-    if (leadPrior1.leaked) {
+    // Max 1 retry on lead
+    if (!lv1.passed) {
       retryTriggered = true;
-      const rLeadPrior = await callTranslate(
-        `Translate ONLY the exact facts in the English lead below literally into Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${punctuatedLead}`,
-        140
+      retryCount++;
+      const retryLead = stage1RepairSentence(
+        await callTranslate(
+          `Translate ONLY the exact facts and numbers in this English football lead literally into pure Eritrean Tigrigna (Ge'ez script only, zero Amharic or Tigrayan prefixes, do NOT mention Eritrea/Asmara/Biniam/MTN unless stated):\n\n${punctuatedLead}`,
+          140
+        )
       );
-      if (rLeadPrior && hasSufficientGeez(rLeadPrior) && !checkCptPriorLeak(punctuatedLead, rLeadPrior).leaked) {
-        tiLead = rLeadPrior;
-      } else {
+      const lv2 = verifyTigrignaHardRules(punctuatedLead, retryLead, { isMatch: false, isStrictFormula: false });
+      if (lv2.passed || (retryLead && hasSufficientGeez(retryLead) && lv2.severity < lv1.severity)) {
+        tiLead = retryLead;
+        lv1 = lv2;
+      }
+      if (lv1.cptLeaked || lv1.looped || !hasSufficientGeez(tiLead)) {
         tiLead = '';
-        droppedPriorSentences++;
+        if (lv1.cptLeaked || lv1.looped) droppedPriorSentences++;
       }
     }
 
     if (tiLead && hasSufficientGeez(tiLead)) {
-      const leadScore = checkScoreGuard(punctuatedLead, tiLead);
-      if (leadScore.needsRetry) {
-        retryTriggered = true;
-        const rLeadScore = await callTranslate(
-          `Translate this football lead accurately into Tigrigna, keeping every score and number exact and inventing nothing:\n\n${punctuatedLead}`,
-          140
-        );
-        if (
-          rLeadScore &&
-          hasSufficientGeez(rLeadScore) &&
-          !checkCptPriorLeak(punctuatedLead, rLeadScore).leaked &&
-          checkScoreGuard(punctuatedLead, rLeadScore).mismatchCount < leadScore.mismatchCount
-        ) {
-          tiLead = rLeadScore;
-        }
-      }
-      cleanTiLead = sanitizeTigrignaOutput(tiLead).replace(/[።.:\s]+$/, '').trim();
+      cleanTiLead = tiLead.replace(/[።፡.:\s]+$/, '').trim();
       cleanEnLead = normalizeLeadCasing(rawInlineLead).replace(/[.:\s]+$/, '').trim();
     }
   }
 
-  const tiBody = cleanTiLead ? `${cleanTiLead}፡ ${tiLinesText}` : tiLinesText;
+  // Final Stage-1 assembly pass: punctuation polish (`።` after finite-verb leads) + >60% headline-vs-body overlap trim
+  const assembled = autoRepairTigrignaOutput({ lead: cleanTiLead, body: tiLinesText });
+  assembled.repairs.forEach((r) => criticRepairsSet.add(r));
+  const tiBody = assembled.text;
   const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
 
   return {
@@ -2989,6 +3135,8 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     enBody,
     enSummary: enBody,
     retryTriggered,
+    retryCount,
+    criticRepairs: [...criticRepairsSet],
     droppedPriorSentences,
     modelTag: servedModel,
   };
@@ -3181,7 +3329,15 @@ async function runSportsFeedSync({
     }
   }
 
-  const candidates = selectWireCandidates([...byId.values()]);
+  // Pre-LLM 6-hour entity-signature & headline dedup against recent Firestore articles
+  const recentFirestoreItems = !skipRss
+    ? await fetchRecentArticlesForDedup(db, { now, windowHours: DEDUP_WINDOW_HOURS, TimestampClass })
+    : [];
+  const candidates = selectWireCandidates([...byId.values()], {
+    existingRecentItems: recentFirestoreItems,
+    dedupWindowHours: DEDUP_WINDOW_HOURS,
+    dedupJaccardThreshold: DEDUP_JACCARD_THRESHOLD,
+  });
   const colRef = db.collection('apps').doc('sports').collection('articles');
   const toProcess = [];
 
@@ -3243,6 +3399,8 @@ async function runSportsFeedSync({
           tiSummary: item.tiBody,
           translationStatus: 'done',
           modelTag: 'leon_nlg_v1',
+          criticRepairs: [],
+          retryCount: 0,
         },
         { merge: true }
       );
@@ -3293,6 +3451,8 @@ async function runSportsFeedSync({
             enSummary: tr.enSummary,
             translationStatus: 'done',
             modelTag: tr.modelTag,
+            criticRepairs: Array.isArray(tr.criticRepairs) ? tr.criticRepairs : [],
+            retryCount: Number(tr.retryCount) || 0,
           },
           { merge: true }
         );
@@ -3418,6 +3578,8 @@ function serializeArticleDoc(id, data) {
     ...(data.matchStats ? { matchStats: data.matchStats } : {}),
     translationStatus: data.translationStatus || 'pending',
     modelTag: data.modelTag || '',
+    criticRepairs: Array.isArray(data.criticRepairs) ? data.criticRepairs : [],
+    retryCount: Number(data.retryCount) || 0,
   };
 }
 
@@ -3488,6 +3650,25 @@ module.exports = {
   checkScoreGuard,
   checkCptPriorLeak,
   checkRepetitionLoop,
+  checkDialectPurity,
+  verifyTigrignaHardRules,
+  normalizeTigrignaMatchScores,
+  normalizeTigrignaCanonical,
+  stripForeignScriptGarble,
+  isFiniteVerbLeadTi,
+  repairHeadlineBodyOverlap,
+  autoRepairTigrignaOutput,
+  extractEntitySignature,
+  hasMatchingEntityPair,
+  getOutletPriority,
+  isStoryDuplicateWithinWindow,
+  dedupeNewsItemsWithinWindow,
+  fetchRecentArticlesForDedup,
+  AMHARIC_ONLY_MARKERS,
+  TIGRAYAN_ENT_PREFIX_RE,
+  ENTITIES_TI,
+  DEDUP_WINDOW_HOURS,
+  DEDUP_JACCARD_THRESHOLD,
   shieldEntitiesForTranslation,
   restoreShieldedEntities,
   checkMatchHallucinationGuard,

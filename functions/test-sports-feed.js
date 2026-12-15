@@ -55,6 +55,19 @@ const {
   checkScoreGuard,
   checkCptPriorLeak,
   checkRepetitionLoop,
+  checkDialectPurity,
+  verifyTigrignaHardRules,
+  normalizeTigrignaMatchScores,
+  normalizeTigrignaCanonical,
+  stripForeignScriptGarble,
+  isFiniteVerbLeadTi,
+  repairHeadlineBodyOverlap,
+  autoRepairTigrignaOutput,
+  extractEntitySignature,
+  hasMatchingEntityPair,
+  getOutletPriority,
+  dedupeNewsItemsWithinWindow,
+  ENTITIES_TI,
   shieldEntitiesForTranslation,
   restoreShieldedEntities,
   checkMatchHallucinationGuard,
@@ -347,7 +360,7 @@ async function main() {
   // 4c. Per-sentence CPT-prior guard: targeted retry + single-sentence drop preserving clean USMNT/Jamaica sentences
   assert.equal(checkCptPriorLeak('The United States beat Jamaica 4-0.', 'ሃገራዊት ጋንታ ኤርትራ ኣብ መጻረዪ ዋንጫ ዓለም ተዓዊታ።').leaked, true);
   assert.equal(checkCptPriorLeak('Eritrea beat Sudan 2-0 in Asmara.', 'ሃገራዊት ጋንታ ኤርትራ ኣብ ኣስመራ ንሱዳን 2-0 ስዒራታ።').leaked, false);
-  assert.equal(ensureGeezSentenceEnd('ኣመሪካ ንጃማይካ 4-0 ስዒራታ.'), 'ኣመሪካ ንጃማይካ 4-0 ስዒራታ።');
+  assert.equal(ensureGeezSentenceEnd('ኣመሪካ ንጃማይካ 4-0 ስዒራታ.'), 'ኣመሪካ ንጃማይካ 4ብ0 ስዒራታ።');
 
   let s1Attempts = 0;
   const usmntRes = await translateWireItem(
@@ -388,7 +401,7 @@ async function main() {
   assert.equal(usmntRes.retryTriggered, true);
   assert.equal(usmntRes.droppedPriorSentences, 1, 'Expected only the persistently corrupted sentence 2 to be dropped');
   assert.equal(usmntRes.tiBody.includes('ኤርትራ'), false, 'Published brief must contain zero leaked Eritrea tokens');
-  assert.ok(usmntRes.tiBody.includes('4-0 ስዒራታ።'), 'Sentence 1 should be retained with proper Ge-ez punctuation');
+  assert.ok(usmntRes.tiBody.includes('4ብ0 ስዒራታ።'), 'Sentence 1 should be retained with Haddas Ertra score format and Ge-ez punctuation');
   assert.ok(usmntRes.tiBody.includes('ሜክሲኮ ክጻወቱ እዮም።'), 'Sentence 3 should be preserved with proper Ge-ez punctuation');
   assert.equal(usmntRes.enBody.includes('Two goals in each half'), false, 'EN body should stay aligned with kept sentences');
 
@@ -429,8 +442,8 @@ async function main() {
   });
   assert.equal(
     leadTranslated.tiBody,
-    'ኣርሰናል ጋብሪኤል ጀሱስ ክወጽእ ፍቓደኛ እያ፡ እቲ ኣጥቃዓይ ኣብ ጥሪ ክወጽእ ብሰፊሑ ይጽበ ኣሎ።',
-    'Dependent standfirst must stitch inline lead with Ge-ez colon (፡ )'
+    'ኣርሰናል ጋብሪኤል ጀሱስ ክወጽእ ፍቓደኛ እያ። እቲ ኣጥቃዓይ ኣብ ጥሪ ክወጽእ ብሰፊሑ ይጽበ ኣሎ።',
+    'Finite-verb inline lead must end with Ge-ez full stop (። ) per Golden House Style'
   );
   assert.equal(
     leadTranslated.enBody,
@@ -576,7 +589,7 @@ async function main() {
   assert.equal(
     checkMatchHallucinationGuard(
       'Arsenal defeated Chelsea 2-1 in Premier League.',
-      'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራታ።'
+      'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2ብ1 ስዒራታ።'
     ).violated,
     false,
     'Valid clubs present in source must pass cleanly'
@@ -1062,8 +1075,8 @@ async function main() {
   // First 3 picks should rotate across all 3 distinct sources (MAIL, BBC, 101G) before MAIL repeats
   assert.deepEqual(
     rrOut.slice(0, 3).map((x) => x.tag),
-    ['MAIL', 'BBC', '101G'],
-    'Round-robin must give every active Feedly outlet a slot before repeating a source'
+    ['BBC', 'MAIL', '101G'],
+    'Round-robin must prioritize major outlets (BBC) and give every active Feedly outlet a slot before repeating'
   );
 
   assert.equal(checkScoreGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።').needsRetry, false);
@@ -1547,9 +1560,19 @@ async function main() {
   assert.equal(formatFullPlayerName('Jan Paul', 'van Hecke', 'Van Hecke'), 'Jan Paul van Hecke');
   assert.equal(formatFullPlayerName('João Pedro', 'Junqueira de Jesus', 'João Pedro'), 'João Pedro');
   const boxTi = allDeterministic.find((s) => s.formula === 'ESPN_BOX_SCORE').tiBody;
-  assert.ok(boxTi.includes('ኩዕሶ') && boxTi.includes('ፍተነታት') && boxTi.includes('ናብ ሸቶ') && boxTi.includes('ኣብ ዝተኻየደ ጸወታ'));
+  assert.ok(boxTi.includes('ዋንነት ኩዕሶ') && boxTi.includes('ፈተነታት') && !boxTi.includes('ፍተነታት') && boxTi.includes('ናብ ሸቶ') && boxTi.includes('ኣብ ዝተኻየደ እዚ ጸወታ') && /\dብ\d/.test(boxTi));
   const xgTi = allDeterministic.find((s) => s.formula === 'UNDERSTAT_XG_GAP').tiBody;
-  assert.ok(xgTi.includes('ዝተገመተ ሸቶ') && xgTi.includes('ዝተገመተ ነጥቢ') && !xgTi.includes('ዝተጸበየ'));
+  assert.ok(
+    xgTi.includes('ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ') &&
+      xgTi.includes('ብመሰረት ዝፈጠረቶ ዕድላት') &&
+      xgTi.includes('ኣብ መስመር መጥቃዕቲ ድማ') &&
+      xgTi.includes('ከተመዝግቦ ዝግብኣ') &&
+      (xgTi.includes('ትሒታ ትርከብ') || xgTi.includes('በሊጻ ትርከብ')) &&
+      !xgTi.includes('ዝተገመተ ነጥ') &&
+      !xgTi.includes('ዝተገመተ ሸቶ') &&
+      !xgTi.includes('ሰደቓ ትጽቢት') &&
+      !xgTi.includes('ዝተጸበየ')
+  );
   const projTitleTi = projStories[0].tiBody;
   assert.ok(
     projTitleTi.includes('ኣብ ላዕለዎት 4 ናይ ምውዳእ') &&
@@ -1561,7 +1584,9 @@ async function main() {
   const fplScorersTi = allDeterministic.find((s) => s.formula === 'FPL_SCORERS_RACE').tiBody;
   assert.ok(fplScorersTi.includes('ተጻዋታይ ') && fplScorersTi.includes('ፕሪምየር ሊግ') && !fplScorersTi.includes('ንሊግ ይመርሕ ኣሎ'));
   const tableRaceTi = allDeterministic.find((s) => s.formula === 'TABLE_RACE').tiBody;
+  assert.ok(/ን[\u1200-\u135A\s-]+ቀዲማ/.test(tableRaceTi) && !tableRaceTi.includes('ቅድሚ '), 'TABLE_RACE lead must use object prefix ን- + ቀዲማ');
   assert.ok(!tableRaceTi.includes('ስዕረት ኣመዝጊባ'), 'TABLE_RACE home record must use ኣለዋ');
+  assert.equal(/ኣብ ሜዳኣ\s+ኣርሰናል/.test(tableRaceTi), false, 'Home unbeaten clause must put club name before ኣብ ሜዳኣ');
   assert.equal(transliterateNameToTi('Anastasios Douvikas'), 'ኣናስታስዮስ ዱቪካስ');
   assert.equal(renderDeterministicTigrigna(null), null);
 
@@ -1743,11 +1768,12 @@ async function main() {
   assert.ok(big5Built.some((s) => s.tag === 'STAT·BL1'), 'Must build Bundesliga LEAGUE_SCORERS_RACE [STAT·BL1]');
   assert.ok(big5Built.some((s) => s.tag === 'MATCH·LIGA'), 'Must build La Liga LEAGUE_BIG_PREVIEW [MATCH·LIGA]');
   const ligaTableTi = big5Built.find((s) => s.tag === 'TABLE·LIGA').tiBody;
-  assert.ok(ligaTableTi.includes('ናይ ዘይተሳዓርነት'), 'Unbeaten home leader must use ናይ ዘይተሳዓርነት');
+  assert.ok(ligaTableTi.includes('ቀዲማ') && !ligaTableTi.includes('ቅድሚ '), 'TABLE·LIGA lead must use ቀዲማ');
+  assert.ok(ligaTableTi.includes('ባርሴሎና ኣብ ሜዳኣ ናይ ዘይተሳዓርነት'), 'Unbeaten home leader must put club before ኣብ ሜዳኣ ናይ ዘይተሳዓርነት');
   const seraBoxTi = big5Built.find((s) => s.tag === 'MATCH·SERA').tiBody;
-  assert.ok(seraBoxTi.includes('ላዝዮ') && !seraBoxTi.includes('ላጽዮ'), 'Serie A card must use ላዝዮ');
+  assert.ok(seraBoxTi.includes('ላዝዮ') && !seraBoxTi.includes('ላጽዮ') && seraBoxTi.includes('ፈተነታት') && !seraBoxTi.includes('ፍተነታት'), 'Serie A card must use ላዝዮ and ፈተነታት');
   const ligaPrevTi = big5Built.find((s) => s.tag === 'MATCH·LIGA').tiBody;
-  assert.ok(ligaPrevTi.includes('ሪያል በቲስ') && !ligaPrevTi.includes('ሪል በቲስ'), 'La Liga preview must use ሪያል በቲስ');
+  assert.ok(ligaPrevTi.includes('ሪያል በቲስ') && !ligaPrevTi.includes('ሪል በቲስ') && ligaPrevTi.includes('ኣብ ዝካየድ እዚ ጸወታ'), 'La Liga preview must use ሪያል በቲስ and ኣብ ዝካየድ እዚ ጸወታ');
   for (const st of big5Built) {
     assert.equal(st.nlgMode, 'deterministic_template');
     assert.equal(/[A-Za-z]/.test(st.tiBody), false, `Zero Latin leak in ${st.tag}: ${st.tiBody}`);
@@ -1863,7 +1889,199 @@ async function main() {
   assert.equal(rssHitInFast, false, 'skipRss: true must NOT fetch RSS feeds');
   assert.equal(gpuHitInFast, false, 'skipRss: true with empty LLM env must NEVER wake Modal GPU');
 
-  console.log('ALL LEON FOOTBALL Track A, Big-5, Hybrid NLG, Pacing & RSS Quality unit checks PASSED (12/12).');
+  // 13. v5 Upgrade: Single-Source entities_ti.json, Two-Stage Critic, 6-Hour Entity Dedup, Upfront Bylines & Inverted Pyramid
+  // 13a. Single-source entities_ti.json & Post-Generation Canonical Normalizer ($0 GPU)
+  assert.equal(ENTITIES_TI.clubs['real betis'], 'ሪያል በቲስ');
+  assert.equal(ENTITIES_TI.clubs['borussia dortmund'], 'ቦሩሽያ ዶርትሙንድ');
+  assert.equal(ENTITIES_TI.clubs['rb leipzig'], 'ኣርቢ ሊፕዚግ');
+  assert.equal(ENTITIES_TI.clubs['bayer leverkusen'], 'ባየር ለቨርኩሰን');
+  assert.equal(ENTITIES_TI.clubs['psg'], 'ፓሪስ ሳን-ዠርመን');
+  assert.equal(ENTITIES_TI.competitions['Serie A'], 'ሰሪ ኣ');
+  const normSample = normalizeTigrignaCanonical(
+    'ኤፍሲ ባርሳ ኣብ ዋንጫ ኤፍኤ ከፕ ምስ ላዚዮን ሪል በቲስን ኣብ መወሰም 12 ፍተነታት ገይራ ብ2-1 ተዓዊታ፣ ሮቤርቶ ዲ ዘርቢ ድማ ሓቢሩ። ቀጺሉ ይቕረብ'
+  );
+  assert.ok(normSample.text.includes('ባርሴሎና') && !normSample.text.includes('ኤፍሲ ባር'));
+  assert.ok(normSample.text.includes('ዋንጫ ኤፍኤ ካፕ') && !normSample.text.includes('ከፕ'));
+  assert.ok(normSample.text.includes('2ብ1') && !normSample.text.includes('2-1') && !normSample.text.includes('ብ2ብ1'));
+  assert.ok(normSample.text.includes('ፈተነታት') && !normSample.text.includes('ፍተነታት'));
+  assert.ok(normSample.text.includes('ላዝዮ') && !normSample.text.includes('ላዚዮ'));
+  assert.ok(normSample.text.includes('ሪያል በቲስ') && !normSample.text.includes('ሪል በቲስ'));
+  assert.ok(normSample.text.includes('መወዳእታ') && !normSample.text.includes('መወሰም'));
+  assert.ok(normSample.text.includes('ሮቤርቶ ደ ዘርቢ') && !normSample.text.includes('ዲ ዘርቢ'));
+  assert.equal(normSample.text.includes('ቀጺሉ ይቕረብ'), false);
+  // Rule 3: Haddas Ertra score normalizer preserves seasons (2025-26), dates (2026-12-15), formations (4-3-3), minute ranges (0-15 / 46-60), durations, and bidirectional digit parity
+  assert.equal(
+    normalizeTigrignaMatchScores('ኣብ ዓመተ-ስፖርት 2025-26 ብ2026-12-15 ብ4-3-3 ኣሰላልፋ ኣብ ደቓይቕ 0-15 ን3-4 ሰሙን ዝተጐድአ ተጻዋታይ 2-1 ተዓዊቱ።').text,
+    'ኣብ ዓመተ-ስፖርት 2025-26 ብ2026-12-15 ብ4-3-3 ኣሰላልፋ ኣብ ደቓይቕ 0-15 ን3-4 ሰሙን ዝተጐድአ ተጻዋታይ 2ብ1 ተዓዊቱ።'
+  );
+  assert.equal(checkScoreGuard('Arsenal beat Chelsea 2-1 in London.', 'ኣርሰናል ንቸልሲ 2ብ1 ስዒራታ።').needsRetry, false);
+  // Rule 10: Preserve `ካፕ` after `ዋንጫ ኤፍኤ` while still cleaning `ከፕ`
+  assert.equal(
+    normalizeTigrignaCanonical('ኣርሰናል ኣብ ዋንጫ ኤፍኤ ካፕ 2-1 ተዓዊታ።').text,
+    'ኣርሰናል ኣብ ዋንጫ ኤፍኤ ካፕ 2ብ1 ተዓዊታ።',
+    'Must preserve ዋንጫ ኤፍኤ ካፕ intact and normalize 2-1 -> 2ብ1'
+  );
+  assert.equal(
+    sanitizeTigrignaOutput('ኣርሰናል ኣብ ዋንጫ ኤፍኤ ካፕ 2-1 ተዓዊታ።'),
+    'ኣርሰናል ኣብ ዋንጫ ኤፍኤ ካፕ 2ብ1 ተዓዊታ።',
+    'sanitizeTigrignaOutput must preserve ዋንጫ ኤፍኤ ካፕ intact'
+  );
+  assert.equal(ENTITIES_TI.competitions['FA Cup'], 'ዋንጫ ኤፍኤ ካፕ');
+  assert.ok(normSample.repairs.includes('entity_variant_normalized'));
+  assert.ok(normSample.repairs.includes('fc_prefix_stripped'));
+  assert.ok(normSample.repairs.includes('cup_suffix_cleaned'));
+  assert.ok(normSample.repairs.includes('teaser_tail_stripped'));
+
+  // 13b. Stage-1 Auto-Repair: foreign-script garble stripping, finite-verb lead `።`, >60% headline-vs-body overlap trim
+  const garbleCleaned = stripForeignScriptGarble('ዊሊ 존ስተን ኣብ ጸወታ بفاتحق 2-2 ማዕripa።');
+  assert.equal(/[\uAC00-\uD7AF\u0600-\u06FF]/.test(garbleCleaned.text), false);
+  assert.equal(garbleCleaned.text.includes('ripa'), false);
+  assert.ok(garbleCleaned.repairs.includes('foreign_script_stripped'));
+  assert.equal(isFiniteVerbLeadTi('ኣርሰናል ንቸልሲ 2-1 ስዒራ'), true);
+  assert.equal(isFiniteVerbLeadTi('ሓበሬታ ድሉውነት ኣርሰናል'), false);
+
+  const overlapRepaired = autoRepairTigrignaOutput({
+    lead: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራ',
+    body: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራ። ቡካዮ ሳካ ኣብ 34 ደቒቕ ቀዳመይቲ ሸቶ ኣመዝጊቡ።',
+  });
+  assert.ok(overlapRepaired.repairs.includes('headline_overlap_trimmed'));
+  assert.ok(overlapRepaired.repairs.includes('finite_verb_lead_period'));
+  assert.equal(
+    overlapRepaired.text,
+    'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2ብ1 ስዒራ። ቡካዮ ሳካ ኣብ 34 ደቒቕ ቀዳመይቲ ሸቶ ኣመዝጊቡ።'
+  );
+
+  // 13c. Stage-2 Hard Verify: Amharic markers, Tigrayan `እንት-` prefix, `MTN` CPT prior, max 1 retry, no Glossary prompt, telemetry
+  assert.equal(checkDialectPurity('ኣርሰናል ንቸልሲ ስዒራ።').clean, true);
+  assert.ok(checkDialectPurity('ኣርሰናል ንቸልሲ አሸንፏል ነው።').amharicHits.length >= 1);
+  assert.ok(checkDialectPurity('ሳካ ኣብ ሜዳ እንትጻወት ሸቶ ኣመዝጊቡ።').tigrayanHits.length === 1);
+  assert.equal(checkCptPriorLeak('Arsenal beat Chelsea 2-1.', 'ጋንታ MTN ኣብ ፕሪምየር ሊግ ተዓዊታ።').leaked, true);
+  assert.equal(verifyTigrignaHardRules('Arsenal beat Chelsea 2-1.', 'ኣርሰናል ንቸልሲ 2-1 አሸንፏል።').passed, false);
+
+  let v5Calls = 0;
+  let sawGlossaryHeader = false;
+  const criticRes = await translateWireItem(
+    {
+      type: 'NEWS',
+      enTitle: 'Barcelona boss praises Lazio',
+      inlineLead: 'Barcelona boss praises Lazio',
+      summaryLines: ['Barcelona beat Lazio 2-0 in a friendly match.'],
+    },
+    {
+      completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+      apiKey: 'tok',
+      modelTag: 'full100_sft_v5',
+      timeoutMs: 10000,
+      callUpstream: async ({ payload }) => {
+        const allText = payload.messages.map((m) => m.content).join('\n');
+        if (/\bGlossary\s*:/i.test(allText)) sawGlossaryHeader = true;
+        v5Calls++;
+        if (v5Calls === 1) {
+          // Triggers Stage-2 verify due to Amharic `ነው` + Stage-1 variant `ባርሳ`/`ላዚዮ`
+          return { model: 'full100_sft_v5', reply: 'ባርሳ ንላዚዮ 2-0 ስዒራ ነው።' };
+        }
+        if (v5Calls === 2) {
+          // Clean retry (still needs Stage-1 canonical normalization for ባርሳ -> ባርሴሎና, ላዚዮ -> ላዝዮ)
+          return { model: 'full100_sft_v5', reply: 'ኤፍሲ ባርሳ ኣብ ጸወታ ምሕዝነት ንላዚዮ 2-0 ስዒራታ።' };
+        }
+        return { model: 'full100_sft_v5', reply: 'ኣሰልጣኒ ባርሳ ንላዚዮ ነኢዱ' };
+      },
+    }
+  );
+  assert.equal(sawGlossaryHeader, false, 'Must NEVER inject un-trained Glossary: header into v5-SFT prompts');
+  assert.equal(criticRes.modelTag, 'full100_sft_v5');
+  assert.equal(criticRes.retryCount, 1, 'Stage-2 must trigger at most 1 retry for the Amharic violation');
+  assert.ok(criticRes.criticRepairs.includes('entity_variant_normalized'));
+  assert.ok(criticRes.criticRepairs.includes('fc_prefix_stripped'));
+  assert.ok(criticRes.tiBody.includes('ባርሴሎና') && criticRes.tiBody.includes('ላዝዮ') && !criticRes.tiBody.includes('ነው'));
+
+  // 13d. 6-Hour Entity-Signature & Headline Dedup preferring major outlets (BBC, ESPN, ITA, BULI, GFFN)
+  const sig1 = extractEntitySignature('Victor Osimhen wants summer move to Manchester United');
+  const sig2 = extractEntitySignature('Man Utd step up pursuit of striker Victor Osimhen');
+  assert.equal(hasMatchingEntityPair(sig1, sig2), true, 'Man Utd + Osimhen and Manchester United + Osimhen must share entity pair');
+  assert.equal(getOutletPriority('BBC'), 100);
+  assert.equal(getOutletPriority('ITA'), 100);
+  assert.equal(getOutletPriority('BULI'), 100);
+  assert.equal(getOutletPriority('GFFN'), 100);
+  assert.equal(getOutletPriority('STD'), 50);
+
+  const dedupBatch = dedupeNewsItemsWithinWindow(
+    [
+      {
+        articleId: 'tabloid1',
+        type: 'NEWS',
+        tag: 'STD',
+        src: 'Standard',
+        enTitle: 'Man Utd target Victor Osimhen for January switch',
+        enBody: 'Man Utd want Victor Osimhen.',
+        publishedAt: new Date('2026-12-14T11:50:00Z'),
+      },
+      {
+        articleId: 'bbc1',
+        type: 'NEWS',
+        tag: 'BBC',
+        src: 'BBC Sport',
+        enTitle: 'Manchester United weigh summer bid for Victor Osimhen',
+        enBody: 'Manchester United are tracking Victor Osimhen.',
+        publishedAt: new Date('2026-12-14T10:30:00Z'),
+      },
+      {
+        articleId: 'later1',
+        type: 'NEWS',
+        tag: 'ESPN',
+        src: 'ESPN Soccer',
+        enTitle: 'Manchester United open fresh Victor Osimhen talks',
+        enBody: 'Manchester United held talks for Victor Osimhen.',
+        publishedAt: new Date('2026-12-14T20:00:00Z'), // > 6h after bbc1 -> allowed!
+      },
+    ],
+    []
+  );
+  assert.equal(dedupBatch.kept.some((x) => x.articleId === 'bbc1'), true, 'Major outlet BBC must win 6h entity collision over STD');
+  assert.equal(dedupBatch.kept.some((x) => x.articleId === 'tabloid1'), false, 'Lower-priority 6h entity duplicate must be dropped');
+  assert.equal(dedupBatch.kept.some((x) => x.articleId === 'later1'), true, 'Story > 6 hours later must be kept');
+
+  // 13e. Upfront RSS byline & teaser stripper
+  assert.equal(
+    scrubRssSnippetBylines('Matt Barlow at the MKM Stadium: Roberto De Zerbi praised Hull City after the win. Full report follows below.'),
+    'Roberto De Zerbi praised Hull City after the win.'
+  );
+  assert.equal(
+    scrubRssSnippetBylines('Arsenal beat Chelsea 2-1 at home. Read more here for full stats.'),
+    'Arsenal beat Chelsea 2-1 at home.'
+  );
+
+  // 13f. Inverted Pyramid & strict [STAT·SERA] player+club binding + zero `መወሰም`
+  const seraScorersSources = {
+    footballData: {
+      data: {
+        scorers: {
+          SA: [
+            { player: 'Lautaro Martinez', team: 'Inter', teamKey: 'inter', goals: 14, assists: 4, playedMatches: 15 },
+            { player: 'Missing Club Ghost', team: '', teamKey: '', goals: 13, assists: 1, playedMatches: 15 },
+            { player: 'Marcus Thuram', team: 'Inter', teamKey: 'inter', goals: 11, assists: 3, playedMatches: 15 },
+          ],
+        },
+        standings: {},
+        finishedMatches: [],
+        upcomingMatches: [],
+      },
+    },
+  };
+  const seraStatStories = buildPlUclFormulaStories({ sources: seraScorersSources, maxStories: 10, now: testNow });
+  const statSera = seraStatStories.find((s) => s.tag === 'STAT·SERA');
+  assert.ok(statSera, 'Must build [STAT·SERA] skipping malformed missing-club row');
+  assert.ok(statSera.tiBody.includes('ላውታሮ ማርቲነዝ') && statSera.tiBody.includes('ማርኩስ ቱራም') && statSera.tiBody.includes('ኣመዝጊቡ ኣሎ።') && !statSera.tiBody.includes('Ghost'));
+  assert.equal(statSera.tiBody.includes('መወሰም'), false);
+  for (const st of [...allDeterministic, ...big5Built, statSera]) {
+    assert.equal(st.tiBody.includes('መወሰም'), false, `${st.tag} must never contain መወሰም`);
+    const parts = st.tiBody.split('። ');
+    assert.ok(parts.length >= 2, `${st.tag} must have distinct lead and body sentences`);
+    const ovCheck = repairHeadlineBodyOverlap(parts[0], parts.slice(1).join('። '));
+    assert.equal(ovCheck.trimmed, false, `${st.tag} Inverted Pyramid violated (>60% lead-vs-S1 overlap=${ovCheck.overlap}): ${st.tiBody}`);
+  }
+
+  console.log('ALL LEON FOOTBALL v5, Entities, Two-Stage Critic, 6h Dedup & Inverted Pyramid unit checks PASSED (13/13).');
 }
 
 main().catch((err) => {

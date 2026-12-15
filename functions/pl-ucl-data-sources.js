@@ -2,7 +2,7 @@
 
 /**
  * Premier League (PL) + UEFA Champions League (CL) Multi-Source Data Engine
- * and Numbers-Only Formula Story Writer for LEON Football (`full100_sft_v4`).
+ * and Numbers-Only Formula Story Writer for LEON Football (`full100_sft_v5`).
  *
  * Zero new npm dependencies (native Node fetch + node:crypto only).
  * Every external adapter is strictly fault-isolated with its own 8-10s AbortController
@@ -720,17 +720,30 @@ async function fetchFootballDataPlUcl({
           `https://api.football-data.org/v4/competitions/${code}/scorers?limit=15`,
           `fd:scorers:${code}`
         );
+        const seenScorers = new Set();
         const rows = (Array.isArray(json?.scorers) ? json.scorers : [])
-          .map((s) => ({
-            player: String(s?.player?.name || '').trim(),
-            team: cleanDisplayClubName(s?.team?.shortName || s?.team?.name || ''),
-            teamKey: normalizeClubKey(s?.team?.shortName || s?.team?.name || ''),
-            goals: Number(s?.goals) || 0,
-            assists: Number(s?.assists) || 0,
-            penalties: Number(s?.penalties) || 0,
-            playedMatches: Number(s?.playedMatches) || 0,
-          }))
-          .filter((r) => r.player && r.goals > 0);
+          .map((s) => {
+            const player = String(s?.player?.name || '').trim();
+            const rawTeam = String(s?.team?.shortName || s?.team?.name || '').trim();
+            const team = cleanDisplayClubName(rawTeam);
+            const teamKey = normalizeClubKey(rawTeam);
+            return Object.freeze({
+              player,
+              team,
+              teamKey,
+              goals: Number(s?.goals) || 0,
+              assists: Number(s?.assists) || 0,
+              penalties: Number(s?.penalties) || 0,
+              playedMatches: Number(s?.playedMatches) || 0,
+            });
+          })
+          .filter((r) => {
+            if (!r.player || !r.team || !r.teamKey || r.goals <= 0) return false;
+            const pKey = r.player.toLowerCase();
+            if (seenScorers.has(pKey)) return false;
+            seenScorers.add(pKey);
+            return true;
+          });
         if (rows.length > 0) scorers[code] = rows;
       } catch (err) {
         warnings.push(err?.message || String(err));
@@ -2855,11 +2868,15 @@ function buildUclScorersRaceStory(sources, now = new Date()) {
 function buildLeagueScorersRaceStories(sources, now = new Date()) {
   const stories = [];
   for (const code of ['PD', 'SA', 'BL1', 'FL1']) {
-    const list = sources?.footballData?.data?.scorers?.[code] || [];
+    // Strictly bind player + club from the exact same verified scorer record (reject incomplete rows)
+    const list = (sources?.footballData?.data?.scorers?.[code] || []).filter(
+      (r) => r && typeof r.player === 'string' && r.player.trim() && typeof r.team === 'string' && r.team.trim() && Number(r.goals) > 0
+    );
     if (list.length < 2) continue;
     const meta = COMP_META_BY_CODE[code];
-    const p1 = list[0];
-    const p2 = list[1];
+    const p1 = { player: list[0].player.trim(), team: list[0].team.trim(), goals: Number(list[0].goals), assists: Number(list[0].assists) || 0, playedMatches: Number(list[0].playedMatches) || 0 };
+    const p2 = { player: list[1].player.trim(), team: list[1].team.trim(), goals: Number(list[1].goals) };
+    const p3 = list[2] ? { player: list[2].player.trim(), team: list[2].team.trim(), goals: Number(list[2].goals) } : null;
     const gap = p1.goals - p2.goals;
     const lines = [];
 
@@ -2873,8 +2890,7 @@ function buildLeagueScorersRaceStories(sources, now = new Date()) {
 
     if (p1.playedMatches > 0) {
       lines.push(`${p1.player} has ${p1.goals} goals and ${p1.assists} assists in ${p1.playedMatches} matches.`);
-    } else if (list[2]) {
-      const p3 = list[2];
+    } else if (p3) {
       lines.push(`${p3.player} of ${p3.team} is third with ${p3.goals} goals.`);
     }
 
@@ -2882,7 +2898,7 @@ function buildLeagueScorersRaceStories(sources, now = new Date()) {
       formula: 'LEAGUE_SCORERS_RACE',
       tag: `STAT·${meta.tag}`,
       src: `${meta.name} Scoring Stats`,
-      coreParts: [code, p1.player, p1.goals, p1.assists, p1.playedMatches, p2.player, p2.goals],
+      coreParts: [code, p1.player, p1.team, p1.goals, p1.assists, p1.playedMatches, p2.player, p2.team, p2.goals],
       lead: `${p1.player} leads ${meta.name} scoring chart`,
       lines,
       publishedAt: now,
@@ -2893,15 +2909,15 @@ function buildLeagueScorersRaceStories(sources, now = new Date()) {
           name1: p1.player,
           team1: p1.team,
           goals1: p1.goals,
-          assists1: p1.assists || 0,
-          playedMatches: p1.playedMatches || 0,
+          assists1: p1.assists,
+          playedMatches: p1.playedMatches,
           name2: p2.player,
           team2: p2.team,
           goals2: p2.goals,
           gap,
-          name3: !p1.playedMatches && list[2] ? list[2].player : '',
-          team3: !p1.playedMatches && list[2] ? list[2].team : '',
-          goals3: !p1.playedMatches && list[2] ? list[2].goals : 0,
+          name3: !p1.playedMatches && p3 ? p3.player : '',
+          team3: !p1.playedMatches && p3 ? p3.team : '',
+          goals3: !p1.playedMatches && p3 ? p3.goals : 0,
         },
       },
       priority: 81,
