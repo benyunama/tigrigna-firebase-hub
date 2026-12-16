@@ -235,6 +235,13 @@ function formatScorersListTi(scorersArr) {
   return `${names[0].name}ን ${names[1].name}ን`;
 }
 
+function formatBraceWinPhraseTi({ player, club, opponent, isHome = true } = {}) {
+  const p = transliterateNameToTi(player);
+  const c = trClubTi(club);
+  const opp = trClubTi(opponent);
+  return `${p} ብዘመዝገበን ክልተ ሽቶታት ተሓጊዛ ${c} ${isHome ? 'ኣብ ሜዳኣ ' : ''}ን${opp}`;
+}
+
 /**
  * Renders verified, broadcast-grade Eritrean Tigrigna using Inverted Pyramid structure
  * (concise headline hook + non-repetitive body sentences) and 2-3 varied skeletons per archetype.
@@ -320,12 +327,25 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       if (v.primaryScorers?.length > 0) {
         const scTeam = trClubTi(v.primaryScorerTeam);
         const scStr = formatScorersListTi(v.primaryScorers);
-        s1 =
-          v.primaryScorers.length === 1 && v.primaryScorers[0].count > 1
-            ? `${dtLead}${scStr} ን${scTeam} ኣመዝጊቡ።`
-            : v.primaryScorers.length > 1
-              ? `${dtLead}${scStr} ን${scTeam} ሸቶታት ኣመዝጊቦም።`
-              : `${dtLead}${scStr} ን${scTeam} ሸቶ ኣመዝጊቡ።`;
+        const isBrace = v.primaryScorers.length === 1 && v.primaryScorers[0].count === 2;
+        const scoreHas2 = Number(v.homeScore) === 2 || Number(v.awayScore) === 2;
+        if (isBrace && scoreHas2 && v.homeScore !== v.awayScore) {
+          const homeWon = v.homeScore > v.awayScore;
+          const braceLead = formatBraceWinPhraseTi({
+            player: v.primaryScorers[0].name,
+            club: homeWon ? v.home : v.away,
+            opponent: homeWon ? v.away : v.home,
+            isHome: homeWon,
+          });
+          s1 = `${dtLead}${braceLead} ረቲዓታ።`;
+        } else {
+          s1 =
+            v.primaryScorers.length === 1 && v.primaryScorers[0].count > 1
+              ? `${dtLead}${scStr} ን${scTeam} ኣመዝጊቡ።`
+              : v.primaryScorers.length > 1
+                ? `${dtLead}${scStr} ን${scTeam} ሸቶታት ኣመዝጊቦም።`
+                : `${dtLead}${scStr} ን${scTeam} ሸቶ ኣመዝጊቡ።`;
+        }
       }
 
       let s2 = '';
@@ -538,5 +558,6 @@ module.exports = {
   trDateTi,
   trOrdinalTi,
   transliterateNameToTi,
+  formatBraceWinPhraseTi,
   renderDeterministicTigrigna,
 };

@@ -59,8 +59,9 @@ const GEEZ_GLUED_LATIN_TAIL_RE = /([\u1200-\u135A])([a-z]{1,6})(?=[\s።፣፤.,
 const LATIN_GLUED_GEEZ_HEAD_RE = /(?:^|(?<=[\s።፣፤.,!?;:()\[\]"'‘’“”]))([a-z]{1,6})([\u1200-\u135A])/g;
 
 // Finite Tigrigna verb endings that take full stop `።` instead of colon `፡` when ending a lead
+// Includes authentic Eritrean past-tense `ኔሩ`/`ኔራ`/`ኔሮም`/`ኔረን` alongside `ነይሩ`/`ነይራ`
 const FINITE_VERB_LEAD_END_RE =
-  /(?:ኣሎ|ኣላ|ኣለዉ|ኣለዋ|እዩ|እያ|እዮም|እየን|ነይሩ|ነይራ|ነይሮም|ነይረን|ተዓዊቱ|ተዓዊታ|ተዓዊቶም|ተዓዊተን|ስዒሩ|ስዒራ|ስዒራታ|ስዒሩዎ|ስዒሮም|ረቲዑ|ረቲዓ|ወጺኡ|ወጺኣ|ወጺኦም|ወጺአን|ገሊጹ|ገሊጻ|ገሊጾም|ኣፍሊጡ|ኣፍሊጣ|ኣፍሊጦም|ሓቢሩ|ሓቢራ|ኣረጋጊጹ|ኣረጋጊጻ|ፈሪሙ|ፈሪማ|ተሰማሚዑ|ተሰማሚዓ|ተራኺቡ|ተራኺባ|ተራኺቦም|ተራኺበን|ኣመዝጊቡ|ኣመዝጊባ|ኣመዝጊቦም|ኣመዝጊበን|ተሳዒሩ|ተሳዒራ|ተሳዒሮም|ተዛዚሙ|ተዛዚማ|ተፈላልዮም|ተፈላልየን|ጸብለል\s+ኢላ|ድሒራ|ትርከብ|ይርከብ|ይመርሕ|ትመርሕ|ክትጋጠም\s+እያ|ክትቅበል\s+እያ|ክራኸባ\s+እየን|ኣትየን|ተመዝጊበን|ተኣሚኑ|ኣጠንቂቑ|ኣጠንቂቓ|ነጺጉ|ነጺጋ|ዓቲሩ|ዓቲራ)$/;
+  /(?:ኣሎ|ኣላ|ኣለዉ|ኣለዋ|እዩ|እያ|እዮም|እየን|ነይሩ|ነይራ|ነይሮም|ነይረን|ኔሩ|ኔራ|ኔሮም|ኔረን|ተዓዊቱ|ተዓዊታ|ተዓዊቶም|ተዓዊተን|ስዒሩ|ስዒራ|ስዒራታ|ስዒሩዎ|ስዒሮም|ረቲዑ|ረቲዓ|ወጺኡ|ወጺኣ|ወጺኦም|ወጺአን|ገሊጹ|ገሊጻ|ገሊጾም|ኣፍሊጡ|ኣፍሊጣ|ኣፍሊጦም|ሓቢሩ|ሓቢራ|ኣረጋጊጹ|ኣረጋጊጻ|ፈሪሙ|ፈሪማ|ተሰማሚዑ|ተሰማሚዓ|ተራኺቡ|ተራኺባ|ተራኺቦም|ተራኺበን|ኣመዝጊቡ|ኣመዝጊባ|ኣመዝጊቦም|ኣመዝጊበን|ተሳዒሩ|ተሳዒራ|ተሳዒሮም|ተዛዚሙ|ተዛዚማ|ተፈላልዮም|ተፈላልየን|ጸብለል\s+ኢላ|ድሒራ|ትርከብ|ይርከብ|ይመርሕ|ትመርሕ|ክትጋጠም\s+እያ|ክትቅበል\s+እያ|ክራኸባ\s+እየን|ኣትየን|ተመዝጊበን|ተኣሚኑ|ኣጠንቂቑ|ኣጠንቂቓ|ነጺጉ|ነጺጋ|ዓቲሩ|ዓቲራ)$/;
 
 // Strict Amharic-only markers (boundary-matched so Tigrigna words never false-positive)
 const AMHARIC_ONLY_MARKERS = Object.freeze([
@@ -101,6 +102,89 @@ const AMHARIC_MARKER_PATTERNS = Object.freeze(
 
 // Tigrayan `እንት-` prefix leak detector (standard Eritrean Tigrigna uses `እንተ-` / `ክ-... ከሎ`)
 const TIGRAYAN_ENT_PREFIX_RE = /(?:^|[\s።፣፤.,!?;:()\[\]"'‘’“”])(እንት[\u1200-\u135A]{2,})/;
+
+// Hallucinated/garbled Tigrigna tokens that must trigger Critic retry and be stripped before publishing
+const HALLUCINATED_GARBLE_TOKENS = Object.freeze(['ንወንደራዊ', 'መወዓዒ']);
+const HALLUCINATED_GARBLE_RE = new RegExp(
+  `(?:^|[\\s።፣፤.,!?;:()\\[\\]"'‘’“”])(?:${HALLUCINATED_GARBLE_TOKENS.map(escapeRegExp).join('|')})(?=$|[\\s።፣፤.,!?;:()\\[\\]"'‘’“”])`,
+  'g'
+);
+
+// Unrelated royal/throne cross-wire bleed tokens (e.g. UK PSR/finance stories hallucinating Princess of Wales / heir to throne)
+const ROYAL_CROSSWIRE_TOKENS = Object.freeze(['ፕሪንሰስ ዋልያስ', 'ወራስ ዓራት', 'ወራሲ ዓራት']);
+const SOURCE_ROYAL_ALLOW_RE = /\b(?:princess\s+of\s+wales|heir\s+to\s+the\s+throne)\b/i;
+
+// Standalone player age in parentheses after Ge'ez player name: `ኤርሊንግ ሃላንድ (26)` -> `ኤርሊንግ ሃላንድ ንወዲ 26 ዓመት` (or `ወዲ 26 ዓመት` if already object-prefixed/nominal)
+const PLAYER_AGE_PAREN_RE = /([\u1200-\u135A][\u1200-\u135A'-]{1,22}(?:\s+[\u1200-\u135A][\u1200-\u135A'-]{1,22}){0,2})\s*\(\s*(1[6-9]|[23]\d|4[0-5])\s*\)/g;
+const PRECEDING_NOMINAL_AGE_CTX_RE = /(?:ብዛዕባ|ምስ|ናይ|ተጻዋታይ|ኣጥቃዓይ|ተኸላኻሊ|ሓላው\s+ልዳት)\s*$/;
+
+// Extra trailing word after `ዜና ምስግጋር ተጻወትቲ ፕሪምየር ሊግ ዝመጽእ`
+const TRANSFER_LEAD_ZEMETSIE_RE =
+  /(ዜና\s+ምስግጋር\s+ተጻወትቲ\s+ፕሪምየር\s+ሊግ\s+ዝመጽእ)\s+[\u1200-\u135AA-Za-z0-9'-]+/g;
+
+// Explicit player age mentions in Tigrigna for conflicting-ages mashup detection
+const EXPLICIT_TI_AGE_PATTERNS = Object.freeze([
+  /(?:ን?ወዲ|ጓል)\s+(1[6-9]|[23]\d|4[0-5])(?:\s+ዓመት)?/g,
+  /(?:ዕድመኡ|ዕድመኣ)\s+(1[6-9]|[23]\d|4[0-5])/g,
+  /[\u1200-\u135A]{2,}\s*\(\s*(1[6-9]|[23]\d|4[0-5])\s*\)/g,
+]);
+
+function expandPlayerAgeParentheticals(rawText) {
+  const s = String(rawText || '');
+  if (!s || !/\(\s*\d{2}\s*\)/.test(s)) return { text: s, changed: false };
+  let changed = false;
+  const out = s.replace(PLAYER_AGE_PAREN_RE, (full, namePart, ageStr, offset, fullStr) => {
+    changed = true;
+    const before = fullStr.slice(Math.max(0, offset - 25), offset);
+    const trimmedName = namePart.trim();
+    // If name already has object prefix `ን` (e.g. `ንኤርሊንግ ሃላንድ (26)`) or follows a preposition/role noun, use `ወዲ <age> ዓመት`
+    const hasObjectPrefix = /(?:^|\s)ን[\u1200-\u135A]{2,}/.test(trimmedName);
+    const hasNominalPrefix =
+      PRECEDING_NOMINAL_AGE_CTX_RE.test(before) ||
+      /(?:^|\s)(?:ብዛዕባ|ምስ|ናይ|ተጻዋታይ|ኣጥቃዓይ|ተኸላኻሊ|ሓላው\s+ልዳት)(?:\s|$)/.test(trimmedName);
+    const agePhrase = hasObjectPrefix || hasNominalPrefix ? `ወዲ ${ageStr} ዓመት` : `ንወዲ ${ageStr} ዓመት`;
+    return `${trimmedName} ${agePhrase}`;
+  });
+  return { text: out, changed };
+}
+
+function checkHallucinatedGarbleTokens(tiText) {
+  const s = String(tiText || '');
+  const matchedTokens = HALLUCINATED_GARBLE_TOKENS.filter((tok) => s.includes(tok));
+  return { leaked: matchedTokens.length > 0, matchedTokens };
+}
+
+function checkRoyalCrosswireLeak(sourceEn, tiText) {
+  const src = String(sourceEn || '');
+  const ti = String(tiText || '');
+  if (!ti || SOURCE_ROYAL_ALLOW_RE.test(src)) {
+    return { leaked: false, matchedTokens: [] };
+  }
+  const matchedTokens = ROYAL_CROSSWIRE_TOKENS.filter((tok) => ti.includes(tok));
+  return { leaked: matchedTokens.length > 0, matchedTokens };
+}
+
+/**
+ * Flags short generated briefs/summaries (`<= maxChars`, default 450) that contain
+ * two or more conflicting player ages (e.g. both `ወዲ 21` and `ወዲ 23`), catching
+ * cross-item mashups for Critic retry/review instead of silently merging them.
+ */
+function checkConflictingAgesInBrief(tiText, { maxChars = 450 } = {}) {
+  const s = String(tiText || '').trim();
+  if (!s || s.length > maxChars) {
+    return { conflicting: false, ages: [] };
+  }
+  const ages = new Set();
+  for (const re of EXPLICIT_TI_AGE_PATTERNS) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      ages.add(Number(m[1]));
+    }
+  }
+  const sorted = [...ages].sort((a, b) => a - b);
+  return { conflicting: sorted.length >= 2, ages: sorted };
+}
 
 const TI_OVERLAP_STOPWORDS = new Set([
   'ኣብ', 'ናይ', 'ምስ', 'ካብ', 'ናብ', 'ድማ', 'ከኣ', 'ግን', 'ከም', 'እቲ', 'እታ', 'እቶም', 'እተን', 'እዚ', 'እዛ',
@@ -174,7 +258,27 @@ function normalizeTigrignaCanonical(rawText) {
   out = out.replace(FC_PREFIX_GENERIC_RE, '');
   if (out !== beforeFc) repairs.push('fc_prefix_stripped');
 
-  // 5. Strip trailing `ቀጺሉ ይቕረብ` ("follows below") teaser boilerplate
+  // 5. Expand standalone player ages in parentheses (`ኤርሊንግ ሃላንድ (26)` -> `ኤርሊንግ ሃላንድ ንወዲ 26 ዓመት` / `ወዲ 26 ዓመት`)
+  const ageRes = expandPlayerAgeParentheticals(out);
+  if (ageRes.changed) {
+    out = ageRes.text;
+    repairs.push('age_parenthetical_expanded');
+  }
+
+  // 6. Trim any extra trailing word after `ዜና ምስግጋር ተጻወትቲ ፕሪምየር ሊግ ዝመጽእ`
+  const beforeZemetsie = out;
+  out = out.replace(TRANSFER_LEAD_ZEMETSIE_RE, '$1');
+  if (out !== beforeZemetsie) repairs.push('transfer_lead_trimmed');
+
+  // 7. Strip hallucinated/garbled tokens (`ንወንደራዊ`, `መወዓዒ`) so they never reach published copy
+  const beforeGarbleTok = out;
+  out = out.replace(HALLUCINATED_GARBLE_RE, ' ');
+  for (const tok of HALLUCINATED_GARBLE_TOKENS) {
+    if (out.includes(tok)) out = out.split(tok).join(' ');
+  }
+  if (out !== beforeGarbleTok) repairs.push('garble_token_stripped');
+
+  // 8. Strip trailing `ቀጺሉ ይቕረብ` ("follows below") teaser boilerplate
   const beforeTeaser = out;
   out = out.replace(/\s*(?:ቀጺሉ\s+ይቕረብ|ዝርዝር\s+ቀጺሉ\s+ይቕረብ|ተወሳኺ\s+ኣንብብ)[።.!…\s]*$/g, '');
   if (out !== beforeTeaser) repairs.push('teaser_tail_stripped');
@@ -474,7 +578,13 @@ module.exports = {
   OUTLET_PRIORITY,
   AMHARIC_ONLY_MARKERS,
   TIGRAYAN_ENT_PREFIX_RE,
+  HALLUCINATED_GARBLE_TOKENS,
+  ROYAL_CROSSWIRE_TOKENS,
   normalizeTigrignaMatchScores,
+  expandPlayerAgeParentheticals,
+  checkHallucinatedGarbleTokens,
+  checkRoyalCrosswireLeak,
+  checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
   stripForeignScriptGarble,
   isFiniteVerbLeadTi,

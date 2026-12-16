@@ -169,7 +169,8 @@
     "paris saint-germain": "ፓሪስ ሳን-ዠርመን",
     "paris sg": "ፓሪስ ሳን-ዠርመን",
     "marseille": "ማርሰይ",
-    "olympique de marseille": "ማርሰይ",
+    "om": "ኦሎምፒክ ማርሰይ",
+    "olympique de marseille": "ኦሎምፒክ ማርሰይ",
     "monaco": "ሞናኮ",
     "lille": "ሊል",
     "lyon": "ሊዮን",
@@ -305,7 +306,8 @@
     "federico valverde": "ፈደሪኮ ቫልቨርደ",
     "christian pulisic": "ክርስትያን ፑሊሲች",
     "rafael leao": "ራፋኤል ሌኣኦ",
-    "khvicha kvaratskhelia": "ክቪቻ ክቫራትስኸልያ"
+    "khvicha kvaratskhelia": "ክቪቻ ክቫራትስኸልያ",
+    "amine gouiri": "ኣሚን ጉዊሪ"
   },
   "tiVariants": [
     { "from": "ሮቤርቶ ዲ ዘርቢ", "to": "ሮቤርቶ ደ ዘርቢ" },
@@ -324,6 +326,8 @@
     { "from": "ፓሪስ ሳን ዠርመን", "to": "ፓሪስ ሳን-ዠርመን" },
     { "from": "ሴሪ ኣ", "to": "ሰሪ ኣ" },
     { "from": "ፍተነታት", "to": "ፈተነታት" },
+    { "from": "ዘመገበን", "to": "ዘመዝገበን" },
+    { "from": "ኦኤም", "to": "ኦሎምፒክ ማርሰይ" },
     { "from": "መወሰም", "to": "መወዳእታ" }
   ],
   "outletPriority": {

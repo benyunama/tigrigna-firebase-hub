@@ -58,6 +58,10 @@ const {
   checkDialectPurity,
   verifyTigrignaHardRules,
   normalizeTigrignaMatchScores,
+  expandPlayerAgeParentheticals,
+  checkHallucinatedGarbleTokens,
+  checkRoyalCrosswireLeak,
+  checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
   stripForeignScriptGarble,
   isFiniteVerbLeadTi,
@@ -118,6 +122,7 @@ const {
   trClubTi,
   renderDeterministicTigrigna,
   transliterateNameToTi,
+  formatBraceWinPhraseTi,
 } = require('./tigrigna-nlg-templates');
 
 function createMockDb() {
@@ -2082,6 +2087,136 @@ async function main() {
   }
 
   console.log('ALL LEON FOOTBALL v5, Entities, Two-Stage Critic, 6h Dedup & Inverted Pyramid unit checks PASSED (13/13).');
+
+  // 14. Live Audit Cleanup, Normalizer & Critic Rules (Rules 1-7)
+  // 14.1 Age parenthetical expansion (`ኤርሊንግ ሃላንድ (26)` -> `ኤርሊንግ ሃላንድ ንወዲ 26 ዓመት` / `ወዲ 26 ዓመት`)
+  assert.equal(
+    normalizeTigrignaCanonical('ኤርሊንግ ሃላንድ (26) ኣብ ፕሪምየር ሊግ ሸቶ ኣመዝጊቡ።').text,
+    'ኤርሊንግ ሃላንድ ንወዲ 26 ዓመት ኣብ ፕሪምየር ሊግ ሸቶ ኣመዝጊቡ።'
+  );
+  assert.equal(
+    normalizeTigrignaCanonical('ኣርሰናል ንኤርሊንግ ሃላንድ (26) ትከታተሎ ኣላ።').text,
+    'ኣርሰናል ንኤርሊንግ ሃላንድ ወዲ 26 ዓመት ትከታተሎ ኣላ።'
+  );
+  assert.equal(expandPlayerAgeParentheticals('ተጻዋታይ ኣርሰናል ቡካዮ ሳካ (24) ተዓዊቱ።').text, 'ተጻዋታይ ኣርሰናል ቡካዮ ሳካ ወዲ 24 ዓመት ተዓዊቱ።');
+
+  // 14.2 Past-tense `ኔራ` support preserved cleanly with zero dialect/critic false positives
+  const neraLoanSent = 'ኣብዚ ወርሒ ብልቓሕ ከተጻውቶ መዲባ ኔራ።';
+  assert.equal(checkDialectPurity(neraLoanSent).clean, true);
+  assert.equal(isFiniteVerbLeadTi('ኣብዚ ወርሒ ብልቓሕ ከተጻውቶ መዲባ ኔራ'), true);
+  assert.equal(normalizeTigrignaCanonical(neraLoanSent).text, neraLoanSent);
+  assert.equal(verifyTigrignaHardRules('The club planned to loan him out this month.', neraLoanSent).passed, true);
+
+  // 14.3 Conflicting-ages guard in short briefs (flags mashups like `ወዲ 21` + `ወዲ 23`, passes single-age briefs)
+  const conflictCheck = checkConflictingAgesInBrief('እቲ ወዲ 21 ዓመት ኣጥቃዓይ ናብ ኣርሰናል ክሰጋገር ይደሊ ኣሎ። እቲ ወዲ 23 ዓመት ተጻዋታይ ድማ ውዕል ፈሪሙ።');
+  assert.equal(conflictCheck.conflicting, true);
+  assert.deepEqual(conflictCheck.ages, [21, 23]);
+  assert.equal(checkConflictingAgesInBrief('እቲ ወዲ 21 ዓመት ኣጥቃዓይ ናብ ኣርሰናል ፈሪሙ። ወዲ 21 ዓመት ምዃኑ ተገሊጹ።').conflicting, false);
+  assert.equal(
+    verifyTigrignaHardRules(
+      'The 21-year-old striker signed a deal.',
+      'እቲ ወዲ 21 ዓመት ኣጥቃዓይ ውዕል ፈሪሙ፣ ወዲ 23 ዓመት ምዃኑ ተሓቢሩ።'
+    ).conflictingAges.length,
+    2
+  );
+
+  // 14.4 Trim extra trailing word after `ዜና ምስግጋር ተጻወትቲ ፕሪምየር ሊግ ዝመጽእ`
+  assert.equal(
+    normalizeTigrignaCanonical('ዜና ምስግጋር ተጻወትቲ ፕሪምየር ሊግ ዝመጽእ ሰሙን።').text,
+    'ዜና ምስግጋር ተጻወትቲ ፕሪምየር ሊግ ዝመጽእ።'
+  );
+  assert.equal(
+    normalizeTigrignaCanonical('ዜና ምስግጋር ተጻወትቲ ፕሪምየር ሊግ ዝመጽእ ቀጺሉ').text,
+    'ዜና ምስግጋር ተጻወትቲ ፕሪምየር ሊግ ዝመጽእ'
+  );
+
+  // 14.5 Block/clean `ንወንደራዊ` and `መወዓዒ` (triggers Stage-2 Critic retry AND stripped by Stage-1 normalizer)
+  assert.deepEqual(checkHallucinatedGarbleTokens('እቲ ንወንደራዊ መወዓዒ ጸወታ').matchedTokens, ['ንወንደራዊ', 'መወዓዒ']);
+  const garbleNorm = normalizeTigrignaCanonical('ኣርሰናል ንወንደራዊ መወዓዒ ዓወት ኣመዝጊባ።');
+  assert.equal(garbleNorm.text.includes('ንወንደራዊ'), false);
+  assert.equal(garbleNorm.text.includes('መወዓዒ'), false);
+  assert.ok(garbleNorm.repairs.includes('garble_token_stripped'));
+
+  let garbleRetryCalls = 0;
+  const garbleCriticRes = await translateWireItem(
+    {
+      type: 'NEWS',
+      enTitle: 'Arsenal beat Chelsea 2-1',
+      summaryLines: ['Arsenal beat Chelsea 2-1 in London.'],
+    },
+    {
+      completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+      apiKey: 'tok',
+      modelTag: 'full100_sft_v5',
+      timeoutMs: 10000,
+      callUpstream: async () => {
+        garbleRetryCalls++;
+        if (garbleRetryCalls === 1) {
+          return { model: 'full100_sft_v5', reply: 'ኣርሰናል ንወንደራዊ መወዓዒ ንቸልሲ 2-1 ስዒራታ።' };
+        }
+        return { model: 'full100_sft_v5', reply: 'ኣርሰናል ኣብ ለንደን ንቸልሲ 2-1 ስዒራታ።' };
+      },
+    }
+  );
+  assert.equal(garbleRetryCalls, 2, 'Hallucinated garble tokens must trigger Stage-2 retry');
+  assert.equal(garbleCriticRes.retryCount, 1);
+  assert.equal(garbleCriticRes.tiBody, 'ኣርሰናል ኣብ ለንደን ንቸልሲ 2ብ1 ስዒራታ።');
+
+  // 14.6 Gouiri / Lyon / Marseille phrasing & spelling (`ዘመገበን` -> `ዘመዝገበን`, `ኦኤም` -> `ኦሎምፒክ ማርሰይ`, natural brace phrasing)
+  assert.equal(
+    normalizeTigrignaCanonical('ኣሚን ጉዊሪ ብዘመገበን ክልተ ሽቶታት ተሓጊዛ ኦኤም ኣብ ሜዳኣ ንሊዮን 2-1 ስዒራታ።').text,
+    'ኣሚን ጉዊሪ ብዘመዝገበን ክልተ ሽቶታት ተሓጊዛ ኦሎምፒክ ማርሰይ ኣብ ሜዳኣ ንሊዮን 2ብ1 ስዒራታ።'
+  );
+  assert.equal(
+    formatBraceWinPhraseTi({ player: 'Amine Gouiri', club: 'Olympique de Marseille', opponent: 'Lyon', isHome: true }),
+    'ኣሚን ጉዊሪ ብዘመዝገበን ክልተ ሽቶታት ተሓጊዛ ኦሎምፒክ ማርሰይ ኣብ ሜዳኣ ንሊዮን'
+  );
+  const braceFplTi = renderDeterministicTigrigna({
+    template: 'FPL_MATCH_SCORERS',
+    vars: {
+      home: 'Arsenal',
+      away: 'Chelsea',
+      homeScore: 2,
+      awayScore: 1,
+      dateStr: '15 December 2026',
+      primaryScorers: [{ name: 'Bukayo Saka', count: 2 }],
+      primaryScorerTeam: 'Arsenal',
+      extraKind: '',
+    },
+  }, 'brace_demo');
+  assert.ok(braceFplTi.includes('ቡካዮ ሳካ ብዘመዝገበን ክልተ ሽቶታት ተሓጊዛ ኣርሰናል ኣብ ሜዳኣ ንቸልሲ'));
+
+  // 14.7 Royal/PSR cross-wire guard (`ፕሪንሰስ ዋልያስ`, `ወራስ ዓራት` flagged & dropped if persistent)
+  assert.equal(
+    checkRoyalCrosswireLeak(
+      'Premier League clubs face tighter PSR spending rules next season.',
+      'ፕሪንሰስ ዋልያስን ወራስ ዓራትን ብዛዕባ ሕጊ PSR ገሊጾም።'
+    ).leaked,
+    true
+  );
+  let royalCalls = 0;
+  const royalRejected = await translateWireItem(
+    {
+      type: 'NEWS',
+      enTitle: 'Clubs review Premier League PSR rules',
+      summaryLines: ['Premier League clubs met to discuss PSR financial rules on Tuesday.'],
+    },
+    {
+      completionsUrl: 'https://demo.modal.run/v1/chat/completions',
+      apiKey: 'tok',
+      modelTag: 'full100_sft_v5',
+      timeoutMs: 10000,
+      callUpstream: async () => {
+        royalCalls++;
+        return { model: 'full100_sft_v5', reply: 'ፕሪንሰስ ዋልያስን ወራስ ዓራትን ብዛዕባ ሕጊ PSR ተዛትዮም።' };
+      },
+    }
+  );
+  assert.equal(royalCalls, 2, 'Royal/PSR cross-wire bleed must trigger 1 retry');
+  assert.equal(royalRejected.tiBody, '', 'Persistent royal/PSR cross-wire bleed must be dropped rather than published');
+  assert.equal(royalRejected.droppedPriorSentences, 1);
+
+  console.log('ALL Live Audit Cleanup, Normalizer & Critic Rules unit checks PASSED (14/14).');
 }
 
 main().catch((err) => {

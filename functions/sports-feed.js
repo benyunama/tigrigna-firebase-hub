@@ -53,7 +53,13 @@ const {
   CLUBS_TI: CANONICAL_CLUBS_TI,
   AMHARIC_ONLY_MARKERS,
   TIGRAYAN_ENT_PREFIX_RE,
+  HALLUCINATED_GARBLE_TOKENS,
+  ROYAL_CROSSWIRE_TOKENS,
   normalizeTigrignaMatchScores,
+  expandPlayerAgeParentheticals,
+  checkHallucinatedGarbleTokens,
+  checkRoyalCrosswireLeak,
+  checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
   stripForeignScriptGarble,
   isFiniteVerbLeadTi,
@@ -2795,10 +2801,15 @@ function ensureGeezSentenceEnd(tiSentence) {
 
 /**
  * Stage-2 Hard Verifier: checks digits/scores, Amharic-only markers, Tigrayan `እንት-` prefix leaks,
- * unmentioned CPT priors (`ኤርትራ`, `ቢንያም`, `ኤሪቴል`, `MTN`), repetition loops, and (for matches)
- * phantom stadiums / swapped clubs / unmentioned persons.
+ * unmentioned CPT priors (`ኤርትራ`, `ቢንያም`, `ኤሪቴል`, `MTN`), hallucinated garble tokens (`ንወንደራዊ`, `መወዓዒ`),
+ * royal/PSR cross-wire bleed (`ፕሪንሰስ ዋልያስ`, `ወራስ ዓራት`), conflicting player ages in short briefs,
+ * repetition loops, and (for matches) phantom stadiums / swapped clubs / unmentioned persons.
  */
-function verifyTigrignaHardRules(srcText, tiCandidate, { isMatch = false, isStrictFormula = false } = {}) {
+function verifyTigrignaHardRules(
+  srcText,
+  tiCandidate,
+  { isMatch = false, isStrictFormula = false, rawTi = '' } = {}
+) {
   const reasons = [];
   let severity = 0;
 
@@ -2819,6 +2830,25 @@ function verifyTigrignaHardRules(srcText, tiCandidate, { isMatch = false, isStri
   if (pr.leaked) {
     reasons.push(`cpt_prior(${pr.matchedTokens.join(',')})`);
     severity += 8;
+  }
+  const royal = checkRoyalCrosswireLeak(srcText, rawTi || tiCandidate);
+  const royalCleaned = checkRoyalCrosswireLeak(srcText, tiCandidate);
+  const royalHits = [...new Set([...royal.matchedTokens, ...royalCleaned.matchedTokens])];
+  if (royalHits.length > 0) {
+    reasons.push(`royal_crosswire(${royalHits.join(',')})`);
+    severity += 9;
+  }
+  const garbleRaw = checkHallucinatedGarbleTokens(rawTi || '');
+  const garbleCand = checkHallucinatedGarbleTokens(tiCandidate);
+  const garbleHits = [...new Set([...garbleRaw.matchedTokens, ...garbleCand.matchedTokens])];
+  if (garbleHits.length > 0) {
+    reasons.push(`garble_token(${garbleHits.join(',')})`);
+    severity += 7;
+  }
+  const ageConflict = checkConflictingAgesInBrief(tiCandidate);
+  if (ageConflict.conflicting) {
+    reasons.push(`conflicting_ages(${ageConflict.ages.join(',')})`);
+    severity += 6;
   }
   const dp = checkDialectPurity(tiCandidate);
   if (dp.amharicHits.length > 0) {
@@ -2848,6 +2878,9 @@ function verifyTigrignaHardRules(srcText, tiCandidate, { isMatch = false, isStri
     severity,
     looped: lp.looped,
     cptLeaked: pr.leaked,
+    royalCrosswired: royalHits.length > 0,
+    garbleLeaked: garbleHits.length > 0,
+    conflictingAges: ageConflict.conflicting ? ageConflict.ages : [],
     matchHallucinated: (isMatch || isStrictFormula) && reasons.some((r) => r.startsWith('match_hallucination')),
     digitMismatchCount: sc.mismatchCount,
   };
@@ -3044,9 +3077,10 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     const lineInstruction = isMatch
       ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
       : `Translate this football news sentence accurately into natural Eritrean Tigrigna:\n\n${srcLine}`;
-    // Stage 1: Auto-Repair initial candidate ($0 GPU)
-    let best = stage1RepairSentence(await callTranslate(lineInstruction, 200));
-    let v1 = verifyTigrignaHardRules(srcLine, best, { isMatch, isStrictFormula: false });
+    // Stage 1: Auto-Repair initial candidate ($0 GPU), keeping raw reply for pre-strip garble/royal inspection
+    const rawBest1 = await callTranslate(lineInstruction, 200);
+    let best = stage1RepairSentence(rawBest1);
+    let v1 = verifyTigrignaHardRules(srcLine, best, { isMatch, isStrictFormula: false, rawTi: rawBest1 });
 
     // Stage 2: Max 1 retry per sentence ONLY if a hard verify rule fires
     if (!v1.passed) {
@@ -3054,19 +3088,22 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
       retryCount++;
       const retryPrompt = v1.cptLeaked
         ? `Translate ONLY the exact facts in the English sentence below literally into pure Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, MTN, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${srcLine}`
-        : v1.looped
-          ? `Translate this football news sentence concisely once into natural Eritrean Tigrigna without repeating any phrase:\n\n${srcLine}`
-          : `Translate this football sentence accurately into pure Eritrean Tigrigna, keeping every score and number exact. Use zero Amharic words or Tigrayan 'እንት-' prefixes, NEVER invent stadium names or unstated facts, and NEVER repeat phrases:\n\n${srcLine}`;
-      const cand2 = stage1RepairSentence(await callTranslate(retryPrompt, 200));
-      const v2 = verifyTigrignaHardRules(srcLine, cand2, { isMatch, isStrictFormula: false });
+        : v1.royalCrosswired
+          ? `Translate ONLY the football finance/news facts in the English sentence below literally into pure Eritrean Tigrigna. Do NOT output unrelated royal, throne, or monarchy terms. Output only the Tigrigna translation:\n\n${srcLine}`
+          : v1.looped
+            ? `Translate this football news sentence concisely once into natural Eritrean Tigrigna without repeating any phrase:\n\n${srcLine}`
+            : `Translate this football sentence accurately into pure Eritrean Tigrigna, keeping every score and number exact. Use zero Amharic words or Tigrayan 'እንት-' prefixes, NEVER invent stadium names or unstated facts, and NEVER repeat phrases:\n\n${srcLine}`;
+      const rawCand2 = await callTranslate(retryPrompt, 200);
+      const cand2 = stage1RepairSentence(rawCand2);
+      const v2 = verifyTigrignaHardRules(srcLine, cand2, { isMatch, isStrictFormula: false, rawTi: rawCand2 });
 
       if (v2.passed || (cand2 && hasSufficientGeez(cand2) && v2.severity < v1.severity)) {
         best = cand2;
         v1 = v2;
       }
 
-      // Drop individual sentence ONLY if severe corruption persists (CPT prior leak, repetition loop, or match hallucination)
-      if (v1.cptLeaked || v1.looped || v1.matchHallucinated) {
+      // Drop individual sentence ONLY if severe corruption persists (CPT prior, royal cross-wire, repetition loop, or match hallucination)
+      if (v1.cptLeaked || v1.royalCrosswired || v1.looped || v1.matchHallucinated) {
         droppedPriorSentences++;
         continue;
       }
@@ -3126,6 +3163,10 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   // Final Stage-1 assembly pass: punctuation polish (`።` after finite-verb leads) + >60% headline-vs-body overlap trim
   const assembled = autoRepairTigrignaOutput({ lead: cleanTiLead, body: tiLinesText });
   assembled.repairs.forEach((r) => criticRepairsSet.add(r));
+  const briefAgeCheck = checkConflictingAgesInBrief(assembled.text);
+  if (briefAgeCheck.conflicting) {
+    criticRepairsSet.add(`conflicting_ages_flagged:${briefAgeCheck.ages.join(',')}`);
+  }
   const tiBody = assembled.text;
   const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
 
@@ -3137,6 +3178,7 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     retryTriggered,
     retryCount,
     criticRepairs: [...criticRepairsSet],
+    conflictingAges: briefAgeCheck.conflicting ? briefAgeCheck.ages : [],
     droppedPriorSentences,
     modelTag: servedModel,
   };
@@ -3653,6 +3695,10 @@ module.exports = {
   checkDialectPurity,
   verifyTigrignaHardRules,
   normalizeTigrignaMatchScores,
+  expandPlayerAgeParentheticals,
+  checkHallucinatedGarbleTokens,
+  checkRoyalCrosswireLeak,
+  checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
   stripForeignScriptGarble,
   isFiniteVerbLeadTi,
