@@ -284,9 +284,49 @@ export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch) 
   }
 }
 
+export async function handleScheduledTrigger(event, env = {}, fetchImpl = fetch) {
+  const token = String(env?.GITHUB_DISPATCH_TOKEN || '').trim();
+  const repo = String(env?.GITHUB_REPO || 'benyunama/tigrigna-firebase-hub').trim();
+  const cron = String(event?.cron || '').trim();
+  const workflowFile = cron === '17 */2 * * *' ? 'sync-sports-feed.yml' : 'sync-sports-fast.yml';
+
+  if (!token) {
+    return { ok: true, skipped: true, reason: 'GITHUB_DISPATCH_TOKEN not set', workflowFile, cron };
+  }
+
+  const url = `https://api.github.com/repos/${repo}/actions/workflows/${workflowFile}/dispatches`;
+  const resp = await fetchImpl(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'LEON-Football-Cron/1.0',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    body: JSON.stringify({ ref: 'main' }),
+  });
+
+  return {
+    ok: resp.ok,
+    skipped: false,
+    status: resp.status,
+    workflowFile,
+    cron,
+  };
+}
+
 export default {
   async fetch(request, env) {
     const customFetch = typeof env?.__fetchImpl === 'function' ? env.__fetchImpl : fetch;
     return handleWorkerRequest(request, env, customFetch);
+  },
+  async scheduled(event, env, ctx) {
+    const customFetch = typeof env?.__fetchImpl === 'function' ? env.__fetchImpl : fetch;
+    const p = handleScheduledTrigger(event, env, customFetch);
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(p);
+    }
+    return p;
   },
 };

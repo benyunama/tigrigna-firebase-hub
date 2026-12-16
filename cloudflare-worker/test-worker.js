@@ -261,7 +261,47 @@ async function main() {
     assert.equal(forbidden.test(txt), false, `Forbidden token found in ${rel}`);
   }
 
-  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (9/9).');
+  // 10. Scheduled Cron Trigger dispatches sync-sports-fast.yml / sync-sports-feed.yml cleanly
+  const skipCron = await worker.scheduled({ cron: '17 */2 * * *' }, {});
+  assert.equal(skipCron.ok, true);
+  assert.equal(skipCron.skipped, true);
+  assert.equal(skipCron.workflowFile, 'sync-sports-feed.yml');
+
+  const dispatched = [];
+  const feedCron = await worker.scheduled(
+    { cron: '17 */2 * * *' },
+    {
+      GITHUB_DISPATCH_TOKEN: 'ghp_test',
+      GITHUB_REPO: 'benyunama/tigrigna-firebase-hub',
+      __fetchImpl: async (url, init) => {
+        dispatched.push({ url, method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) });
+        return new Response(null, { status: 204 });
+      },
+    }
+  );
+  assert.equal(feedCron.ok, true);
+  assert.equal(feedCron.status, 204);
+  assert.equal(
+    dispatched[0].url,
+    'https://api.github.com/repos/benyunama/tigrigna-firebase-hub/actions/workflows/sync-sports-feed.yml/dispatches'
+  );
+  assert.deepEqual(dispatched[0].body, { ref: 'main' });
+
+  const fastCron = await worker.scheduled(
+    { cron: '7,37 * * * *' },
+    {
+      GITHUB_DISPATCH_TOKEN: 'ghp_test',
+      GITHUB_REPO: 'benyunama/tigrigna-firebase-hub',
+      __fetchImpl: async (url) => {
+        dispatched.push({ url });
+        return new Response(null, { status: 204 });
+      },
+    }
+  );
+  assert.equal(fastCron.ok, true);
+  assert.equal(fastCron.workflowFile, 'sync-sports-fast.yml');
+
+  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (10/10).');
 }
 
 main().catch((err) => {

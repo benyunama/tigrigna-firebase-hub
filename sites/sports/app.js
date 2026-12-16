@@ -17,6 +17,7 @@
   const QUIZ_STORE_KEY = 'leon_quiz_v1';
   const SITE_URL = 'https://leonfootball.web.app';
   const CACHE_TTL = 120000;
+  const AUTO_POLL_MS = 180000;
   const FPL_CACHE_TTL = 600000;
   let lastSyncTs = 0;
 
@@ -938,8 +939,8 @@
     const filled = Math.max(0, Math.min(10, Math.round(ms.hp / 10)));
     const barHtml =
       '<span class="sb-on">' + '█'.repeat(filled) + '</span><span class="sb-off">' + '░'.repeat(10 - filled) + '</span>';
-    const possLbl = useEn ? 'POSS' : 'ምሓዝ';
-    const shotLbl = useEn ? 'SHOT' : 'ፍተነ';
+    const possLbl = useEn ? 'POSS' : 'ዋንነት';
+    const shotLbl = useEn ? 'SHOT' : 'ፈተነ';
     const onLbl = useEn ? 'ON' : 'መርበብ';
     const hTag = ms.h ? esc(trClub(ms.h)) + ' ' : '';
     const aTag = ms.a ? ' ' + esc(trClub(ms.a)) : '';
@@ -985,12 +986,39 @@
     }
   }
 
+  function orderAllFeedItems(items) {
+    const byNewest = (a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime();
+    const news = [];
+    const formulas = [];
+    for (const it of items) {
+      if (it.type === 'MATCH' || it.sourceType === 'leon-data') formulas.push(it);
+      else news.push(it);
+    }
+    news.sort(byNewest);
+    formulas.sort(byNewest);
+    // Keep latest breaking NEWS right at the top: interleave 2 NEWS : 1 MATCH/STAT
+    const out = [];
+    let ni = 0;
+    let fi = 0;
+    while (ni < news.length || fi < formulas.length) {
+      if (ni < news.length) out.push(news[ni++]);
+      if (ni < news.length) out.push(news[ni++]);
+      if (fi < formulas.length) out.push(formulas[fi++]);
+    }
+    return out;
+  }
+
   function renderArticles() {
     $('lgBar').classList.add('hide');
     let list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
     // In TI mode, strictly show only translated Tigrigna items (never leak untranslated English pending docs)
     if (S.lang === 'ti') {
       list = list.filter((x) => hasGeez(x.tiBody));
+    }
+    if (S.filter === 'ALL') {
+      list = orderAllFeedItems(list);
+    } else {
+      list = [...list].sort((a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime());
     }
     $('meta').textContent = list.length + ' ITEMS';
 
@@ -2302,6 +2330,15 @@
   }
   document.addEventListener('visibilitychange', maybeRefreshOnReturn);
   window.addEventListener('focus', maybeRefreshOnReturn);
+
+  // Gentle 3-minute foreground auto-refresh so open tabs update automatically (0 background polling)
+  setInterval(() => {
+    if (document.visibilityState && document.visibilityState !== 'visible') return;
+    if (Date.now() - lastSyncTs < AUTO_POLL_MS) return;
+    loadAll(true);
+    if (S.filter === 'TABLES') loadTables(true);
+    if (S.filter === 'PL_STATS') loadFpl(true);
+  }, AUTO_POLL_MS);
 
   loadAll(false);
 })();

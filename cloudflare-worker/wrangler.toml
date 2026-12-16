@@ -5,7 +5,13 @@ compatibility_date = "2026-12-01"
 [vars]
 LLM_MODEL_TAG = "full100_sft_v5"
 LLM_TIMEOUT_MS = "95000"
+GITHUB_REPO = "benyunama/tigrigna-firebase-hub"
+
+[triggers]
+# Reliable Cloudflare Cron Triggers (optional GitHub workflow_dispatch when GITHUB_DISPATCH_TOKEN secret is set)
+crons = ["7,37 * * * *", "17 */2 * * *"]
 
 # Set secrets via Wrangler CLI before deploying (never commit real secrets):
 #   npx wrangler secret put LLM_ENDPOINT_URL
 #   npx wrangler secret put LLM_API_KEY
+#   npx wrangler secret put GITHUB_DISPATCH_TOKEN   # optional fine-grained PAT (Actions: Read & Write)
