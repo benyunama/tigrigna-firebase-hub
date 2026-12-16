@@ -995,6 +995,7 @@ function buildPlFiveAngleStatCandidates({
           angle: 'SHARP_VS_WASTEFUL',
           name1: pDisp,
           team1: p.team,
+          pos: p.pos,
           isSharp,
           absDiff,
           goals: p.goals,
@@ -1023,11 +1024,12 @@ function buildPlFiveAngleStatCandidates({
       : '';
     const formStr = round1(p.form);
     const transfersIn = p.transfersInEvent > 0 ? p.transfersInEvent : p.points;
+    const transfersInStr = Number(transfersIn).toLocaleString('en-US');
     const lines = [
       `${p.fullName} of ${p.team} leads Premier League form at ${formStr}.`,
-      `${transfersIn} fantasy managers brought in ${p.fullName} this round.`,
+      `${transfersInStr} fantasy followers brought in ${p.fullName} this round.`,
       nextOpp
-        ? `${p.fullName} has ${p.goals} goals and ${p.assists} assists ahead of ${p.team} vs ${nextOpp}.`
+        ? `${p.fullName} had ${p.goals} goals and ${p.assists} assists ahead of ${p.team} vs ${nextOpp}.`
         : `${p.fullName} has recorded ${p.goals} goals and ${p.assists} assists this season.`,
     ];
     const deltaHash = computeDeltaHash('PL_STAT_ANGLE', ['HOT_FORM_WAVE', p.fullKey, formStr, transfersIn, nextOpp]);
@@ -1089,6 +1091,7 @@ function buildPlFiveAngleStatCandidates({
           angle: 'PLAYMAKER_HUB',
           name1: p1.fullName,
           team1: p1.team,
+          pos: p1.pos,
           assists: p1.assists,
           goals: p1.goals,
           goalInv,

@@ -1653,7 +1653,7 @@ async function main() {
   // FPL_INJURY_ALERT is now $0 GPU deterministic template
   const injStory = plUclBuilt.find((s) => s.formula === 'FPL_INJURY_ALERT');
   assert.equal(injStory.nlgMode, 'deterministic_template', 'FPL_INJURY_ALERT must render via $0 GPU deterministic template');
-  assert.ok(injStory.tiBody.includes('ድሉውነት') && injStory.tiBody.includes('75%') && injStory.tiBody.includes('38.2%'));
+  assert.ok(injStory.tiBody.includes('ሓበሬታ ብዛዕባ ምስላፍ') && injStory.tiBody.includes('75%') && injStory.tiBody.includes('38.2%'));
   assert.equal(/[A-Za-z]/.test(injStory.tiBody), false, 'Deterministic FPL_INJURY_ALERT must have zero Latin leaks');
 
   // End-to-end shielded LLM translation path (`nlgMode: 'llm_shielded'`) still works cleanly when invoked
@@ -2640,14 +2640,20 @@ async function main() {
   assert.equal(shortDisplayPlayerName('Alysson Edward Franco da Rocha dos Santos', 'Alysson'), 'Alysson');
   assert.equal(shortDisplayPlayerName('Erling Haaland', 'Haaland'), 'Erling Haaland');
 
-  // 17b. SHARP_VS_WASTEFUL & PLAYMAKER_HUB: `እዚ ተጻዋታይ` variation, standardized xG clause, no duplicate `ካልኣይ`
+  // 17b. SHARP_VS_WASTEFUL & PLAYMAKER_HUB: position noun, standardized xG with `ዝነበረ`, assists idiom, no duplicate `ካልኣይ`
   const sharpCard = renderedStats.find((s) => s.angle === 'SHARP_VS_WASTEFUL');
   const playCard = renderedStats.find((s) => s.angle === 'PLAYMAKER_HUB');
-  assert.ok(sharpCard && sharpCard.tiBody.includes('እዚ ተጻዋታይ'), `Expected እዚ ተጻዋታይ in SHARP_VS_WASTEFUL: ${sharpCard?.tiBody}`);
-  assert.ok(sharpCard.tiBody.includes('ካብቲ ከመዝግቦ ዝግብኦ'), `Expected standardized xG clause in SHARP_VS_WASTEFUL: ${sharpCard.tiBody}`);
-  assert.ok(playCard && playCard.tiBody.includes('እዚ ተጻዋታይ'), `Expected እዚ ተጻዋታይ in PLAYMAKER_HUB: ${playCard?.tiBody}`);
+  const formCard = renderedStats.find((s) => s.angle === 'HOT_FORM_WAVE');
+  const wallCard = renderedStats.find((s) => s.angle === 'WALL_IN_GOAL');
+  assert.ok(sharpCard && /(?:እዚ\s+ተጻዋታይ|እዚ\s+ኣጥቃዓይ)/.test(sharpCard.tiBody), `Expected position noun in SHARP_VS_WASTEFUL: ${sharpCard?.tiBody}`);
+  assert.ok(sharpCard.tiBody.includes('ካብቲ ከመዝግቦ ዝግብኦ ዝነበረ'), `Expected standardized xG with ዝነበረ in SHARP_VS_WASTEFUL: ${sharpCard.tiBody}`);
+  assert.ok(sharpCard.tiBody.includes('ንሸቶ ዝኾና ኮዓሳሱ'), `Expected ንሸቶ ዝኾና ኮዓሳሱ in SHARP_VS_WASTEFUL: ${sharpCard.tiBody}`);
+  assert.ok(playCard && /(?:እዚ\s+ተጻዋታይ|እዚ\s+ኣጥቃዓይ)/.test(playCard.tiBody), `Expected position noun in PLAYMAKER_HUB: ${playCard?.tiBody}`);
   assert.equal(playCard.tiBody.includes('ኣብ ካልኣይ ደረጃ'), false, `Must not duplicate ካልኣይ in PLAYMAKER_HUB: ${playCard.tiBody}`);
+  assert.ok(playCard.tiBody.includes('ንሸቶ ዝኾና ኮዓሳሱ'), `Expected ንሸቶ ዝኾና ኮዓሳሱ in PLAYMAKER_HUB: ${playCard.tiBody}`);
   assert.ok(playCard.tiBody.includes('ካልኣይ ኮይኑ ይስዕቦ ኣሎ'), `Expected clean runner-up phrasing in PLAYMAKER_HUB: ${playCard.tiBody}`);
+  assert.ok(formCard && /(?:ሰዓብቲ|ተኸታተልቲ)\s+ፋንታሲ/.test(formCard.tiBody) && formCard.tiBody.includes('210,000') && formCard.tiBody.includes('ኔሩ።'), `Expected FPL followers, comma format & past tense ኔሩ in HOT_FORM_WAVE: ${formCard?.tiBody}`);
+  assert.ok(wallCard && wallCard.tiBody.includes('ጎል ክኾና ዝግብአን ኮዓሳሱ ብምድሓን') && !wallCard.tiBody.includes('መርበቡ ካብ ሸቶ ሓልዩ'), `Expected polished GK phrasing in WALL_IN_GOAL: ${wallCard?.tiBody}`);
 
   // 17c. SMASH_AND_GRAB second-team possession phrasing + concrete standings consequence
   const smashResultTi = renderDeterministicTigrigna(
@@ -2879,9 +2885,41 @@ async function main() {
     template: 'PL_TABLE_DELTA',
     vars: { trigger: 'STREAK_MILESTONE', streakKind: 'WIN_STREAK', streakCount: 5, team1: 'Arsenal', team2: 'Liverpool', points1: 37, points2: 34, played1: 16, gap: 3, focusTeam: 'Aston Villa', focusPos: 3, focusPts: 33, focusPlayed: 16, focusGd: '+14' },
   }, 'seed_stk_0');
-  assert.ok(streakCardTi.includes('ኣስቶን ቪላ') && streakCardTi.includes('33 ነጥቢ') && !streakCardTi.includes('ኣርሰናል'), `STREAK_MILESTONE must stay on streaking club: ${streakCardTi}`);
+  assert.ok(streakCardTi.includes('ኣስቶን ቪላ') && streakCardTi.includes('33 ነጥቢ') && streakCardTi.includes('ሓያል ብቕዓት ተርኢ ኣላ።') && !streakCardTi.includes('ኣርሰናል'), `STREAK_MILESTONE must stay on streaking club with present continuous ተርኢ ኣላ: ${streakCardTi}`);
 
-  console.log('ALL Native Eritrean Tigrigna Editorial Polish (Sections A-C) & 3-League Focus (PL,PD,SA) tests PASSED (18/18).');
+  // D12-D17: Striker noun `እዚ ኣጥቃዓይ`, varied minutes, `ምስ ቀዳሞት 11`, GK runner-up `ሓላው ልዳት`, Injury headline without club
+  const fwdSharpTi = renderDeterministicTigrigna({
+    template: 'PL_STAT_ANGLE',
+    vars: { angle: 'SHARP_VS_WASTEFUL', name1: 'Erling Haaland', team1: 'Manchester City', pos: 'FWD', isSharp: true, absDiff: '3.6', goals: 17, xg: '13.4', assists: 2, minutes: 1410 },
+  }, 'seed_fwd_0');
+  assert.ok(fwdSharpTi.includes('እዚ ኣጥቃዓይ') && fwdSharpTi.includes('ካብቲ ከመዝግቦ ዝግብኦ ዝነበረ 13.4 ሸቶታት 17 ሸቶታት'), `Expected FWD noun + ዝነበረ xG: ${fwdSharpTi}`);
+  assert.ok(/(?:ማልያ ጋንታኡ ወድዩ ኣብ ዝተጻወተለን|ኣብ ሜዳ ካብ ዝወረደለን) 1410 ደቓይቕ/.test(fwdSharpTi), `Expected varied minutes phrasing: ${fwdSharpTi}`);
+
+  const gkDualTi = renderDeterministicTigrigna({
+    template: 'PL_STAT_ANGLE',
+    vars: { angle: 'WALL_IN_GOAL', name1: 'David Raya', team1: 'Arsenal', cleanSheets: 9, saves: 54, minutes: 1440, name2: 'Alisson Becker', team2: 'Liverpool', cleanSheets2: 8 },
+  }, 'seed_gk_2');
+  assert.ok(gkDualTi.includes('ሓላው ልዳት ሊቨርፑል ኣሊሶን በከር') && gkDualTi.includes('54 ጎል ክኾና ዝግብአን ኮዓሳሱ ብምድሓን'), `Expected ሓላው ልዳት for runner-up GK & saves idiom: ${gkDualTi}`);
+
+  const injHeadlineTi = renderDeterministicTigrigna({
+    template: 'FPL_INJURY_ALERT',
+    vars: { player: 'Bukayo Saka', team: 'Arsenal', ownership: '44.2', status: 'd', chance: 50 },
+  }, 'seed_inj_h');
+  assert.ok(injHeadlineTi.startsWith('ሓበሬታ ብዛዕባ ምስላፍ ቡካዮ ሳካ።') && injHeadlineTi.includes('ተኸታተልቲ ፋንታሲ'), `Expected club-free injury headline & FPL followers: ${injHeadlineTi}`);
+
+  const enrWorkload = enrichRssArticleWithPlayerContext({
+    enTitle: 'Cole Palmer trains with Chelsea',
+    enBody: 'Cole Palmer completed training with Chelsea ahead of the weekend.',
+    tiBody: 'ኮል ፓልመር ምስ ቸልሲ ልምምድ ኣካይዱ።',
+    players: [{ id: 10, fn: 'Cole Palmer', n: 'Palmer', t: 'CHE', p: 'MID', g: 0, a: 0, xg: 0, m: 1390, st: 16, yc: 1 }],
+    recentFactTypes: [],
+    now: plNow,
+  });
+  assert.equal(enrWorkload.factType, 'WORKLOAD');
+  assert.ok(enrWorkload.addedTi.includes('ምስ ቀዳሞት 11 ብምስላፍ'), `Expected ምስ ቀዳሞት 11 in WORKLOAD enricher: ${enrWorkload.addedTi}`);
+  assert.equal(checkScoreGuard(enrWorkload.addedEn, enrWorkload.addedTi).needsRetry, false, `Digit parity on WORKLOAD enricher:\nEN: ${enrWorkload.addedEn}\nTI: ${enrWorkload.addedTi}`);
+
+  console.log('ALL 17 Native Eritrean Tigrigna Editorial Polish & 3-League Focus (PL,PD,SA) tests PASSED (18/18).');
 }
 
 main().catch((err) => {

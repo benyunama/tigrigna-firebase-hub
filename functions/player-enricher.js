@@ -407,19 +407,19 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
   // 2. Sharp vs. Expected Output (goals vs xG, or goals + assists)
   const mentionsOutput =
     /\b(?:goals?|scored|assists?|expected\s+goals|\bxg\b|\bxgi\b|goal\s+involvements?)\b/i.test(enLow) ||
-    /(?:ሸቶታት|ሓገዝ\s+ሸቶ|ከመዝግቦ\s+ዝግብኦ)/.test(tiStr);
+    /(?:ሸቶታት|ንሸቶ\s+ዝኾና\s+ኮዓሳሱ|ሓገዝ\s+ሸቶ|ከመዝግቦ\s+ዝግብኦ)/.test(tiStr);
   if (!mentionsOutput && ((player.goals >= 3 && player.xg > 0) || player.goals + player.assists >= 4)) {
     let ti;
     let en;
     if (player.goals >= 3 && player.xg > 0 && Math.abs(player.goals - player.xg) >= 1.2) {
       const xgStr = round1(player.xg);
-      ti = `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ካብቲ ከመዝግቦ ዝግብኦ ${xgStr} ሸቶታት ${player.goals} ሸቶታት ኣመዝጊቡ ኣሎ።`;
+      ti = `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ካብቲ ከመዝግቦ ዝግብኦ ዝነበረ ${xgStr} ሸቶታት ${player.goals} ሸቶታት ኣመዝጊቡ ኣሎ።`;
       en = `${shownName} has scored ${player.goals} Premier League goals from ${xgStr} expected goals this season.`;
     } else if (player.goals > 0 && player.assists > 0) {
-      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.goals} ሸቶታትን ${player.assists} ሓገዝ ሸቶን ኣመዝጊቡ ኣሎ።`;
+      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.goals} ሸቶታትን ${player.assists} ንሸቶ ዝኾና ኮዓሳሱን ኣመዝጊቡ ኣሎ።`;
       en = `${shownName} has recorded ${player.goals} goals and ${player.assists} assists for ${player.team} in the Premier League this season.`;
     } else if (player.assists >= 3) {
-      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.assists} ሓገዝ ሸቶ ኣመዝጊቡ ኣሎ።`;
+      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.assists} ንሸቶ ዝኾና ኮዓሳሱ ኣበርኪቱ ኣሎ።`;
       en = `${shownName} has provided ${player.assists} Premier League assists for ${player.team} this season.`;
     } else {
       ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.goals} ሸቶታት ኣመዝጊቡ ኣሎ።`;
@@ -431,26 +431,30 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
   // 3. Workload / Starts & Minutes
   const mentionsWorkload =
     /\b(?:minutes?|starts?|started\s+\d+|appearances?)\b/i.test(enLow) ||
-    /(?:ደቓይቕ|ካብ\s+ፈለማ)/.test(tiStr);
+    /(?:ደቓይቕ|ቀዳሞት\s+11|ካብ\s+ፈለማ)/.test(tiStr);
   if (!mentionsWorkload && player.starts >= 3 && player.minutes >= 270) {
-    const ti = `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ኣብ ${player.starts} ጸወታታት ካብ ፈለማ ብምስላፍ ብጠቕላላ ${player.minutes} ደቓይቕ ተጻዊቱ ኣሎ።`;
-    const en = `${player.fullName} has made ${player.starts} Premier League starts and played ${player.minutes} minutes for ${player.team} this season.`;
+    const useJersey = (player.id || player.minutes) % 2 === 0;
+    const ti = useJersey
+      ? `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ብምስላፍ ማልያ ጋንታኡ ወድዩ ኣብ ዝተጻወተለን ${player.minutes} ደቓይቕ ተሳቲፉ ኣሎ።`
+      : `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ብምስላፍ ኣብ ሜዳ ካብ ዝወረደለን ${player.minutes} ደቓይቕ ተሳቲፉ ኣሎ።`;
+    const en = `${shownName} has made ${player.starts} Premier League starting 11 appearances across ${player.minutes} minutes for ${player.team} this season.`;
     facts.push({ factType: 'WORKLOAD', priority: 78, ti, en });
   }
 
   // 4. Goalkeeper / Defender Wall (Clean Sheets & Saves)
   const mentionsWall =
     /\b(?:clean\s+sheets?|saves?|shutouts?)\b/i.test(enLow) ||
-    /(?:መርበቡ|መርበቦም|ኣድሒኑ|ምድሓን)/.test(tiStr);
+    /(?:መርበቡ|ልዳቱ|መርበቦም|ኣድሒኑ|ምድሓን)/.test(tiStr);
   if (!mentionsWall && (player.pos === 'GK' || player.pos === 'DEF') && (player.cleanSheets >= 3 || player.saves >= 20)) {
+    const csPhrase = (player.id || player.cleanSheets) % 2 === 0 ? 'መርበቡ ከየድረፈ' : 'ልዳቱ ከየድረፈ';
     const ti =
-      player.pos === 'GK' && player.saves > 0
-        ? `ሓላው ልዳት ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ኣብ ${player.cleanSheets} ጸወታታት መርበቡ ካብ ሸቶ ሓልዩ ${player.saves} ኩዕሶታት ኣድሒኑ ኣሎ።`
-        : `ተኸላኻሊ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ምስ ${clubTi} ኣብ ${player.cleanSheets} ጸወታታት መርበቦም ካብ ሸቶ ሓልዮም ኣለዉ።`;
+      player.pos === 'GK' && player.saves > 0 && player.minutes > 0
+        ? `ሓላው ልዳት ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ኣብ ${player.cleanSheets} ጸወታታት ሸቶ ከይተመዝገቦ ${csPhrase}፡ ኣብተን ዝተጻወተለን ${player.minutes} ደቓይቕ ${player.saves} ጎል ክኾና ዝግብአን ኮዓሳሱ ብምድሓን ን${clubTi} ሓጊዙ ኣሎ።`
+        : `ተኸላኻሊ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ምስ ${clubTi} ኣብ ${player.cleanSheets} ጸወታታት ሸቶ ከይተመዝገቦም ልዳቶም ከየድረፉ ሓሊፎም ኣለዉ።`;
     const en =
-      player.pos === 'GK' && player.saves > 0
-        ? `${player.fullName} has kept ${player.cleanSheets} Premier League clean sheets and made ${player.saves} saves for ${player.team} this season.`
-        : `${player.fullName} has helped ${player.team} keep ${player.cleanSheets} Premier League clean sheets this season.`;
+      player.pos === 'GK' && player.saves > 0 && player.minutes > 0
+        ? `${shownName} has kept ${player.cleanSheets} Premier League clean sheets and made ${player.saves} saves in ${player.minutes} minutes for ${player.team} this season.`
+        : `${shownName} has helped ${player.team} keep ${player.cleanSheets} Premier League clean sheets this season.`;
     facts.push({ factType: 'WALL', priority: 86, ti, en });
   }
 
@@ -461,11 +465,11 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
   const ageInfo = player.dob ? computeVerifiedAgeAndBirthday(player.dob, now) : null;
   if (!mentionsAge && ageInfo && player.minutes > 0) {
     const ti = ageInfo.nearBirthday && player.starts > 0
-      ? `ወዲ ${ageInfo.age} ዓመት ${nameTi} ኣብዘን መዓልታት መዓልቲ ልደቱ ከብዕል ከሎ፡ ኣብዚ ወቕቲ ን${clubTi} ኣብ ${player.starts} ጸወታታት ካብ ፈለማ ተሰሊፉ ኣሎ።`
-      : `ወዲ ${ageInfo.age} ዓመት ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ${player.minutes} ደቓይቕ ተጻዊቱ ኣሎ።`;
+      ? `ወዲ ${ageInfo.age} ዓመት ${nameTi} ኣብዘን መዓልታት መዓልቲ ልደቱ ከብዕል ከሎ፡ ኣብዚ ወቕቲ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ተሰሊፉ ኣሎ።`
+      : `ወዲ ${ageInfo.age} ዓመት ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ማልያ ${clubTi} ወድዩ ኣብ ዝተጻወተለን ${player.minutes} ደቓይቕ ተሳቲፉ ኣሎ።`;
     const en = ageInfo.nearBirthday && player.starts > 0
-      ? `${ageInfo.age}-year-old ${player.fullName}, celebrating a birthday this week, has made ${player.starts} Premier League starts for ${player.team}.`
-      : `${ageInfo.age}-year-old ${player.fullName} has played ${player.minutes} Premier League minutes for ${player.team} this season.`;
+      ? `${ageInfo.age}-year-old ${shownName}, celebrating a birthday this week, has made ${player.starts} Premier League starting 11 appearances for ${player.team}.`
+      : `${ageInfo.age}-year-old ${shownName} has played ${player.minutes} Premier League minutes for ${player.team} this season.`;
     facts.push({
       factType: 'VERIFIED_AGE',
       priority: ageInfo.nearBirthday ? 92 : 74,
