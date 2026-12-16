@@ -256,7 +256,7 @@ async function main() {
     [109, 101, 100, 105, 99, 97, 116, 105, 111, 110],
   ].map((codes) => String.fromCharCode(...codes));
   const forbidden = new RegExp(`(?:${blockedTerms.join('|')})`, 'i');
-  for (const rel of ['src/gateway-core.js', 'src/sports-scores.js', 'src/worker.js', 'wrangler.toml', 'package.json', 'test-worker.js']) {
+  for (const rel of ['src/gateway-core.js', 'src/sports-scores.js', 'src/live-pl.js', 'src/worker.js', 'wrangler.toml', 'package.json', 'test-worker.js']) {
     const txt = fs.readFileSync(path.join(__dirname, rel), 'utf8');
     assert.equal(forbidden.test(txt), false, `Forbidden token found in ${rel}`);
   }
@@ -301,7 +301,117 @@ async function main() {
   assert.equal(fastCron.ok, true);
   assert.equal(fastCron.workflowFile, 'sync-sports-fast.yml');
 
-  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (10/10).');
+  // 11. GET /live-pl returns live & halftime PL matches with scorers + 60s cache + soft-fail
+  const liveRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/live-pl'),
+    {
+      __fetchImpl: async (u) => {
+        assert.ok(String(u).includes('eng.1/scoreboard'));
+        return new Response(
+          JSON.stringify({
+            events: [
+              {
+                id: '701',
+                competitions: [
+                  {
+                    status: { displayClock: "63'", type: { state: 'in', name: 'STATUS_IN_PROGRESS', shortDetail: "63'" } },
+                    competitors: [
+                      { homeAway: 'home', score: '2', team: { id: '359', shortDisplayName: 'Arsenal' } },
+                      { homeAway: 'away', score: '1', team: { id: '382', shortDisplayName: 'Man City' } },
+                    ],
+                    details: [
+                      {
+                        scoringPlay: true,
+                        penaltyKick: false,
+                        ownGoal: false,
+                        clock: { displayValue: "23'" },
+                        team: { id: '359' },
+                        athletesInvolved: [{ shortName: 'B. Saka' }],
+                      },
+                      {
+                        scoringPlay: true,
+                        penaltyKick: true,
+                        ownGoal: false,
+                        clock: { displayValue: "51'" },
+                        team: { id: '382' },
+                        athletesInvolved: [{ shortName: 'E. Haaland' }],
+                      },
+                      {
+                        scoringPlay: false,
+                        yellowCard: true,
+                        clock: { displayValue: "55'" },
+                        team: { id: '359' },
+                        athletesInvolved: [{ shortName: 'D. Rice' }],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                id: '702',
+                competitions: [
+                  {
+                    status: { displayClock: "45'", type: { state: 'in', name: 'STATUS_HALFTIME', shortDetail: 'HT' } },
+                    competitors: [
+                      { homeAway: 'home', score: '0', team: { id: '364', shortDisplayName: 'Liverpool' } },
+                      { homeAway: 'away', score: '0', team: { id: '363', shortDisplayName: 'Chelsea' } },
+                    ],
+                    details: [],
+                  },
+                ],
+              },
+              {
+                id: '703',
+                competitions: [
+                  {
+                    status: { displayClock: "90'", type: { state: 'post', name: 'STATUS_FULL_TIME', shortDetail: 'FT' } },
+                    competitors: [
+                      { homeAway: 'home', score: '3', team: { id: '360', shortDisplayName: 'Man United' } },
+                      { homeAway: 'away', score: '0', team: { id: '368', shortDisplayName: 'Everton' } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      },
+    }
+  );
+  assert.equal(liveRes.status, 200);
+  assert.equal(liveRes.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(liveRes.headers.get('Cache-Control'), 'public, max-age=60');
+  const liveJson = await liveRes.json();
+  assert.ok(liveJson.updatedAt);
+  assert.equal(liveJson.live.length, 2);
+  assert.equal(liveJson.live[0].home, 'Arsenal');
+  assert.equal(liveJson.live[0].awayScore, 1);
+  assert.equal(liveJson.live[0].clock, "63'");
+  assert.equal(liveJson.live[0].state, 'IN_PLAY');
+  assert.equal(liveJson.live[0].scorers.length, 2);
+  assert.equal(liveJson.live[0].scorers[0].player, 'B. Saka');
+  assert.equal(liveJson.live[0].scorers[0].team, 'h');
+  assert.equal(liveJson.live[0].scorers[1].penalty, true);
+  assert.equal(liveJson.live[0].scorers[1].team, 'a');
+  assert.equal(liveJson.live[1].clock, 'HT');
+  assert.equal(liveJson.live[1].state, 'PAUSED');
+
+  // Soft-fail on upstream error returns HTTP 200 with live: []
+  const liveErrRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/live-pl'),
+    {
+      __fetchImpl: async () => {
+        throw new Error('upstream timeout');
+      },
+    }
+  );
+  assert.equal(liveErrRes.status, 200);
+  const liveErrJson = await liveErrRes.json();
+  assert.deepEqual(liveErrJson.live, []);
+  assert.ok(liveErrJson.updatedAt);
+
+  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (11/11).');
 }
 
 main().catch((err) => {

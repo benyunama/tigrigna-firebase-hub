@@ -11,6 +11,7 @@
 
 const crypto = require('node:crypto');
 const { renderDeterministicTigrigna } = require('./tigrigna-nlg-templates');
+const { buildPlEditorialStories } = require('./story-angle-engine');
 
 const DEFAULT_ADAPTER_TIMEOUT_MS = 9500;
 const FPL_FIXTURES_TIMEOUT_MS = 9000;
@@ -39,6 +40,42 @@ const COMP_META_BY_CODE = Object.freeze(
 );
 
 const COVERED_COMP_CODES = Object.freeze(BIG5_AND_UCL_LEAGUES.map((lg) => lg.code));
+const DEFAULT_ACTIVE_LEAGUES = 'PL';
+
+/**
+ * Parses `ACTIVE_LEAGUES` (env string, CSV string, or array; defaults to `'PL'`).
+ * Supports `'PL'`, `'PL,CL'`, `'ALL'` / `'BIG5'` so Big-5/UCL can be re-enabled cleanly anytime.
+ */
+function resolveActiveLeagues(rawOrEnv = DEFAULT_ACTIVE_LEAGUES) {
+  let raw = rawOrEnv;
+  if (rawOrEnv && typeof rawOrEnv === 'object' && !Array.isArray(rawOrEnv)) {
+    raw = rawOrEnv.ACTIVE_LEAGUES ?? rawOrEnv.activeLeagues ?? DEFAULT_ACTIVE_LEAGUES;
+  }
+  const tokens = Array.isArray(raw)
+    ? raw.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean)
+    : String(raw || DEFAULT_ACTIVE_LEAGUES)
+        .split(/[,\s]+/)
+        .map((x) => x.trim().toUpperCase())
+        .filter(Boolean);
+
+  if (tokens.includes('ALL') || tokens.includes('BIG5') || tokens.includes('*')) {
+    return {
+      raw: 'ALL',
+      codes: [...COVERED_COMP_CODES],
+      set: new Set(COVERED_COMP_CODES),
+      isPlOnly: false,
+    };
+  }
+
+  const valid = [...new Set(tokens.filter((c) => Boolean(COMP_META_BY_CODE[c])))];
+  const codes = valid.length > 0 ? valid : ['PL'];
+  return {
+    raw: codes.join(','),
+    codes,
+    set: new Set(codes),
+    isPlOnly: codes.length === 1 && codes[0] === 'PL',
+  };
+}
 
 // In-memory daily cache for Football Charts API (<= 2 requests/day to stay well inside keyless 25/day limit)
 const FOOTBALL_CHARTS_DAILY_CACHE = new Map();
@@ -885,6 +922,8 @@ async function fetchFplPlData({
         const mapped = {
           id: Number(el?.id) || 0,
           name: fullName,
+          firstName: first,
+          secondName: second,
           webName: webName || fullName,
           fullName,
           teamCode,
@@ -894,17 +933,30 @@ async function fetchFplPlData({
           elementType: Number(el?.element_type) || 0,
           goals: Number(el?.goals_scored) || 0,
           assists: Number(el?.assists) || 0,
+          xg: Number.parseFloat(el?.expected_goals) || 0,
+          xa: Number.parseFloat(el?.expected_assists) || 0,
+          xgi: Number.parseFloat(el?.expected_goal_involvements) || 0,
           minutes: Number(el?.minutes) || 0,
+          starts: Number(el?.starts) || 0,
           points: Number(el?.total_points) || 0,
           form: Number.parseFloat(el?.form) || 0,
           cleanSheets: Number(el?.clean_sheets) || 0,
+          goalsConceded: Number(el?.goals_conceded) || 0,
           saves: Number(el?.saves) || 0,
+          yellowCards: Number(el?.yellow_cards) || 0,
+          redCards: Number(el?.red_cards) || 0,
+          bonus: Number(el?.bonus) || 0,
+          nowCost: Number(el?.now_cost) || 0,
+          costChangeEvent: Number(el?.cost_change_event) || 0,
+          transfersInEvent: Number(el?.transfers_in_event) || 0,
+          transfersIn: Number(el?.transfers_in) || 0,
           ownership: Number.parseFloat(el?.selected_by_percent) || 0,
           status: String(el?.status || 'a').toLowerCase(),
           chance: el?.chance_of_playing_next_round === null || el?.chance_of_playing_next_round === undefined
             ? null
             : Number(el.chance_of_playing_next_round),
           news: String(el?.news || '').replace(/\s+/g, ' ').trim(),
+          ...(el?.birth_date ? { dob: String(el.birth_date).slice(0, 10) } : {}),
         };
         if (mapped.id && mapped.name) playerById[mapped.id] = mapped;
         return mapped;
@@ -948,6 +1000,7 @@ async function fetchFplPlData({
       records: players.length,
       data: {
         fetchedAt: now.toISOString(),
+        players,
         topScorers,
         topAssists,
         topForm,
@@ -974,19 +1027,131 @@ function extractEspnTeamStats(statsArr) {
   for (const s of Array.isArray(statsArr) ? statsArr : []) {
     if (s?.name) byName.set(String(s.name), String(s.displayValue ?? ''));
   }
-  const num = (key) => {
-    const raw = byName.get(key);
-    if (raw === undefined || raw === '') return null;
-    const v = Number.parseFloat(raw.replace('%', ''));
-    return Number.isFinite(v) ? v : null;
+  const num = (...keys) => {
+    for (const key of keys) {
+      const raw = byName.get(key);
+      if (raw === undefined || raw === '') continue;
+      const v = Number.parseFloat(raw.replace('%', '').replace(/,/g, ''));
+      if (Number.isFinite(v)) return v;
+    }
+    return null;
   };
+  const totalPasses = num('totalPasses', 'passes');
+  const accuratePasses = num('accuratePasses');
+  let passPct = num('passPct', 'accuratePassesPct', 'passCompletionPct');
+  if (passPct !== null && passPct > 0 && passPct <= 1) {
+    passPct = passPct * 100;
+  }
+  if (passPct === null && totalPasses && totalPasses > 0 && accuratePasses !== null) {
+    passPct = Math.round((accuratePasses / totalPasses) * 100);
+  }
   return {
     possessionPct: num('possessionPct'),
     totalShots: num('totalShots'),
     shotsOnTarget: num('shotsOnTarget'),
     wonCorners: num('wonCorners'),
     saves: num('saves'),
+    totalPasses: totalPasses !== null ? Math.round(totalPasses) : null,
+    passPct: passPct !== null ? Math.round(passPct) : null,
+    foulsCommitted: num('foulsCommitted', 'fouls'),
+    yellowCards: num('yellowCards'),
+    redCards: num('redCards'),
   };
+}
+
+function parseClockMinute(rawClock) {
+  const s = String(rawClock || '').trim();
+  const m = s.match(/(\d{1,3})(?:\s*\+\s*(\d{1,2}))?/);
+  if (!m) return null;
+  const base = Number(m[1]);
+  const added = m[2] ? Number(m[2]) : 0;
+  return Number.isFinite(base) ? base + added : null;
+}
+
+/**
+ * Extracts compact goal & red-card timeline events from ESPN `/summary?event={id}`
+ * (`keyEvents` or `header.competitions[0].details`), keeping payload ultra-lean.
+ */
+function extractEspnMatchEvents(sumJson, { homeId, homeKey, awayId, awayKey } = {}) {
+  const rawEvents = Array.isArray(sumJson?.keyEvents) && sumJson.keyEvents.length > 0
+    ? sumJson.keyEvents
+    : Array.isArray(sumJson?.header?.competitions?.[0]?.details)
+      ? sumJson.header.competitions[0].details
+      : [];
+  const events = [];
+
+  for (const ev of rawEvents) {
+    const typeTxt = String(ev?.type?.text || ev?.type?.shortText || '').toLowerCase();
+    const isGoal = Boolean(ev?.scoringPlay) || /\bgoal\b|penalty\s*-\s*scored|own\s+goal/.test(typeTxt);
+    const isRed = /\bred\s+card\b|second\s+yellow/.test(typeTxt) || Boolean(ev?.redCard);
+    if (!isGoal && !isRed) continue;
+
+    const min = parseClockMinute(ev?.clock?.displayValue || ev?.clock?.value || '');
+    if (min === null) continue;
+
+    const tId = ev?.team?.id ? String(ev.team.id) : '';
+    const tKey = normalizeClubKey(ev?.team?.displayName || ev?.team?.shortDisplayName || '');
+    const side =
+      (homeId && tId === String(homeId)) || (homeKey && tKey === homeKey)
+        ? 'h'
+        : (awayId && tId === String(awayId)) || (awayKey && tKey === awayKey)
+          ? 'a'
+          : '';
+    if (!side) continue;
+
+    const parts = Array.isArray(ev?.participants) ? ev.participants : Array.isArray(ev?.athletesInvolved) ? ev.athletesInvolved : [];
+    const pickName = (p) => {
+      const ath = p?.athlete || p || {};
+      const shortN = String(ath.shortName || ath.displayName || '').trim();
+      const fullN = String(ath.displayName || shortN).trim();
+      if (!fullN) return '';
+      const words = fullN.split(/\s+/);
+      return words.length >= 4 && shortN ? shortN : fullN;
+    };
+    const player = pickName(parts[0]);
+    if (!player) continue;
+
+    if (isGoal) {
+      const assist = parts.length >= 2 ? pickName(parts[1]) : '';
+      const pen = Boolean(ev?.penaltyKick) || /\bpenalty\b/.test(typeTxt);
+      const og = Boolean(ev?.ownGoal) || /\bown\s+goal\b/.test(typeTxt);
+      const item = { kind: 'G', min, player, team: side };
+      if (assist && assist !== player) item.assist = assist;
+      if (pen) item.pen = true;
+      if (og) item.og = true;
+      events.push(item);
+    } else {
+      events.push({ kind: 'RC', min, player, team: side });
+    }
+  }
+
+  events.sort((a, b) => a.min - b.min);
+  return events.slice(0, 14);
+}
+
+function buildCompactStatsMap(homeStats, awayStats) {
+  if (!homeStats || !awayStats) return null;
+  const stats = {};
+  const pair = (key, hv, av) => {
+    if (typeof hv === 'number' && typeof av === 'number' && Number.isFinite(hv) && Number.isFinite(av)) {
+      stats[key] = [Math.round(hv), Math.round(av)];
+    }
+  };
+  if (typeof homeStats.possessionPct === 'number' && typeof awayStats.possessionPct === 'number') {
+    const hp = Math.round(homeStats.possessionPct);
+    const ap = Math.abs(homeStats.possessionPct + awayStats.possessionPct - 100) <= 1.5 ? 100 - hp : Math.round(awayStats.possessionPct);
+    stats.poss = [hp, ap];
+  }
+  pair('shots', homeStats.totalShots, awayStats.totalShots);
+  pair('sot', homeStats.shotsOnTarget, awayStats.shotsOnTarget);
+  pair('passes', homeStats.totalPasses, awayStats.totalPasses);
+  pair('passAcc', homeStats.passPct, awayStats.passPct);
+  pair('corners', homeStats.wonCorners, awayStats.wonCorners);
+  pair('fouls', homeStats.foulsCommitted, awayStats.foulsCommitted);
+  pair('saves', homeStats.saves, awayStats.saves);
+  pair('yc', homeStats.yellowCards, awayStats.yellowCards);
+  pair('rc', homeStats.redCards, awayStats.redCards);
+  return Object.keys(stats).length > 0 ? stats : null;
 }
 
 function extractEspnRosterLineup(rostersArr, { homeId, homeKey, awayId, awayKey } = {}) {
@@ -1029,11 +1194,12 @@ function extractEspnRosterLineup(rostersArr, { homeId, homeKey, awayId, awayKey 
   return out;
 }
 
-function buildEspnMatchDetail(homeStats, awayStats, lineups) {
+function buildEspnMatchDetail(homeStats, awayStats, lineups, events = []) {
   if (!homeStats || !awayStats) return null;
   if (homeStats.possessionPct === null || awayStats.possessionPct === null) return null;
   const hp = Math.round(homeStats.possessionPct);
   const ap = Math.abs(homeStats.possessionPct + awayStats.possessionPct - 100) <= 1.5 ? 100 - hp : Math.round(awayStats.possessionPct);
+  const compactStats = buildCompactStatsMap(homeStats, awayStats);
   return {
     hp,
     ap,
@@ -1049,22 +1215,29 @@ function buildEspnMatchDetail(homeStats, awayStats, lineups) {
     aForm: lineups?.away?.formation || '',
     hXI: Array.isArray(lineups?.home?.startingXI) ? lineups.home.startingXI.slice(0, 11) : [],
     aXI: Array.isArray(lineups?.away?.startingXI) ? lineups.away.startingXI.slice(0, 11) : [],
+    ...(compactStats ? { stats: compactStats } : {}),
+    ...(Array.isArray(events) && events.length > 0 ? { events } : {}),
   };
 }
 
 /**
  * Enriches finished matches in `apps/sports/scoreboard/latest` (`results[]`) with compact
- * ESPN box-score comparison stats & formation starting XIs where clubs/competition match.
+ * ESPN box-score comparison stats, rich `stats` (passes, passAcc, fouls, cards), goal/red-card
+ * `events` timelines, and formation starting XIs where clubs/competition match.
  */
-function attachEspnDetailsToScoreboard(results = [], espnMatches = []) {
+function attachEspnDetailsToScoreboard(results = [], espnMatches = [], { fplFixtures = [] } = {}) {
   if (!Array.isArray(results) || results.length === 0) return [];
-  const withDetail = (Array.isArray(espnMatches) ? espnMatches : []).filter((m) => m && m.detail);
-  if (withDetail.length === 0) return results;
+  const withDetail = (Array.isArray(espnMatches) ? espnMatches : []).filter((m) => m && (m.detail || m.events?.length));
+  const fplList = Array.isArray(fplFixtures) ? fplFixtures : [];
+  if (withDetail.length === 0 && fplList.length === 0) return results;
 
+  let enrichedPlCount = 0;
   return results.map((r) => {
-    if (!r || r.detail) return r;
+    if (!r) return r;
     const comp = String(r.comp || '').toUpperCase();
     if (!COMP_META_BY_CODE[comp]) return r;
+    if (comp === 'PL' && enrichedPlCount >= 15) return r;
+
     const hKey = normalizeClubKey(r.home);
     const aKey = normalizeClubKey(r.away);
     const rMs = new Date(r.utcDate || 0).getTime();
@@ -1080,18 +1253,45 @@ function attachEspnDetailsToScoreboard(results = [], espnMatches = []) {
       return r.homeScore === em.homeScore && r.awayScore === em.awayScore;
     });
 
-    return matched ? { ...r, detail: matched.detail } : r;
+    const fplMatch =
+      comp === 'PL'
+        ? fplList.find((fm) => (fm.homeKey || normalizeClubKey(fm.home)) === hKey && (fm.awayKey || normalizeClubKey(fm.away)) === aKey)
+        : null;
+
+    if (!matched && !fplMatch) return r;
+    if (comp === 'PL') enrichedPlCount++;
+
+    const baseDetail = r.detail || matched?.detail || null;
+    const events =
+      (Array.isArray(matched?.events) && matched.events.length > 0 ? matched.events : null) ||
+      (Array.isArray(baseDetail?.events) && baseDetail.events.length > 0 ? baseDetail.events : null) ||
+      [];
+    const stats = matched?.detail?.stats || baseDetail?.stats || null;
+
+    return {
+      ...r,
+      ...(baseDetail ? { detail: baseDetail } : {}),
+      ...(stats ? { stats } : {}),
+      ...(events.length > 0 ? { events } : {}),
+    };
   });
 }
 
 async function fetchEspnPlUcl({
   now = new Date(),
+  activeLeagues = 'ALL',
   fetchImpl = fetch,
   timeoutMs = DEFAULT_ADAPTER_TIMEOUT_MS,
-  maxSummariesPerComp = 4,
+  maxSummariesPerComp,
   logger = console,
 } = {}) {
-  const leagues = BIG5_AND_UCL_LEAGUES.map((lg) => ({
+  const activeCfg = resolveActiveLeagues(activeLeagues);
+  const perCompCap = Number.isFinite(Number(maxSummariesPerComp))
+    ? Number(maxSummariesPerComp)
+    : activeCfg.isPlOnly
+      ? 15
+      : 4;
+  const leagues = BIG5_AND_UCL_LEAGUES.filter((lg) => activeCfg.set.has(lg.code)).map((lg) => ({
     slug: lg.espnSlug,
     comp: lg.code,
     name: lg.code === 'CL' ? 'UEFA Champions League' : lg.name,
@@ -1117,7 +1317,7 @@ async function fetchEspnPlUcl({
           const completed = events
             .filter((e) => String(e?.status?.type?.state || '').toLowerCase() === 'post')
             .sort((a, b) => new Date(b?.date || 0).getTime() - new Date(a?.date || 0).getTime())
-            .slice(0, maxSummariesPerComp);
+            .slice(0, perCompCap);
 
           await Promise.all(
             completed.map(async (ev) => {
@@ -1138,6 +1338,7 @@ async function fetchEspnPlUcl({
               let homeStats = null;
               let awayStats = null;
               let lineups = null;
+              let matchEvents = [];
               try {
                 const sumRes = await fetchWithTimeout(
                   `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/summary?event=${encodeURIComponent(ev.id)}`,
@@ -1163,12 +1364,18 @@ async function fetchEspnPlUcl({
                     awayId: awayC?.team?.id,
                     awayKey,
                   });
+                  matchEvents = extractEspnMatchEvents(sumJson, {
+                    homeId: homeC?.team?.id,
+                    homeKey,
+                    awayId: awayC?.team?.id,
+                    awayKey,
+                  });
                 }
               } catch (sumErr) {
                 warnings.push(`ESPN summary ${ev.id}: ${sumErr?.message || String(sumErr)}`);
               }
 
-              const detail = buildEspnMatchDetail(homeStats, awayStats, lineups);
+              const detail = buildEspnMatchDetail(homeStats, awayStats, lineups, matchEvents);
               matches.push({
                 id: String(ev.id),
                 comp: lg.comp,
@@ -1181,6 +1388,7 @@ async function fetchEspnPlUcl({
                 homeScore,
                 awayScore,
                 stats: homeStats && awayStats ? { home: homeStats, away: awayStats } : null,
+                ...(matchEvents.length > 0 ? { events: matchEvents } : {}),
                 ...(lineups ? { lineups } : {}),
                 ...(detail ? { detail } : {}),
               });
@@ -2218,6 +2426,7 @@ async function fetchAllPlUclSources({
   env = process.env,
   db = null,
   now = new Date(),
+  activeLeagues,
   prefetchedMatches = null,
   enableUnderstat = false,
   fetchImpl = fetch,
@@ -2226,6 +2435,7 @@ async function fetchAllPlUclSources({
   clubEloTimeoutMs = CLUBELO_TIMEOUT_MS,
   logger = console,
 } = {}) {
+  const activeCfg = resolveActiveLeagues(activeLeagues !== undefined ? activeLeagues : env);
   const understatPromise = enableUnderstat
     ? fetchUnderstatPlXg({ now, fetchImpl, timeoutMs, logger })
     : Promise.resolve({
@@ -2246,13 +2456,33 @@ async function fetchAllPlUclSources({
     .then(async (res) => (res.ok ? { ok: true, raw: await res.json(), status: res.status } : { ok: false, status: res.status }))
     .catch((err) => ({ ok: false, error: err?.name === 'AbortError' ? `FPL fixtures timeout (${Math.min(timeoutMs, FPL_FIXTURES_TIMEOUT_MS)}ms)` : err?.message || String(err) }));
 
+  const uefaPromise = activeCfg.set.has('CL')
+    ? fetchUefaUclMatches({ now, fetchImpl, timeoutMs, logger })
+    : Promise.resolve({
+        ok: false,
+        source: 'uefa-ucl',
+        skipped: true,
+        records: 0,
+        data: { finishedMatches: [], upcomingMatches: [] },
+        warning: `Skipped (ACTIVE_LEAGUES=${activeCfg.raw})`,
+      });
+
   const [footballData, fpl, espn, clubElo, bigBalls, uefa, understat, fotMob, rawFplFx, footballCharts, highlightly] = await Promise.all([
-    fetchFootballDataPlUcl({ apiKey: env.FOOTBALL_DATA_API_KEY, now, prefetchedMatches, fetchImpl, sleepImpl, timeoutMs, logger }),
+    fetchFootballDataPlUcl({
+      apiKey: env.FOOTBALL_DATA_API_KEY,
+      competitions: activeCfg.codes,
+      now,
+      prefetchedMatches,
+      fetchImpl,
+      sleepImpl,
+      timeoutMs,
+      logger,
+    }),
     fetchFplPlData({ now, fetchImpl, timeoutMs, logger }),
-    fetchEspnPlUcl({ now, fetchImpl, timeoutMs, logger }),
+    fetchEspnPlUcl({ now, activeLeagues: activeCfg.codes, fetchImpl, timeoutMs, logger }),
     fetchClubEloRatings({ now, fetchImpl, timeoutMs: clubEloTimeoutMs, logger }),
     fetchBigBallsData({ apiKey: env.BIGBALLSDATA_API_KEY, fetchImpl, timeoutMs, logger }),
-    fetchUefaUclMatches({ now, fetchImpl, timeoutMs, logger }),
+    uefaPromise,
     understatPromise,
     fetchFotMobPlUcl({ now, fetchImpl, timeoutMs, logger }),
     rawFplFixturesPromise,
@@ -3411,11 +3641,26 @@ function buildTitleProjectionStories(sources, now = new Date()) {
   return stories;
 }
 
+function inferCompCodeFromTag(tag) {
+  const s = String(tag || '').toUpperCase();
+  const part = s.includes('·') ? s.split('·').pop() : s;
+  const map = { PL: 'PL', UCL: 'CL', CL: 'CL', LIGA: 'PD', PD: 'PD', SERA: 'SA', SA: 'SA', BL1: 'BL1', L1: 'FL1', FL1: 'FL1' };
+  return map[part] || 'PL';
+}
+
 /**
- * Generates up to `maxStories` (default 20) high-signal, atomic 1-fact Big-5 + UCL formula stories
- * from merged multi-source data, strictly validated for LLM-safe phrasing and change-only dedup.
+ * Generates up to `maxStories` (default 20) high-signal, atomic 1-fact formula stories
+ * filtered by `activeLeagues` (default `'PL'`; set `'ALL'` to re-enable Big-5 + UCL).
  */
-function buildPlUclFormulaStories({ sources, maxStories = MAX_PL_UCL_FORMULA_STORIES, now = new Date() } = {}) {
+function buildPlUclFormulaStories({
+  sources,
+  maxStories = MAX_PL_UCL_FORMULA_STORIES,
+  activeLeagues = DEFAULT_ACTIVE_LEAGUES,
+  previousTableState = null,
+  usePlAngleEngine = false,
+  now = new Date(),
+} = {}) {
+  const activeCfg = resolveActiveLeagues(activeLeagues);
   const cap = Math.max(1, Math.min(24, Number(maxStories) || MAX_PL_UCL_FORMULA_STORIES));
   const candidates = [];
 
@@ -3423,25 +3668,41 @@ function buildPlUclFormulaStories({ sources, maxStories = MAX_PL_UCL_FORMULA_STO
     if (!itemOrArr) return;
     if (Array.isArray(itemOrArr)) {
       for (const it of itemOrArr) {
-        if (it) candidates.push(it);
+        if (it && activeCfg.set.has(inferCompCodeFromTag(it.tag))) candidates.push(it);
       }
-    } else {
+    } else if (activeCfg.set.has(inferCompCodeFromTag(itemOrArr.tag))) {
       candidates.push(itemOrArr);
     }
   };
 
-  // Run all deterministic Big-5 + UCL formulas
+  if (usePlAngleEngine && activeCfg.set.has('PL')) {
+    const editorialPl = buildPlEditorialStories({
+      sources,
+      previousTableState,
+      maxStories: cap,
+      now,
+    });
+    for (const s of editorialPl) {
+      add({ ...s, _priority: s.editorialPriority || 85 });
+    }
+  }
+
+  // Run deterministic formulas filtered cleanly by activeCfg
   add(buildClubEloUpsetStories(sources, now));
   add(buildEspnBoxScoreStories(sources, now));
   add(buildFplMatchScorersStories(sources, now));
   add(buildTitleProjectionStories(sources, now));
   add(buildPlBigPreviewStory(sources, now));
-  add(buildUclBigPreviewStory(sources, now));
-  add(buildLeagueBigPreviewStories(sources, now));
+  if (activeCfg.set.has('CL')) add(buildUclBigPreviewStory(sources, now));
+  if (['PD', 'SA', 'BL1', 'FL1'].some((c) => activeCfg.set.has(c))) {
+    add(buildLeagueBigPreviewStories(sources, now));
+  }
   add(buildUnderstatXgGapStories(sources, now));
   add(buildFplScorersRaceStory(sources, now));
-  add(buildUclScorersRaceStory(sources, now));
-  add(buildLeagueScorersRaceStories(sources, now));
+  if (activeCfg.set.has('CL')) add(buildUclScorersRaceStory(sources, now));
+  if (['PD', 'SA', 'BL1', 'FL1'].some((c) => activeCfg.set.has(c))) {
+    add(buildLeagueScorersRaceStories(sources, now));
+  }
   add(buildTableRaceStories(sources, now));
   add(buildFplInjuryAlertStories(sources, now));
 
@@ -3497,6 +3758,10 @@ module.exports = {
   BIG5_AND_UCL_LEAGUES,
   COMP_META_BY_CODE,
   COVERED_COMP_CODES,
+  DEFAULT_ACTIVE_LEAGUES,
+  PL_CLUB_CODE_TO_NAME,
+  resolveActiveLeagues,
+  inferCompCodeFromTag,
   buildLeagueScorersRaceStories,
   buildLeagueBigPreviewStories,
   normalizeClubKey,
@@ -3514,6 +3779,9 @@ module.exports = {
   parseEspnTeamScheduleForm,
   parseFootballChartsProjection,
   parseFootballChartsGoalTiming,
+  extractEspnTeamStats,
+  extractEspnMatchEvents,
+  buildCompactStatsMap,
   extractEspnRosterLineup,
   buildEspnMatchDetail,
   attachEspnDetailsToScoreboard,

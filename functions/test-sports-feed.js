@@ -89,6 +89,18 @@ const {
   selectWireCandidates,
   decodeXmlEntities,
   isFootballStory,
+  isPremierLeagueStory,
+  DEFAULT_ACTIVE_LEAGUES,
+  EDITORIAL_STATE_DOC_ID,
+  EDITORIAL_STATE_MAX_BYTES,
+  resolveActiveLeagues,
+  loadEditorialState,
+  saveEditorialState,
+  computeStructuredPlBudget,
+  interleaveStructuredNoAdjacentSameTag,
+  applyEditorialCooldownAndBudget,
+  enrichRssArticleWithPlayerContext,
+  buildPlEditorialStories,
   parseRssXml,
   translateWireItem,
   runSportsFeedSync,
@@ -108,6 +120,8 @@ const {
   parseFplFixtureEvents,
   parseFootballChartsProjection,
   parseFootballChartsGoalTiming,
+  extractEspnTeamStats,
+  extractEspnMatchEvents,
   extractEspnRosterLineup,
   buildEspnMatchDetail,
   attachEspnDetailsToScoreboard,
@@ -131,9 +145,25 @@ const {
   trOrdinalTi,
   trRankPhraseTi,
   renderDeterministicTigrigna,
+  renderDeterministicTigrignaWithMeta,
   transliterateNameToTi,
   formatBraceWinPhraseTi,
 } = require('./tigrigna-nlg-templates');
+const {
+  shortDisplayPlayerName,
+  matchPremierLeaguePlayer,
+  computeVerifiedAgeAndBirthday,
+  fetchPlSquadDobMap,
+} = require('./player-enricher');
+const {
+  classifyPlFixtureWindow,
+  classifyPlResultAngle,
+  evaluatePlTableDelta,
+  snapshotPlTableState,
+  buildPlResultAngleCandidates,
+  buildPlFiveAngleStatCandidates,
+  renderAndDeduplicateSkeletons,
+} = require('./story-angle-engine');
 
 function createMockDb() {
   const collections = new Map();
@@ -1007,7 +1037,7 @@ async function main() {
 
   const syncRes = await runSportsFeedSync({
     db: mockDb,
-    env: { LLM_ENDPOINT_URL: 'https://demo.modal.run', LLM_API_KEY: 'tok', FOOTBALL_DATA_API_KEY: 'fd-tok' },
+    env: { LLM_ENDPOINT_URL: 'https://demo.modal.run', LLM_API_KEY: 'tok', FOOTBALL_DATA_API_KEY: 'fd-tok', ACTIVE_LEAGUES: 'ALL' },
     now: new Date('2026-12-14T10:00:00Z'),
     competitions: [{ code: 'PL', tag: 'PL', name: 'Premier League', url: FOOTBALL_DATA_SITE_URL }],
     feeds: [{ id: 'f24', tag: 'F24', sourceName: 'France 24 Football', footballOnly: true, url: 'https://www.france24.com/en/sport/rss' }],
@@ -1126,7 +1156,7 @@ async function main() {
   const offlineRun = await runSportsFeedSync({
     db: offlineDb,
     now: testNow,
-    env: { LLM_ENDPOINT_URL: 'https://sleeping.modal.run', LLM_API_KEY: 'tok' },
+    env: { LLM_ENDPOINT_URL: 'https://sleeping.modal.run', LLM_API_KEY: 'tok', ACTIVE_LEAGUES: 'ALL' },
     feeds: [{ id: 'f24', tag: 'F24', sourceName: 'France 24 Football', footballOnly: true, url: 'https://www.france24.com/en/sport/rss' }],
     sleepImpl: async () => {},
     fetchImpl: async () => ({ ok: true, status: 200, text: async () => sampleFootballRss }),
@@ -1302,7 +1332,7 @@ async function main() {
     fotMob: { ok: false, data: { PL: null, CL: null } },
   };
 
-  const plUclBuilt = buildPlUclFormulaStories({ sources: syntheticSources, maxStories: 8, now: testNow });
+  const plUclBuilt = buildPlUclFormulaStories({ sources: syntheticSources, maxStories: 8, activeLeagues: 'ALL', now: testNow });
   assert.equal(plUclBuilt.length, 8, 'All 8 distinct PL/UCL formulas must build cleanly');
   const formulaNames = new Set(plUclBuilt.map((s) => s.formula));
   for (const expectedFormula of [
@@ -1441,6 +1471,7 @@ async function main() {
   assert.deepEqual(detailObj, {
     hp: 54, ap: 46, hs: 13, as: 18, hot: 8, aot: 3, hc: 5, ac: 6, hsv: 2, asv: 4,
     hForm: '4-3-3', aForm: '4-2-3-1', hXI: ['Raya', 'Havertz'], aXI: ['Petrovic', 'Cook'],
+    stats: { poss: [54, 46], shots: [13, 18], sot: [8, 3], corners: [5, 6], saves: [2, 4] },
   });
 
   const enrichedSb = attachEspnDetailsToScoreboard(
@@ -1776,7 +1807,7 @@ async function main() {
     },
   };
 
-  const big5Built = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, now: testNow });
+  const big5Built = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, activeLeagues: 'ALL', now: testNow });
   assert.ok(big5Built.some((s) => s.tag === 'MATCH·SERA'), 'Must build Serie A ESPN_BOX_SCORE [MATCH·SERA]');
   assert.ok(big5Built.some((s) => s.tag === 'TABLE·LIGA'), 'Must build La Liga TABLE_RACE [TABLE·LIGA]');
   assert.ok(big5Built.some((s) => s.tag === 'STAT·LIGA'), 'Must build La Liga LEAGUE_SCORERS_RACE [STAT·LIGA]');
@@ -2083,7 +2114,7 @@ async function main() {
       },
     },
   };
-  const seraStatStories = buildPlUclFormulaStories({ sources: seraScorersSources, maxStories: 10, now: testNow });
+  const seraStatStories = buildPlUclFormulaStories({ sources: seraScorersSources, maxStories: 10, activeLeagues: 'ALL', now: testNow });
   const statSera = seraStatStories.find((s) => s.tag === 'STAT·SERA');
   assert.ok(statSera, 'Must build [STAT·SERA] skipping malformed missing-club row');
   assert.ok(statSera.tiBody.includes('ላውታሮ ማርቲነዝ') && statSera.tiBody.includes('ማርኩስ ቱራም') && statSera.tiBody.includes('ኣመዝጊቡ ኣሎ።') && !statSera.tiBody.includes('Ghost'));
@@ -2376,6 +2407,400 @@ async function main() {
   console.log('[MATCH·LIGA]', ligaPrevTi);
   console.log('[AGE-FIRST] ', normalizeTigrignaCanonical('ንኣማኑኤል ዛቢሪ ወዲ 21 ዓመት ኣብ ናይ ሓጋይ ዕዳጋ ንቴለቪዥን ቢቢሲ ተዛሪቡ። ንተወሳኺ ሓበሬታ።').text);
   console.log('ALL Broadcast NLG, Normalizer & Quality-Gate Refinements PASSED (16/16).');
+
+  // 16. Premier League-First Focus, RSS Player Enricher, Story Angle Engine & 3-Block Compositional Synthesis
+  // 16a. ACTIVE_LEAGUES defaults to 'PL', filters RSS & structured stories to PL, keeps Big-5 re-enableable via 'ALL'
+  assert.equal(DEFAULT_ACTIVE_LEAGUES, 'PL');
+  assert.deepEqual(resolveActiveLeagues({}).codes, ['PL']);
+  assert.equal(resolveActiveLeagues({}).isPlOnly, true);
+  assert.equal(resolveActiveLeagues('ALL').codes.length, 6);
+  assert.equal(resolveActiveLeagues('PL,CL').isPlOnly, false);
+
+  const plOnlyFromBig5 = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, now: testNow });
+  assert.equal(plOnlyFromBig5.length, 0, 'Default ACTIVE_LEAGUES=PL must filter out pure La Liga/Serie A/Bundesliga structured cards');
+
+  const plOnlyFromMixed = buildPlUclFormulaStories({ sources: syntheticSources, maxStories: 20, now: testNow });
+  assert.ok(plOnlyFromMixed.length > 0 && plOnlyFromMixed.every((s) => s.tag.endsWith('·PL')), 'Default ACTIVE_LEAGUES=PL must emit ONLY ·PL tags');
+
+  assert.equal(isPremierLeagueStory('Arsenal eye summer midfielder deal', 'Mikel Arteta wants midfield reinforcement.'), true);
+  assert.equal(isPremierLeagueStory('PSG chase Lille forward', 'Arsenal are also monitoring the Ligue 1 striker ahead of January.'), true, 'PL club transfer mention on EU feed must pass');
+  assert.equal(isPremierLeagueStory('Official: Malaga name new manager', 'Spanish club Malaga appointed a new coach ahead of Sunday match.'), false, 'Pure non-PL story must be skipped in PL mode');
+  assert.equal(isPremierLeagueStory('Kwasniok settles Koln payment', 'Bundesliga side Koln agreed terms with coach Lukas Kwasniok.'), false);
+
+  // 16b. `$0 GPU` RSS Player Context Enricher (unambiguous matching, false-match safety, no duplicates, anti-repeat rotation)
+  const mockRoster = [
+    { id: 1, fn: 'Bukayo Saka', n: 'Saka', t: 'ARS', p: 'MID', g: 11, a: 9, xg: 7.4, xa: 6.5, xgi: 13.9, m: 1380, st: 16, yc: 4, rc: 0, cs: 7, sv: 0, f: 8.4, pts: 126, ti: 145000, dob: '2001-09-05' },
+    { id: 2, fn: 'Erling Haaland', n: 'Haaland', t: 'MCI', p: 'FWD', g: 17, a: 2, xg: 13.8, xa: 1.5, xgi: 15.3, m: 1410, st: 16, yc: 2, rc: 0, cs: 6, sv: 0, f: 7.6, pts: 128, ti: 98000, dob: '2000-07-21' },
+    { id: 3, fn: 'David Raya', n: 'Raya', t: 'ARS', p: 'GK', g: 0, a: 0, xg: 0, xa: 0.1, xgi: 0.1, m: 1440, st: 16, yc: 2, rc: 0, cs: 9, sv: 52, f: 6.2, pts: 94, ti: 44000, dob: '1995-09-15' },
+    { id: 4, fn: 'Cole Palmer', n: 'Palmer', t: 'CHE', p: 'MID', g: 9, a: 11, xg: 8.6, xa: 8.9, xgi: 17.5, m: 1390, st: 16, yc: 3, rc: 0, cs: 5, sv: 0, f: 8.9, pts: 134, ti: 210000, dob: '2002-12-17' },
+    { id: 5, fn: 'Bernardo Silva', n: 'Bernardo', t: 'MCI', p: 'MID', g: 3, a: 4, xg: 2.8, m: 1200, st: 14, yc: 3 },
+    { id: 6, fn: 'Fabio Silva', n: 'F.Silva', t: 'WOL', p: 'FWD', g: 2, a: 1, xg: 2.1, m: 600, st: 7, yc: 1 },
+  ];
+
+  // False-match safety: common surname "Silva" alone MUST NOT match; unique surname "Haaland" without Man City MUST NOT match
+  assert.equal(matchPremierLeaguePlayer('Silva impresses in midfield', 'Silva controlled tempo for Fulham.', mockRoster), null, 'Ambiguous common surname Silva must NOT match');
+  assert.equal(matchPremierLeaguePlayer('Haaland speaks after training', 'The forward spoke about recovery.', mockRoster), null, 'Unique surname without club name must NOT match');
+  assert.equal(matchPremierLeaguePlayer('Haaland trains with Manchester City', 'Striker ready for weekend.', mockRoster)?.matchedBy, 'unique_surname_club');
+  assert.equal(matchPremierLeaguePlayer('Bukayo Saka commits future', 'Winger praised fans.', mockRoster)?.matchedBy, 'full_name');
+
+  // Weekly DOB cache verification
+  const dobFetched = await fetchPlSquadDobMap({
+    apiKey: 'fd-dob-test',
+    now: testNow,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ teams: [{ squad: [{ name: 'Cole Palmer', dateOfBirth: '2002-12-17' }] }] }),
+    }),
+    logger: silentLog,
+  });
+  assert.equal(dobFetched['cole palmer'], '2002-12-17');
+  assert.equal(computeVerifiedAgeAndBirthday('2002-12-17', new Date('2026-12-16T12:00:00Z')).nearBirthday, true);
+
+  // Rotation across 3 consecutive RSS articles (no duplicate facts, no consecutive identical factType, pure Tigrigna)
+  const rotTracker = [];
+  const rssEnr1 = enrichRssArticleWithPlayerContext({
+    enTitle: 'Bukayo Saka leads Arsenal preparations',
+    enBody: 'Bukayo Saka trained fully with Arsenal ahead of the weekend fixture.',
+    tiBody: 'ቡካዮ ሳካ ቅድሚ ጸወታ መወዳእታ ሰሙን ምስ ኣርሰናል ሙሉእ ልምምድ ኣካይዱ ኣሎ።',
+    players: mockRoster,
+    recentFactTypes: rotTracker,
+    now: new Date('2026-12-16T12:00:00Z'),
+  });
+  const rssEnr2 = enrichRssArticleWithPlayerContext({
+    enTitle: 'David Raya praised by Arsenal staff',
+    enBody: 'David Raya was praised by Arsenal coaches after a sharp week on the training pitch.',
+    tiBody: 'ሓላው ልዳት ኣርሰናል ዳቪድ ራያ ድሕሪ ጽቡቕ ልምምድ ብኣሰልጠንቲ ተናኢዱ ኣሎ።',
+    players: mockRoster,
+    recentFactTypes: rotTracker,
+    now: new Date('2026-12-16T12:00:00Z'),
+  });
+  const rssEnr3 = enrichRssArticleWithPlayerContext({
+    enTitle: 'Cole Palmer signs new Chelsea commercial deal',
+    enBody: 'Cole Palmer spoke to Chelsea media ahead of Saturday action.',
+    tiBody: 'ኮል ፓልመር ቅድሚ ጸወታ ቀዳም ምስ ማዕከን ዜና ቸልሲ ኣብ ዝገበሮ ቃለመሕትት ሓሳቡ ገሊጹ።',
+    players: mockRoster,
+    recentFactTypes: rotTracker,
+    now: new Date('2026-12-16T12:00:00Z'),
+  });
+  assert.equal(rssEnr1.enriched, true);
+  assert.equal(rssEnr2.enriched, true);
+  assert.equal(rssEnr3.enriched, true);
+  assert.notEqual(rssEnr1.factType, rssEnr2.factType, 'Consecutive RSS enrichments must NOT repeat the same factType');
+  assert.notEqual(rssEnr2.factType, rssEnr3.factType, 'Consecutive RSS enrichments must NOT repeat the same factType');
+  for (const enr of [rssEnr1, rssEnr2, rssEnr3]) {
+    assert.equal(checkDialectPurity(enr.addedTi).clean, true);
+    assert.ok(enr.addedTi.endsWith('።'));
+    assert.equal(checkScoreGuard(enr.addedEn, enr.addedTi).needsRetry, false);
+  }
+  // Duplicate-fact avoidance: if article already mentions yellow cards, DISCIPLINE must be skipped
+  const noDupYellow = enrichRssArticleWithPlayerContext({
+    enTitle: 'Bukayo Saka avoids fifth yellow card',
+    enBody: 'Bukayo Saka is one yellow card away from a Premier League suspension.',
+    tiBody: 'ቡካዮ ሳካ ካብ ሓምሻይ ብጫ ካርድ ተጠንቂቑ ኣሎ።',
+    players: mockRoster,
+    recentFactTypes: [],
+    now: new Date('2026-12-16T12:00:00Z'),
+  });
+  assert.equal(noDupYellow.enriched, true);
+  assert.notEqual(noDupYellow.factType, 'DISCIPLINE', 'Must NOT duplicate yellow card fact already present in article');
+
+  // 16c. Fixture Timing Gate (T-24h..T-18h Tier-1 vs T-3h..T-1h Matchday vs Routine/Outside)
+  const plNow = new Date('2026-12-16T12:00:00Z');
+  const stMap = new Map(mockStandingsByLeague.PL.table.map((r) => [r.team.toLowerCase().replace('man city', 'man city'), r]));
+  assert.equal(
+    classifyPlFixtureWindow(
+      { home: 'Arsenal', away: 'Liverpool', utcDate: new Date(plNow.getTime() + 20 * 3600000).toISOString() },
+      { standingsByKey: stMap, now: plNow }
+    ).window,
+    'T_24_TO_18'
+  );
+  assert.equal(
+    classifyPlFixtureWindow(
+      { home: 'Club 10', away: 'Club 11', utcDate: new Date(plNow.getTime() + 20 * 3600000).toISOString() },
+      { standingsByKey: stMap, now: plNow }
+    ).emit,
+    false,
+    'Routine mid-table match in T-24..T-18 must stay in FIXTURES tab'
+  );
+  assert.equal(
+    classifyPlFixtureWindow(
+      { home: 'Everton', away: 'Wolves', utcDate: new Date(plNow.getTime() + 21 * 3600000).toISOString() },
+      { standingsByKey: stMap, now: plNow }
+    ).tierReason,
+    'RELEGATION_SIX_POINTER'
+  );
+  assert.equal(
+    classifyPlFixtureWindow(
+      { home: 'Chelsea', away: 'Newcastle', utcDate: new Date(plNow.getTime() + 2 * 3600000).toISOString() },
+      { standingsByKey: stMap, now: plNow }
+    ).window,
+    'T_3_TO_1'
+  );
+  assert.equal(
+    classifyPlFixtureWindow(
+      { home: 'Arsenal', away: 'Liverpool', utcDate: new Date(plNow.getTime() + 10 * 3600000).toISOString() },
+      { standingsByKey: stMap, now: plNow }
+    ).emit,
+    false,
+    'Outside T-24..T-18 and T-3..T-1 must not emit'
+  );
+
+  // 16d. Result Story-Angle Classifier (all 6 angles + routine filter)
+  assert.equal(
+    classifyPlResultAngle({ home: 'Chelsea', away: 'Newcastle', homeScore: 3, awayScore: 2, htHome: 0, htAway: 2 }, { standingsByKey: stMap, now: plNow }).angle,
+    'COMEBACK'
+  );
+  assert.equal(
+    classifyPlResultAngle({ home: 'Arsenal', away: 'Everton', homeScore: 1, awayScore: 0 }, { standingsByKey: stMap, fplFixture: { topRedCard: { name: 'Declan Rice', team: 'Arsenal' } }, now: plNow }).angle,
+    'TEN_MAN_RESULT'
+  );
+  assert.equal(
+    classifyPlResultAngle({ home: 'Wolves', away: 'Arsenal', homeScore: 2, awayScore: 1 }, { standingsByKey: stMap, now: plNow }).angle,
+    'SHOCK_UPSET'
+  );
+  assert.equal(
+    classifyPlResultAngle(
+      { home: 'Everton', away: 'Newcastle', homeScore: 1, awayScore: 0, stats: { home: { possessionPct: 33, totalShots: 7, shotsOnTarget: 2 }, away: { possessionPct: 67, totalShots: 19, shotsOnTarget: 7 } } },
+      { standingsByKey: new Map(), now: plNow }
+    ).angle,
+    'SMASH_AND_GRAB'
+  );
+  assert.equal(
+    classifyPlResultAngle({ home: 'Liverpool', away: 'Everton', homeScore: 4, awayScore: 1 }, { standingsByKey: new Map(), now: plNow }).angle,
+    'GOAL_FEST'
+  );
+  assert.equal(
+    classifyPlResultAngle({ home: 'Arsenal', away: 'Liverpool', homeScore: 2, awayScore: 1 }, { standingsByKey: stMap, now: plNow }).angle,
+    'MARQUEE_RESULT'
+  );
+  assert.equal(
+    classifyPlResultAngle({ home: 'Club 10', away: 'Club 11', homeScore: 1, awayScore: 0 }, { standingsByKey: stMap, now: plNow }).emit,
+    false,
+    'Routine low-drama PL result must stay in RESULTS tab'
+  );
+
+  // 16e. Table Delta Triggers
+  const currStandingsPl = {
+    total: mockStandingsByLeague.PL.table.map((r) => ({ ...r, teamKey: r.team.toLowerCase() })),
+    home: [{ team: 'Arsenal', teamKey: 'arsenal', playedGames: 8, won: 7, draw: 1, lost: 0 }],
+  };
+  const prevSnap = snapshotPlTableState(currStandingsPl);
+  assert.equal(evaluatePlTableDelta(currStandingsPl, { ...prevSnap, leaderKey: 'liverpool' }).trigger, 'NEW_LEADER');
+  assert.equal(evaluatePlTableDelta(currStandingsPl, { ...prevSnap, gap: 4 }).trigger, 'TITLE_GAP_THRESHOLD');
+  assert.equal(evaluatePlTableDelta(currStandingsPl, { ...prevSnap, top4Keys: ['arsenal', 'liverpool', 'man city', 'aston villa'], gap: 2 }).trigger, 'TOP4_CHANGE');
+  assert.equal(evaluatePlTableDelta(currStandingsPl, { ...prevSnap, bottom3Keys: ['everton', 'ipswich', 'southampton'], gap: 2 }).trigger, 'RELEGATION_CHANGE');
+  assert.equal(evaluatePlTableDelta(currStandingsPl, { ...prevSnap, gap: 2, homeUnbeatenCount: 8, winStreakKey: 'arsenal:5' }).emit, false, 'Unchanged table state must return NO_DELTA');
+
+  // 16f. 5-Angle Player Stats Engine + Non-Repeating Consecutive `skeletonId` + 100% Digit Parity
+  const statAngles = buildPlFiveAngleStatCandidates({
+    players: mockRoster,
+    upcomingPl: [{ home: 'Chelsea', away: 'Arsenal', homeKey: 'chelsea', awayKey: 'arsenal', utcDate: '2026-12-19T15:00:00Z' }],
+    now: plNow,
+  });
+  const angleSet = new Set(statAngles.map((c) => c.angle));
+  for (const expectedAngle of ['GOLDEN_BOOT_RACE', 'SHARP_VS_WASTEFUL', 'HOT_FORM_WAVE', 'PLAYMAKER_HUB', 'WALL_IN_GOAL']) {
+    assert.ok(angleSet.has(expectedAngle), `Missing 5-angle PL stat candidate: ${expectedAngle}`);
+  }
+  const renderedStats = renderAndDeduplicateSkeletons(statAngles, { maxStories: 10 });
+  assert.equal(renderedStats.length, 5);
+  for (let i = 0; i < renderedStats.length; i++) {
+    const st = renderedStats[i];
+    assert.ok(st.editorialPriority >= 0 && st.editorialPriority <= 100);
+    assert.ok(st.deltaHash && st.deltaHash.length === 20);
+    assert.ok(st.skeletonId);
+    assert.equal(/[A-Za-z]/.test(st.tiBody), false, `Zero Latin leak in ${st.angle}: ${st.tiBody}`);
+    assert.equal(checkDialectPurity(st.tiBody).clean, true, `Zero Amharic/Tigrayan bleed in ${st.angle}: ${st.tiBody}`);
+    assert.equal(checkScoreGuard(st.enBody, st.tiBody).needsRetry, false, `100% digit parity in ${st.angle}:\nEN: ${st.enBody}\nTI: ${st.tiBody}`);
+    if (i > 0) {
+      assert.notEqual(st.skeletonId, renderedStats[i - 1].skeletonId, 'Consecutive cards must NEVER share the same skeletonId');
+    }
+  }
+  // Force same-archetype back-to-back skeleton deduplication check
+  const dupMeta1 = renderDeterministicTigrignaWithMeta(statAngles[0].nlg, 'same_seed');
+  const dupMeta2 = renderDeterministicTigrignaWithMeta(statAngles[0].nlg, 'same_seed', { avoidSkeletonId: dupMeta1.skeletonId });
+  assert.notEqual(dupMeta1.skeletonId, dupMeta2.skeletonId, 'avoidSkeletonId must guarantee distinct compositional variant');
+
+  // 17. 4 Tigrigna Polishes, Editorial Cooldown/Budget, Rich ESPN Timelines/Stats & LATE_DRAMA
+  // 17a. 4+ word passport name shortening -> web_name
+  assert.equal(shortDisplayPlayerName('Alysson Edward Franco da Rocha dos Santos', 'Alysson'), 'Alysson');
+  assert.equal(shortDisplayPlayerName('Erling Haaland', 'Haaland'), 'Erling Haaland');
+
+  // 17b. SHARP_VS_WASTEFUL & PLAYMAKER_HUB: `እዚ ተጻዋታይ` variation, standardized xG clause, no duplicate `ካልኣይ`
+  const sharpCard = renderedStats.find((s) => s.angle === 'SHARP_VS_WASTEFUL');
+  const playCard = renderedStats.find((s) => s.angle === 'PLAYMAKER_HUB');
+  assert.ok(sharpCard && sharpCard.tiBody.includes('እዚ ተጻዋታይ'), `Expected እዚ ተጻዋታይ in SHARP_VS_WASTEFUL: ${sharpCard?.tiBody}`);
+  assert.ok(sharpCard.tiBody.includes('ካብቲ ከመዝግቦ ዝግብኦ'), `Expected standardized xG clause in SHARP_VS_WASTEFUL: ${sharpCard.tiBody}`);
+  assert.ok(playCard && playCard.tiBody.includes('እዚ ተጻዋታይ'), `Expected እዚ ተጻዋታይ in PLAYMAKER_HUB: ${playCard?.tiBody}`);
+  assert.equal(playCard.tiBody.includes('ኣብ ካልኣይ ደረጃ'), false, `Must not duplicate ካልኣይ in PLAYMAKER_HUB: ${playCard.tiBody}`);
+  assert.ok(playCard.tiBody.includes('ካልኣይ ኮይኑ ይስዕቦ ኣሎ'), `Expected clean runner-up phrasing in PLAYMAKER_HUB: ${playCard.tiBody}`);
+
+  // 17c. SMASH_AND_GRAB second-team possession phrasing + concrete standings consequence
+  const smashResultTi = renderDeterministicTigrigna(
+    {
+      template: 'PL_RESULT_ANGLE',
+      vars: {
+        angle: 'SMASH_AND_GRAB',
+        winner: 'Everton',
+        loser: 'Newcastle',
+        home: 'Everton',
+        away: 'Newcastle',
+        homeScore: 1,
+        awayScore: 0,
+        winScore: 1,
+        loseScore: 0,
+        isDraw: false,
+        dateStr: '15 December 2026',
+        hasBoxScore: true,
+        hPoss: 32,
+        aPoss: 68,
+        hShots: 6,
+        aShots: 21,
+        hOn: 2,
+        aOn: 8,
+        winnerPos: 12,
+        winnerPts: 21,
+        loserPos: 6,
+        loserPts: 28,
+      },
+    },
+    'smash_polish_seed'
+  );
+  assert.ok(smashResultTi.includes('ዋንነት ኩዕሶ ብምሓዝ ካብ 21 ፈተነታት 8 ናብ ሸቶ ኣቕኒዓ።'), `Expected polished SMASH_AND_GRAB possession: ${smashResultTi}`);
+  assert.ok(smashResultTi.includes('21 ነጥቢ') && smashResultTi.includes('ኣብ መበል 12 ደረጃ'), `Expected concrete rank/points consequence: ${smashResultTi}`);
+  assert.equal(smashResultTi.includes('ዓቢ ጽልዋ ኣሕዲሩ ኣሎ'), false);
+
+  // 17d. Dynamic RSS-gap budget, non-adjacent interleaving & persistent editorial_state cooldown (< 4 KB)
+  assert.equal(computeStructuredPlBudget(8), 2);
+  assert.equal(computeStructuredPlBudget(4), 3);
+  assert.equal(computeStructuredPlBudget(1), 4);
+  const interleaved = interleaveStructuredNoAdjacentSameTag([
+    { tag: 'MATCH·PL', id: 1 },
+    { tag: 'MATCH·PL', id: 2 },
+    { tag: 'STAT·PL', id: 3 },
+    { tag: 'TABLE·PL', id: 4 },
+  ]);
+  assert.notEqual(interleaved[0].tag, interleaved[1].tag, 'Interleaver must avoid adjacent identical tags');
+
+  const edDb = createMockDb();
+  const savedRes = await saveEditorialState(
+    edDb,
+    {
+      lastSkeletonIds: ['s1'],
+      lastAngles: ['GOLDEN_BOOT_RACE'],
+      lastEnrichmentTypes: ['DISCIPLINE', 'FORM_SURGE'],
+      publishedDeltaHashes: ['hash_boot_1'],
+      prevTableRanks: prevSnap,
+    },
+    { now: plNow }
+  );
+  const savedEdDoc = edDb.scoreboardStore.get(EDITORIAL_STATE_DOC_ID);
+  assert.ok(savedEdDoc, 'editorial_state must be persisted');
+  assert.ok(savedRes.bytes <= EDITORIAL_STATE_MAX_BYTES, 'editorial_state must stay <= 4 KB');
+  const loadedEd = await loadEditorialState(edDb);
+  assert.deepEqual(loadedEd.publishedDeltaHashes, ['hash_boot_1']);
+
+  const budgeted = applyEditorialCooldownAndBudget(
+    [
+      { articleId: 'c1', tag: 'STAT·PL', angle: 'GOLDEN_BOOT_RACE', deltaHash: 'hash_boot_1', editorialPriority: 88 },
+      { articleId: 'c2', tag: 'MATCH·PL', angle: 'LATE_DRAMA', deltaHash: 'hash_late_1', editorialPriority: 96 },
+      { articleId: 'c3', tag: 'STAT·PL', angle: 'PLAYMAKER_HUB', deltaHash: 'hash_play_1', editorialPriority: 84 },
+      { articleId: 'c4', tag: 'TABLE·PL', angle: 'TABLE_DELTA', deltaHash: 'hash_tbl_1', editorialPriority: 82 },
+    ],
+    { editorialState: loadedEd, freshRssCount: 7 }
+  );
+  assert.equal(budgeted.length, 2, 'Busy RSS day (>=6) must budget max 2 structured PL cards');
+  assert.equal(budgeted.some((x) => x.articleId === 'c1'), false, 'Cooldown must drop already-published deltaHash');
+  assert.equal(budgeted[0].articleId, 'c2', 'Highest priority LATE_DRAMA must lead');
+
+  // 17e. Rich ESPN team stats (passes, passAcc, fouls, yc, rc), match events & LATE_DRAMA (>=80')
+  const richHomeStats = extractEspnTeamStats([
+    { name: 'possessionPct', displayValue: '58.2' },
+    { name: 'totalShots', displayValue: '16' },
+    { name: 'shotsOnTarget', displayValue: '7' },
+    { name: 'accuratePasses', displayValue: '465' },
+    { name: 'totalPasses', displayValue: '532' },
+    { name: 'passPct', displayValue: '87.4%' },
+    { name: 'wonCorners', displayValue: '6' },
+    { name: 'foulsCommitted', displayValue: '9' },
+    { name: 'saves', displayValue: '3' },
+    { name: 'yellowCards', displayValue: '2' },
+    { name: 'redCards', displayValue: '0' },
+  ]);
+  const richAwayStats = extractEspnTeamStats([
+    { name: 'possessionPct', displayValue: '41.8' },
+    { name: 'totalShots', displayValue: '10' },
+    { name: 'shotsOnTarget', displayValue: '4' },
+    { name: 'totalPasses', displayValue: '378' },
+    { name: 'passPct', displayValue: '0.801' },
+    { name: 'wonCorners', displayValue: '4' },
+    { name: 'foulsCommitted', displayValue: '12' },
+    { name: 'saves', displayValue: '5' },
+    { name: 'yellowCards', displayValue: '3' },
+    { name: 'redCards', displayValue: '1' },
+  ]);
+  assert.equal(richHomeStats.totalPasses, 532);
+  assert.equal(richHomeStats.passPct, 87);
+  assert.equal(richHomeStats.foulsCommitted, 9);
+  assert.equal(richAwayStats.redCards, 1);
+
+  const parsedEvents = extractEspnMatchEvents(
+    {
+      keyEvents: [
+        { scoringPlay: true, clock: { displayValue: "88'" }, team: { id: '359' }, participants: [{ athlete: { displayName: 'Bukayo Saka' } }, { athlete: { displayName: 'Martin Odegaard' } }] },
+        { scoringPlay: true, penaltyKick: true, clock: { displayValue: "23'" }, team: { id: '382' }, participants: [{ athlete: { displayName: 'Erling Haaland' } }] },
+        { redCard: true, type: { text: 'Red Card' }, clock: { displayValue: "74'" }, team: { id: '382' }, participants: [{ athlete: { displayName: 'Rodri' } }] },
+      ],
+    },
+    { homeId: '359', homeKey: 'arsenal', awayId: '382', awayKey: 'manchester city' }
+  );
+  assert.equal(parsedEvents.length, 3);
+  assert.equal(parsedEvents[0].min, 23);
+  assert.equal(parsedEvents[0].pen, true);
+  assert.equal(parsedEvents[1].kind, 'RC');
+  assert.equal(parsedEvents[2].min, 88);
+  assert.equal(parsedEvents[2].assist, 'Martin Odegaard');
+
+  const richDetail = buildEspnMatchDetail(richHomeStats, richAwayStats, null, parsedEvents);
+  assert.deepEqual(richDetail.stats.passes, [532, 378]);
+  assert.deepEqual(richDetail.stats.passAcc, [87, 80]);
+  assert.equal(richDetail.events.length, 3);
+
+  const attachedSb = attachEspnDetailsToScoreboard(
+    [{ id: 901, comp: 'PL', utcDate: '2026-12-15T19:45:00Z', home: 'Arsenal', away: 'Manchester City', homeScore: 2, awayScore: 1 }],
+    [{ id: 'e901', comp: 'PL', utcDate: '2026-12-15T19:45:00Z', home: 'Arsenal', away: 'Manchester City', homeKey: normalizeClubKey('Arsenal'), awayKey: normalizeClubKey('Manchester City'), homeScore: 2, awayScore: 1, detail: richDetail, events: parsedEvents }]
+  );
+  assert.deepEqual(attachedSb[0].stats.passes, [532, 378]);
+  assert.equal(attachedSb[0].events.length, 3);
+
+  const lateDramaMatch = {
+    id: 'ld1',
+    comp: 'PL',
+    utcDate: '2026-12-15T19:45:00Z',
+    home: 'Arsenal',
+    away: 'Manchester City',
+    homeScore: 2,
+    awayScore: 1,
+    stats: { home: richHomeStats, away: richAwayStats },
+    events: parsedEvents.filter((e) => e.kind === 'G'),
+  };
+  const lateAngle = classifyPlResultAngle(lateDramaMatch, { standingsByKey: stMap, now: plNow });
+  assert.equal(lateAngle.angle, 'LATE_DRAMA');
+  assert.equal(lateAngle.editorialPriority, 96);
+  const lateCandidates = buildPlResultAngleCandidates({
+    finishedPl: [lateDramaMatch],
+    espnMatches: [lateDramaMatch],
+    fplFixtures: [],
+    standingsByKey: stMap,
+    now: plNow,
+  });
+  const lateRendered = renderAndDeduplicateSkeletons(lateCandidates, { maxStories: 2 });
+  assert.equal(lateRendered.length, 1);
+  assert.ok(lateRendered[0].tiBody.includes('ኣብ መበል 88 ደቒቕ'), `Expected LATE_DRAMA minute in TI: ${lateRendered[0].tiBody}`);
+  assert.equal(checkScoreGuard(lateRendered[0].enBody, lateRendered[0].tiBody).needsRetry, false, `Digit parity failed on LATE_DRAMA:\nEN: ${lateRendered[0].enBody}\nTI: ${lateRendered[0].tiBody}`);
+  assert.equal(checkDialectPurity(lateRendered[0].tiBody).clean, true);
+
+  console.log('ALL PL-First Focus, Polishes, Cooldown/Budget, Rich ESPN Timelines & LATE_DRAMA tests PASSED (17/17).');
 }
 
 main().catch((err) => {

@@ -22,6 +22,7 @@ import {
   executeBrief3Bullets,
 } from './gateway-core.js';
 import { fetchLeagueScores, SPORTS_LEAGUES } from './sports-scores.js';
+import { fetchLivePlScoreboard } from './live-pl.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -40,7 +41,7 @@ function jsonResponse(payload, status = 200, extraHeaders = {}) {
   });
 }
 
-export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch) {
+export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch, ctx = null) {
   const url = new URL(request.url);
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
@@ -56,6 +57,34 @@ export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch) 
       model: cfg.modelTag || DEFAULT_MODEL_TAG,
       configured: Boolean(cfg.endpointBase),
     });
+  }
+
+  if (request.method === 'GET' && pathname === '/live-pl') {
+    const edgeCache = typeof caches !== 'undefined' && caches && caches.default ? caches.default : null;
+    const cacheKey = edgeCache ? new Request(`${url.origin}/live-pl`, { method: 'GET' }) : null;
+    if (edgeCache && cacheKey) {
+      try {
+        const cached = await edgeCache.match(cacheKey);
+        if (cached) return cached;
+      } catch {
+        // Ignore cache lookup errors and fetch live upstream.
+      }
+    }
+
+    const { ok, payload } = await fetchLivePlScoreboard(fetchImpl);
+    const resp = jsonResponse(payload, 200, {
+      'Cache-Control': ok ? 'public, max-age=60' : 'public, max-age=20',
+    });
+
+    if (edgeCache && cacheKey && ok) {
+      const putPromise = edgeCache.put(cacheKey, resp.clone()).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
+    }
+    return resp;
   }
 
   if (request.method === 'GET' && pathname === '/sportsScores') {
@@ -317,9 +346,9 @@ export async function handleScheduledTrigger(event, env = {}, fetchImpl = fetch)
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const customFetch = typeof env?.__fetchImpl === 'function' ? env.__fetchImpl : fetch;
-    return handleWorkerRequest(request, env, customFetch);
+    return handleWorkerRequest(request, env, customFetch, ctx);
   },
   async scheduled(event, env, ctx) {
     const customFetch = typeof env?.__fetchImpl === 'function' ? env.__fetchImpl : fetch;

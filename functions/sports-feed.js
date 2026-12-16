@@ -42,12 +42,23 @@ const {
 } = require('./gateway-utils');
 const {
   MAX_PL_UCL_FORMULA_STORIES,
+  DEFAULT_ACTIVE_LEAGUES,
+  resolveActiveLeagues,
   validateLlmSafeEnglish,
   buildFormulaChangeHashId,
   attachEspnDetailsToScoreboard,
   fetchAllPlUclSources,
   buildPlUclFormulaStories,
 } = require('./pl-ucl-data-sources');
+const {
+  fetchPlSquadDobMap,
+  matchPremierLeaguePlayer,
+  enrichRssArticleWithPlayerContext,
+} = require('./player-enricher');
+const {
+  buildPlEditorialStories,
+  snapshotPlTableState,
+} = require('./story-angle-engine');
 const {
   ENTITIES_TI,
   CLUBS_TI: CANONICAL_CLUBS_TI,
@@ -210,6 +221,19 @@ const NON_SOCCER_OPML_RE =
 
 const FOOTBALL_TOPIC_RE =
   /\b(?:football|soccer|premier league|champions league|europa league|la liga|serie a|bundesliga|ligue 1|fifa|uefa|afcon|caf|world cup|fa cup|carabao cup|efl|striker|midfielder|defender|goalkeeper|penalty|arsenal|bayern|liverpool|chelsea|real madrid|barcelona|manchester|tottenham|juventus|inter|milan|psg|dortmund|napoli|atletico|senegal|morocco|egypt|nigeria|ghana|cameroon|goal|goals|matchday|manager|coach|transfer|derby|cup of nations|pitch|red card|var)\b/i;
+
+// Premier League-first RSS filter regex (clubs, competition terms, managers; keeps PL transfer news on EU feeds too)
+const PREMIER_LEAGUE_TOPIC_RE =
+  /\b(?:premier\s+league|epl|english\s+top[- ]flight|fa\s+cup|carabao\s+cup|efl\s+cup|community\s+shield|arsenal|gunners|aston\s+villa|bournemouth|brentford|brighton|burnley|chelsea|crystal\s+palace|everton|toffees|fulham|hull\s+city|ipswich|leeds\s+united|leicester|liverpool|manchester\s+city|man\s+city|manchester\s+united|man\s+united|man\s+utd|newcastle|nottingham\s+forest|nottm\s+forest|southampton|sunderland|tottenham|spurs|west\s+ham|wolves|wolverhampton|guardiola|arteta|arne\s+slot|amorim|maresca|unai\s+emery|eddie\s+howe|glasner|iraola|marco\s+silva|david\s+moyes|hurzeler|postecoglou|thomas\s+frank|nuno\s+espirito|de\s+zerbi|rosenior)\b/i;
+
+function isPremierLeagueStory(title, snippet, { fplPlayers = [] } = {}) {
+  const hay = `${title || ''} ${snippet || ''}`;
+  if (PREMIER_LEAGUE_TOPIC_RE.test(hay)) return true;
+  if (Array.isArray(fplPlayers) && fplPlayers.length > 0) {
+    if (matchPremierLeaguePlayer(title, snippet, fplPlayers)) return true;
+  }
+  return false;
+}
 
 const MONTH_NAMES_EN = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -2169,7 +2193,10 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
   return items;
 }
 
-async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_FETCH_TIMEOUT_MS, now = new Date() } = {}) {
+async function fetchRssFeedItems(
+  feedMeta,
+  { fetchImpl = fetch, timeoutMs = RSS_FETCH_TIMEOUT_MS, now = new Date(), activeLeagues = 'ALL', fplPlayers = [] } = {}
+) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -2183,7 +2210,12 @@ async function fetchRssFeedItems(feedMeta, { fetchImpl = fetch, timeoutMs = RSS_
     });
     if (!res.ok) throw new Error(`RSS HTTP ${res.status} for ${feedMeta.sourceName}`);
     const xml = await res.text();
-    return parseRssXml(xml, feedMeta, { now });
+    const parsed = parseRssXml(xml, feedMeta, { now });
+    const activeCfg = resolveActiveLeagues(activeLeagues);
+    if (activeCfg.isPlOnly) {
+      return parsed.filter((it) => isPremierLeagueStory(it.enTitle, it.enBody || it.enSummary, { fplPlayers }));
+    }
+    return parsed;
   } finally {
     clearTimeout(timer);
   }
@@ -3231,6 +3263,116 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   };
 }
 
+const EDITORIAL_STATE_DOC_ID = 'editorial_state';
+const EDITORIAL_STATE_MAX_BYTES = 4096;
+
+function createEmptyEditorialState() {
+  return {
+    lastSkeletonIds: [],
+    lastAngles: [],
+    lastEnrichmentTypes: [],
+    publishedDeltaHashes: [],
+    prevTableRanks: null,
+    updatedAt: '',
+  };
+}
+
+async function loadEditorialState(db) {
+  if (!db) return createEmptyEditorialState();
+  try {
+    const snap = await db.collection('apps').doc('sports').collection('scoreboard').doc(EDITORIAL_STATE_DOC_ID).get();
+    if (!snap || !snap.exists) return createEmptyEditorialState();
+    const d = snap.data() || {};
+    return {
+      lastSkeletonIds: Array.isArray(d.lastSkeletonIds) ? d.lastSkeletonIds.slice(-12) : [],
+      lastAngles: Array.isArray(d.lastAngles) ? d.lastAngles.slice(-12) : [],
+      lastEnrichmentTypes: Array.isArray(d.lastEnrichmentTypes) ? d.lastEnrichmentTypes.slice(-8) : [],
+      publishedDeltaHashes: Array.isArray(d.publishedDeltaHashes) ? d.publishedDeltaHashes.slice(-60) : [],
+      prevTableRanks: d.prevTableRanks && typeof d.prevTableRanks === 'object' ? d.prevTableRanks : null,
+      updatedAt: String(d.updatedAt || ''),
+    };
+  } catch {
+    return createEmptyEditorialState();
+  }
+}
+
+async function saveEditorialState(db, state, { TimestampClass = null, now = new Date() } = {}) {
+  const compact = {
+    lastSkeletonIds: (Array.isArray(state?.lastSkeletonIds) ? state.lastSkeletonIds : []).filter(Boolean).slice(-12),
+    lastAngles: (Array.isArray(state?.lastAngles) ? state.lastAngles : []).filter(Boolean).slice(-12),
+    lastEnrichmentTypes: (Array.isArray(state?.lastEnrichmentTypes) ? state.lastEnrichmentTypes : []).filter(Boolean).slice(-8),
+    publishedDeltaHashes: [...new Set((Array.isArray(state?.publishedDeltaHashes) ? state.publishedDeltaHashes : []).filter(Boolean))].slice(-60),
+    prevTableRanks: state?.prevTableRanks || null,
+    updatedAt: TimestampClass ? TimestampClass.fromDate(now) : now.toISOString(),
+  };
+  const bytes = Buffer.byteLength(JSON.stringify({ ...compact, updatedAt: now.toISOString() }), 'utf8');
+  if (db) {
+    try {
+      await db.collection('apps').doc('sports').collection('scoreboard').doc(EDITORIAL_STATE_DOC_ID).set(compact, { merge: true });
+    } catch {
+      // Non-fatal state persistence
+    }
+  }
+  return { written: Boolean(db), bytes, state: compact };
+}
+
+/**
+ * Dynamic RSS-gap budgeting for structured PL cards:
+ *   - Busy RSS run (>= 6 fresh PL RSS items): 2 highest-priority structured cards (1-2)
+ *   - Medium RSS run (3-5 items): 3 structured cards
+ *   - Quiet RSS run (<= 2 items): 4 varied structured cards across MATCH, TABLE, STAT, XG
+ */
+function computeStructuredPlBudget(freshRssCount) {
+  const n = Number(freshRssCount) || 0;
+  if (n >= 6) return 2;
+  if (n <= 2) return 4;
+  return 3;
+}
+
+/**
+ * Reorders structured cards so two `[STAT·PL]` or two `[TABLE·PL]` cards NEVER appear back-to-back,
+ * while prioritizing distinct tag categories (`MATCH`, `TABLE`, `STAT`, `XG`, `PROJ`, `INJ`).
+ */
+function interleaveStructuredNoAdjacentSameTag(stories) {
+  const pool = [...(Array.isArray(stories) ? stories : [])];
+  if (pool.length <= 1) return pool;
+  const out = [];
+  while (pool.length > 0) {
+    const prevTag = out.length > 0 ? String(out[out.length - 1].tag || '') : '';
+    let pickIdx = pool.findIndex((s) => String(s.tag || '') !== prevTag);
+    if (pickIdx < 0) pickIdx = 0;
+    out.push(pool.splice(pickIdx, 1)[0]);
+  }
+  return out;
+}
+
+/**
+ * Applies `editorial_state` cooldowns (skipping already-published `deltaHash`es and
+ * avoiding back-to-back identical `skeletonId` or `angle`) + dynamic RSS-gap budget.
+ */
+function applyEditorialCooldownAndBudget(stories, { editorialState = createEmptyEditorialState(), freshRssCount = 0, budgetOverride = null } = {}) {
+  const budget = budgetOverride !== null ? budgetOverride : computeStructuredPlBudget(freshRssCount);
+  const seenHashes = new Set(editorialState.publishedDeltaHashes || []);
+  const lastSkel = (editorialState.lastSkeletonIds || []).slice(-1)[0] || '';
+  const lastAngle = (editorialState.lastAngles || []).slice(-1)[0] || '';
+
+  const fresh = (Array.isArray(stories) ? stories : []).filter((s) => {
+    if (!s) return false;
+    if (s.deltaHash && seenHashes.has(s.deltaHash)) return false;
+    return true;
+  });
+
+  // Sort by editorialPriority desc, nudging down cards whose skeletonId/angle matches the immediately preceding published card
+  const ranked = [...fresh].sort((a, b) => {
+    const penA = (a.skeletonId && a.skeletonId === lastSkel ? 15 : 0) + (a.angle && a.angle === lastAngle ? 10 : 0);
+    const penB = (b.skeletonId && b.skeletonId === lastSkel ? 15 : 0) + (b.angle && b.angle === lastAngle ? 10 : 0);
+    return (b.editorialPriority || 80) - penB - ((a.editorialPriority || 80) - penA);
+  });
+
+  const interleaved = interleaveStructuredNoAdjacentSameTag(ranked);
+  return interleaved.slice(0, Math.max(1, budget));
+}
+
 function isGpuUnavailableError(err) {
   if (!err) return false;
   if (err.name === 'AbortError') return true;
@@ -3253,6 +3395,7 @@ async function runSportsFeedSync({
   feeds,
   opmlPath = DEFAULT_OPML_PATH,
   competitions = FOOTBALL_DATA_COMPETITIONS,
+  activeLeagues,
   maxArticles = MAX_NEW_ARTICLES_PER_RUN,
   skipRss = false,
   now = new Date(),
@@ -3261,6 +3404,7 @@ async function runSportsFeedSync({
   callUpstream,
   logger = console,
 }) {
+  const activeCfg = resolveActiveLeagues(activeLeagues !== undefined ? activeLeagues : env);
   const activeFeeds = Array.isArray(feeds) ? feeds : loadConfiguredFeeds(opmlPath);
   const { endpointBase, apiKey, modelTag, timeoutMs } = resolveRuntimeConfig(env);
   const completionsUrl = endpointBase ? buildCompletionsUrl(endpointBase) : '';
@@ -3293,26 +3437,43 @@ async function runSportsFeedSync({
     }
   }
 
-  // 2. Dedicated PL + UCL Multi-Source Data Engine & Numbers-Only Formula Writer (strictly fault-isolated)
+  // 2. Dedicated PL (+ optional Big-5/UCL via ACTIVE_LEAGUES) Multi-Source Data Engine & Formula Writer
   let plUclSourceStatus = [];
   let plUclFormulaCount = 0;
   const plUclRes = await fetchAllPlUclSources({
     env,
     db,
     now,
+    activeLeagues: activeCfg.codes,
     prefetchedMatches: fdApiKey ? { finished: sbRawResults, upcoming: sbRawFixtures } : null,
     fetchImpl,
     sleepImpl,
     logger,
   });
   plUclSourceStatus = plUclRes.sourceStatus || [];
+  const fplPlayersForEnrichment = plUclRes.sources?.fpl?.data?.players || [];
+  const plDobMap =
+    !skipRss && fplPlayersForEnrichment.length > 0 && fdApiKey
+      ? await fetchPlSquadDobMap({ apiKey: fdApiKey, db, now, fetchImpl, logger })
+      : {};
 
-  // Enrich scoreboard/latest finished matches with ESPN comparison stats & formation lineups, then persist
+  // Enrich scoreboard/latest finished matches with ESPN comparison stats, goal/red-card timelines & lineups (< 40 KB raw)
   if (sbSnapshot) {
     const espnMatches = plUclRes.sources?.espn?.data?.matches || [];
-    const enrichedResults = attachEspnDetailsToScoreboard(sbSnapshot.results, espnMatches);
-    const enrichedSnap = { ...sbSnapshot, results: enrichedResults };
-    const sbBytes = Buffer.byteLength(JSON.stringify(enrichedSnap), 'utf8');
+    const fplFxMatches = plUclRes.sources?.fplFixtures?.data?.matches || [];
+    let enrichedResults = attachEspnDetailsToScoreboard(sbSnapshot.results, espnMatches, { fplFixtures: fplFxMatches });
+    let enrichedSnap = { ...sbSnapshot, results: enrichedResults };
+    let sbBytes = Buffer.byteLength(JSON.stringify(enrichedSnap), 'utf8');
+    // Enforce < 40 KB raw cap gracefully by trimming starting XI arrays on older entries first
+    if (sbBytes >= 40000) {
+      enrichedResults = enrichedResults.map((r, idx) => {
+        if (idx < 6 || !r?.detail) return r;
+        const { hXI, aXI, ...slimDetail } = r.detail;
+        return { ...r, detail: slimDetail };
+      });
+      enrichedSnap = { ...sbSnapshot, results: enrichedResults };
+      sbBytes = Buffer.byteLength(JSON.stringify(enrichedSnap), 'utf8');
+    }
     if (db) {
       await db.collection('apps').doc('sports').collection('scoreboard').doc('latest').set({
         updatedAt: TimestampClass ? TimestampClass.fromDate(now) : enrichedSnap.updatedAt,
@@ -3325,7 +3486,7 @@ async function runSportsFeedSync({
       written: Boolean(db),
       resultsCount: enrichedResults.length,
       fixturesCount: enrichedSnap.fixtures.length,
-      detailAttached: enrichedResults.filter((r) => Boolean(r.detail)).length,
+      detailAttached: enrichedResults.filter((r) => Boolean(r.detail || r.stats || r.events?.length)).length,
       bytes: sbBytes,
     };
   }
@@ -3363,17 +3524,56 @@ async function runSportsFeedSync({
     }
   }
 
-  const plUclStories = buildPlUclFormulaStories({
+  // Load persistent editorial_state cooldown & delta tracker (`apps/sports/scoreboard/editorial_state`)
+  const editorialState = await loadEditorialState(db);
+
+  // 3. OPML / Football RSS wire (fetched before budgeting structured PL cards so RSS-gap budget adapts dynamically)
+  let newsFetched = 0;
+  const rssItems = [];
+  if (!skipRss) {
+    await Promise.all(
+      activeFeeds.map(async (feedMeta) => {
+        try {
+          const items = await fetchRssFeedItems(feedMeta, {
+            fetchImpl,
+            now,
+            activeLeagues: activeCfg.codes,
+            fplPlayers: fplPlayersForEnrichment,
+          });
+          newsFetched += items.length;
+          rssItems.push(...items);
+        } catch (err) {
+          feedErrors.push({ feed: feedMeta.id, error: err?.message || String(err) });
+          if (logger?.warn) {
+            logger.warn('RSS feed fetch warning', { feed: feedMeta.id, error: err?.message || String(err) });
+          }
+        }
+      })
+    );
+  }
+
+  const rawPlUclStories = buildPlUclFormulaStories({
     sources: plUclRes.sources,
     maxStories: MAX_PL_UCL_FORMULA_STORIES,
+    activeLeagues: activeCfg.codes,
+    previousTableState: editorialState.prevTableRanks,
+    usePlAngleEngine: activeCfg.isPlOnly,
     now,
   });
+
+  const plUclStories = activeCfg.isPlOnly
+    ? applyEditorialCooldownAndBudget(rawPlUclStories, {
+        editorialState,
+        freshRssCount: rssItems.length,
+        budgetOverride: skipRss ? Math.min(6, Math.max(4, rawPlUclStories.length)) : null,
+      })
+    : rawPlUclStories;
 
   if (plUclStories.length > 0) {
     plUclFormulaCount = plUclStories.length;
     matchFetched = plUclStories.length;
     allFetched.push(...plUclStories);
-  } else if (fdApiKey) {
+  } else if (fdApiKey && !activeCfg.isPlOnly) {
     // Fallback ONLY to recent FINISHED match results (never bare routine upcoming fixture stubs)
     const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
     const derivedFinished = [];
@@ -3389,25 +3589,7 @@ async function runSportsFeedSync({
       allFetched.push(...derivedFinished);
     }
   }
-
-  // 3. OPML / Football RSS wire (skipped cleanly in `--fast-only` $0 GPU mode)
-  let newsFetched = 0;
-  if (!skipRss) {
-    await Promise.all(
-      activeFeeds.map(async (feedMeta) => {
-        try {
-          const items = await fetchRssFeedItems(feedMeta, { fetchImpl, now });
-          newsFetched += items.length;
-          allFetched.push(...items);
-        } catch (err) {
-          feedErrors.push({ feed: feedMeta.id, error: err?.message || String(err) });
-          if (logger?.warn) {
-            logger.warn('RSS feed fetch warning', { feed: feedMeta.id, error: err?.message || String(err) });
-          }
-        }
-      })
-    );
-  }
+  allFetched.push(...rssItems);
 
   // Deduplicate by deterministic sha256(url)
   const byId = new Map();
@@ -3447,11 +3629,16 @@ async function runSportsFeedSync({
   let created = 0;
   let translated = 0;
   let deterministicPublished = 0;
+  let enrichedRssCount = 0;
   let retried = 0;
   let pending = 0;
   let hardGateRejected = 0;
   let consecutiveGpuErrors = 0;
   let gpuOffline = !completionsUrl;
+  const recentEnrichFactTypes = [...(editorialState.lastEnrichmentTypes || [])];
+  const newSkeletonIds = [...(editorialState.lastSkeletonIds || [])];
+  const newAngles = [...(editorialState.lastAngles || [])];
+  const newDeltaHashes = [...(editorialState.publishedDeltaHashes || [])];
 
   for (const entry of toProcess) {
     const { item, docRef, isNew } = entry;
@@ -3462,6 +3649,10 @@ async function runSportsFeedSync({
       type: item.type,
       sourceType: item.sourceType || (item.type === 'MATCH' ? 'leon-data' : 'rss'),
       ...(item.formula ? { formula: item.formula } : {}),
+      ...(item.angle ? { angle: item.angle } : {}),
+      ...(item.skeletonId ? { skeletonId: item.skeletonId } : {}),
+      ...(item.deltaHash ? { deltaHash: item.deltaHash } : {}),
+      ...(typeof item.editorialPriority === 'number' ? { editorialPriority: item.editorialPriority } : {}),
       ...(item.matchStats ? { matchStats: item.matchStats } : {}),
       tag: item.tag,
       src: item.src,
@@ -3496,6 +3687,9 @@ async function runSportsFeedSync({
       if (isNew) created++;
       translated++;
       deterministicPublished++;
+      if (item.skeletonId) newSkeletonIds.push(item.skeletonId);
+      if (item.angle) newAngles.push(item.angle);
+      if (item.deltaHash) newDeltaHashes.push(item.deltaHash);
       continue;
     }
 
@@ -3531,13 +3725,37 @@ async function runSportsFeedSync({
 
       if (tr && tr.tiBody && hasSufficientGeez(tr.tiBody)) {
         consecutiveGpuErrors = 0;
+        let finalTi = tr.tiBody;
+        let finalEn = tr.enBody;
+        let playerEnrichMeta = null;
+
+        // `$0 GPU` RSS Player Context Enricher (appends 1 verified, rotating PL player fact sentence)
+        if (item.type === 'NEWS' && fplPlayersForEnrichment.length > 0) {
+          const enr = enrichRssArticleWithPlayerContext({
+            enTitle: item.enTitle,
+            enBody: finalEn,
+            tiBody: finalTi,
+            players: fplPlayersForEnrichment,
+            dobMap: plDobMap,
+            recentFactTypes: recentEnrichFactTypes,
+            now,
+          });
+          if (enr.enriched) {
+            finalTi = enr.tiBody;
+            finalEn = enr.enBody;
+            enrichedRssCount++;
+            playerEnrichMeta = { player: enr.playerName, factType: enr.factType };
+          }
+        }
+
         await docRef.set(
           {
             ...compactBase,
-            tiBody: tr.tiBody,
-            tiSummary: tr.tiSummary,
-            enBody: tr.enBody,
-            enSummary: tr.enSummary,
+            tiBody: finalTi,
+            tiSummary: finalTi,
+            enBody: finalEn,
+            enSummary: finalEn,
+            ...(playerEnrichMeta ? { playerEnrichment: playerEnrichMeta } : {}),
             translationStatus: 'done',
             modelTag: tr.modelTag,
             criticRepairs: Array.isArray(tr.criticRepairs) ? tr.criticRepairs : [],
@@ -3613,8 +3831,25 @@ async function runSportsFeedSync({
     }
   }
 
+  // Persist updated editorial_state (< 4 KB) for next run's cooldowns & table-delta comparison
+  const plStandingsNow = plUclRes.sources?.footballData?.data?.standings?.PL || plUclRes.sources?.fotMob?.data?.PL || null;
+  const nextTableSnap = plStandingsNow ? snapshotPlTableState(plStandingsNow) : editorialState.prevTableRanks;
+  const editorialStateSummary = await saveEditorialState(
+    db,
+    {
+      lastSkeletonIds: newSkeletonIds,
+      lastAngles: newAngles,
+      lastEnrichmentTypes: recentEnrichFactTypes,
+      publishedDeltaHashes: newDeltaHashes,
+      prevTableRanks: nextTableSnap,
+    },
+    { TimestampClass, now }
+  );
+
   return {
     ok: true,
+    activeLeagues: activeCfg.codes,
+    editorialStateBytes: editorialStateSummary.bytes,
     feedsLoaded: activeFeeds.length,
     scoreboard: scoreboardSummary,
     tables: tablesSummary,
@@ -3628,6 +3863,7 @@ async function runSportsFeedSync({
     created,
     translated,
     deterministicPublished,
+    enrichedRssCount,
     retried,
     hardGateRejected,
     pending,
@@ -3778,6 +4014,18 @@ module.exports = {
   getRssLeagueBucket,
   selectWireCandidates,
   isFootballStory,
+  isPremierLeagueStory,
+  DEFAULT_ACTIVE_LEAGUES,
+  EDITORIAL_STATE_DOC_ID,
+  EDITORIAL_STATE_MAX_BYTES,
+  resolveActiveLeagues,
+  loadEditorialState,
+  saveEditorialState,
+  computeStructuredPlBudget,
+  interleaveStructuredNoAdjacentSameTag,
+  applyEditorialCooldownAndBudget,
+  enrichRssArticleWithPlayerContext,
+  buildPlEditorialStories,
   parseRssXml,
   fetchRssFeedItems,
   translateWireItem,

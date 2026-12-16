@@ -352,7 +352,40 @@ async function runTests() {
     { now }
   );
   assert.equal(futureMatch.pass, true);
-  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (6/6 + future fixture check).');
+
+  // 7. Telegram editorialPriority >= 80 gate for structured PL cards (low-priority stays web-only; RSS unaffected)
+  const lowPriStruct = evaluateTelegramCandidate(
+    {
+      id: 'struct_low',
+      type: 'MATCH',
+      sourceType: 'leon-data',
+      tag: 'STAT·PL',
+      translationStatus: 'done',
+      editorialPriority: 68,
+      tiBody: validTi,
+      publishedAt: recentIso(5),
+    },
+    { now }
+  );
+  assert.equal(lowPriStruct.pass, false);
+  assert.equal(lowPriStruct.reason, 'below_editorial_priority');
+
+  const highPriStruct = evaluateTelegramCandidate(
+    {
+      id: 'struct_high',
+      type: 'MATCH',
+      sourceType: 'leon-data',
+      tag: 'MATCH·PL',
+      translationStatus: 'done',
+      editorialPriority: 96,
+      tiBody: validTi,
+      publishedAt: recentIso(5),
+    },
+    { now }
+  );
+  assert.equal(highPriStruct.pass, true);
+  console.log('PASS [7/7] Telegram editorialPriority >= 80 gate keeps low-priority cards web-only while passing breaking PL cards');
+  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (7/7 + future fixture check).');
 }
 
 runTests().catch((err) => {

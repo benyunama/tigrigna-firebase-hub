@@ -23,6 +23,8 @@ const {
   MAX_NEW_ARTICLES_PER_RUN,
   MAX_ALLOWED_ARTICLES_PER_RUN,
   DEFAULT_OPML_PATH,
+  DEFAULT_ACTIVE_LEAGUES,
+  resolveActiveLeagues,
   loadConfiguredFeeds,
   fetchRssFeedItems,
   fetchRecentArticlesForDedup,
@@ -33,6 +35,7 @@ const {
   syncFplSnapshot,
   fetchAllPlUclSources,
   buildPlUclFormulaStories,
+  buildPlEditorialStories,
 } = require(path.join(FUNCTIONS_DIR, 'sports-feed'));
 const { fetchEspnPlUcl } = require(path.join(FUNCTIONS_DIR, 'pl-ucl-data-sources'));
 const {
@@ -49,6 +52,7 @@ function parseArgs(argv) {
   let purgeExisting = false;
   let plUclDryRun = false;
   let fastOnly = false;
+  let leaguesArg = '';
 
   for (const arg of argv.slice(2)) {
     if (arg === '--dry-run') {
@@ -59,6 +63,8 @@ function parseArgs(argv) {
       fastOnly = true;
     } else if (arg === '--purge-existing') {
       purgeExisting = true;
+    } else if (arg.startsWith('--leagues=')) {
+      leaguesArg = arg.slice('--leagues='.length).trim();
     } else if (arg.startsWith('--max=')) {
       const parsed = Number(arg.slice('--max='.length));
       if (Number.isFinite(parsed) && parsed >= 1) {
@@ -66,16 +72,16 @@ function parseArgs(argv) {
       }
     }
   }
-  return { maxArticles, dryRun, purgeExisting, plUclDryRun, fastOnly };
+  return { maxArticles, dryRun, purgeExisting, plUclDryRun, fastOnly, leaguesArg };
 }
 
-async function countNetNewOrPendingRss(db, { TimestampClass = null, logger = console } = {}) {
+async function countNetNewOrPendingRss(db, { TimestampClass = null, activeLeagues = DEFAULT_ACTIVE_LEAGUES, logger = console } = {}) {
   const feeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
   const fetched = [];
   await Promise.all(
     feeds.map(async (f) => {
       try {
-        const items = await fetchRssFeedItems(f);
+        const items = await fetchRssFeedItems(f, { activeLeagues });
         fetched.push(...items);
       } catch (err) {
         if (logger?.warn) logger.warn('RSS preflight fetch warning', { feed: f.id, error: err?.message || String(err) });
@@ -273,8 +279,9 @@ function initFirestoreAdmin(env) {
 }
 
 async function main() {
-  const { maxArticles, dryRun, purgeExisting, plUclDryRun, fastOnly } = parseArgs(process.argv);
+  const { maxArticles, dryRun, purgeExisting, plUclDryRun, fastOnly, leaguesArg } = parseArgs(process.argv);
   const env = loadLocalEnvFallback(process.env);
+  const activeCfg = resolveActiveLeagues(leaguesArg || env.ACTIVE_LEAGUES || DEFAULT_ACTIVE_LEAGUES);
   const log = {
     info: (...args) => console.log('[INFO]', ...args),
     warn: (...args) => console.warn('[WARN]', ...args),
@@ -283,19 +290,24 @@ async function main() {
 
   if (plUclDryRun) {
     console.log(
-      `[LEON Big-5 + UCL Dry-Run ($0 GPU)] footballData=${Boolean(env.FOOTBALL_DATA_API_KEY)} | footballChartsKey=${Boolean(env.FOOTBALL_CHARTS_API_KEY)} | highlightly=${Boolean(env.HIGHLIGHTLY_API_KEY)} | bigBalls=${Boolean(env.BIGBALLSDATA_API_KEY)}`
+      `[LEON Editorial Dry-Run ($0 GPU)] activeLeagues=${activeCfg.raw} | footballData=${Boolean(env.FOOTBALL_DATA_API_KEY)} | footballChartsKey=${Boolean(env.FOOTBALL_CHARTS_API_KEY)} | highlightly=${Boolean(env.HIGHLIGHTLY_API_KEY)} | bigBalls=${Boolean(env.BIGBALLSDATA_API_KEY)}`
     );
-    const res = await fetchAllPlUclSources({ env, logger: log });
-    console.log('\n=== BIG-5 + UCL SOURCE STATUS ===');
+    const res = await fetchAllPlUclSources({ env, activeLeagues: activeCfg.codes, logger: log });
+    console.log('\n=== DATA SOURCE STATUS ===');
     for (const s of res.sourceStatus) {
       const state = s.ok ? 'OK' : s.skipped ? 'SKIPPED' : 'WARN';
       console.log(`  ${s.source.padEnd(18)} ${state.padEnd(8)} records=${String(s.records).padStart(4)}${s.warning ? ` | ${s.warning}` : ''}`);
     }
-    const stories = buildPlUclFormulaStories({ sources: res.sources });
-    console.log(`\n=== GENERATED BIG-5 + UCL FORMULA STORIES (${stories.length}) ===`);
+    const stories = buildPlUclFormulaStories({
+      sources: res.sources,
+      activeLeagues: activeCfg.codes,
+      usePlAngleEngine: activeCfg.isPlOnly,
+    });
+    console.log(`\n=== GENERATED STORIES (${stories.length}, activeLeagues=${activeCfg.raw}) ===`);
     stories.forEach((st, idx) => {
       const modeTag = st.nlgMode === 'deterministic_template' ? 'NLG:$0-GPU' : 'NLG:LLM-SHIELDED';
-      console.log(`\n[${idx + 1}] [${st.tag}] (${st.formula}) [${modeTag}] id=${st.articleId}`);
+      const meta = st.angle ? ` angle=${st.angle} prio=${st.editorialPriority || ''} skel=${st.skeletonId || ''}` : '';
+      console.log(`\n[${idx + 1}] [${st.tag}] (${st.formula}) [${modeTag}]${meta} id=${st.articleId}`);
       console.log(`  EN: ${st.enBody}`);
       console.log(`  TI: ${st.tiBody || '(routed to full100_sft_v5 with entity-placeholder shielding)'}`);
     });
@@ -303,7 +315,7 @@ async function main() {
   }
 
   console.log(
-    `[LEON Football Sync] mode=${fastOnly ? 'FAST-ZERO-GPU' : dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)} | telegramChannelConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHANNEL_ID)} | telegramAdminConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_ADMIN_CHAT_ID)}`
+    `[LEON Football Sync] mode=${fastOnly ? 'FAST-ZERO-GPU' : dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | activeLeagues=${activeCfg.raw} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)} | telegramChannelConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHANNEL_ID)} | telegramAdminConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_ADMIN_CHAT_ID)}`
   );
 
   let db;
@@ -330,7 +342,7 @@ async function main() {
     } else {
       // Pre-flight check: if 0 net-new passing RSS items exist (and not purging), skip waking Modal GPU completely!
       if (!purgeExisting) {
-        const pre = await countNetNewOrPendingRss(db, { TimestampClass, logger: log });
+        const pre = await countNetNewOrPendingRss(db, { TimestampClass, activeLeagues: activeCfg.codes, logger: log });
         console.log(
           `[LEON Football Sync] RSS pre-flight: ${pre.totalPassingRss} passing, ${pre.afterSixHourDedup} after 6h entity dedup, ${pre.netNewOrPending} net-new/pending.`
         );
@@ -370,6 +382,7 @@ async function main() {
     db,
     TimestampClass,
     env: runEnv,
+    activeLeagues: activeCfg.codes,
     maxArticles,
     skipRss,
     logger: log,

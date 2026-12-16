@@ -16,10 +16,13 @@
   const PRED_STORE_KEY = 'leon_pred_v1';
   const QUIZ_STORE_KEY = 'leon_quiz_v1';
   const SITE_URL = 'https://leonfootball.web.app';
+  const LIVE_PL_API = 'https://leon-ai-gateway.leon-ai-gateway.workers.dev/live-pl';
+  const LIVE_POLL_MS = 60000;
   const CACHE_TTL = 120000;
   const AUTO_POLL_MS = 180000;
   const FPL_CACHE_TTL = 600000;
   let lastSyncTs = 0;
+  let lastLiveTs = 0;
 
   const PL_CODES_TI = {
     ARS: 'ኣርሰናል', AVL: 'ኣስቶን ቪላ', BOU: 'ቦርንማውዝ', BRE: 'ብሬንትፎርድ',
@@ -110,6 +113,9 @@
     openPlayer: 0,
     items: [],
     scoreboard: { updatedAt: '', sourceUrl: FD_SITE, results: [], fixtures: [] },
+    livePl: [],
+    liveUpdatedAt: '',
+    openLiveId: '',
     tables: null,
     tablesLoading: false,
     fpl: null,
@@ -266,6 +272,61 @@
     return vals.map((x) => String(x && x.stringValue || '').trim()).filter(Boolean);
   }
 
+  function fbool(f, k) {
+    const v = f && f[k];
+    return Boolean(v && v.booleanValue === true);
+  }
+
+  function fpair(f, k) {
+    const v = f && f[k];
+    const vals = v && v.arrayValue && Array.isArray(v.arrayValue.values) ? v.arrayValue.values : null;
+    if (!vals || vals.length < 2) return null;
+    const readN = (x) => {
+      if (!x) return null;
+      if (x.integerValue !== undefined) return Number(x.integerValue);
+      if (x.doubleValue !== undefined) return Number(x.doubleValue);
+      return null;
+    };
+    const a = readN(vals[0]);
+    const b = readN(vals[1]);
+    return a !== null && b !== null ? [a, b] : null;
+  }
+
+  function decodeMatchStats(val) {
+    const s = val && val.mapValue && val.mapValue.fields;
+    if (!s) return null;
+    const out = {};
+    for (const key of ['poss', 'shots', 'sot', 'passes', 'passAcc', 'corners', 'fouls', 'saves', 'yc', 'rc']) {
+      const p = fpair(s, key);
+      if (p) out[key] = p;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function decodeMatchEvents(arrVal) {
+    const vals = arrVal && arrVal.arrayValue && Array.isArray(arrVal.arrayValue.values)
+      ? arrVal.arrayValue.values
+      : [];
+    return vals
+      .map((entry) => {
+        const e = entry && entry.mapValue && entry.mapValue.fields;
+        if (!e) return null;
+        const player = String(fv(e, 'player') || '').trim();
+        const min = fnum(e, 'min');
+        if (!player || min === null) return null;
+        return {
+          kind: String(fv(e, 'kind') || 'G').toUpperCase(),
+          min,
+          player,
+          assist: String(fv(e, 'assist') || '').trim(),
+          team: String(fv(e, 'team') || '').toLowerCase(),
+          pen: fbool(e, 'pen'),
+          og: fbool(e, 'og'),
+        };
+      })
+      .filter(Boolean);
+  }
+
   function decodeMatchDetail(val) {
     const d = val && val.mapValue && val.mapValue.fields;
     if (!d) return null;
@@ -287,6 +348,8 @@
       aForm: String(fv(d, 'aForm') || ''),
       hXI: farrStr(d, 'hXI'),
       aXI: farrStr(d, 'aXI'),
+      stats: decodeMatchStats(d.stats),
+      events: decodeMatchEvents(d.events),
     };
   }
 
@@ -298,6 +361,9 @@
       .map((entry) => {
         const m = entry && entry.mapValue && entry.mapValue.fields;
         if (!m) return null;
+        const detail = decodeMatchDetail(m.detail);
+        const topStats = decodeMatchStats(m.stats);
+        const topEvents = decodeMatchEvents(m.events);
         return {
           id: fnum(m, 'id') || 0,
           comp: String(fv(m, 'comp') || 'FB').toUpperCase(),
@@ -310,7 +376,9 @@
           awayScore: fnum(m, 'awayScore'),
           htHome: fnum(m, 'htHome'),
           htAway: fnum(m, 'htAway'),
-          detail: decodeMatchDetail(m.detail),
+          detail,
+          stats: topStats || (detail && detail.stats) || null,
+          events: topEvents.length ? topEvents : (detail && detail.events) || [],
         };
       })
       .filter((x) => x && x.home && x.away);
@@ -695,34 +763,83 @@
     );
   }
 
+  function renderMatchTimeline(events) {
+    if (!Array.isArray(events) || !events.length) return '';
+    const items = events
+      .map((ev) => {
+        const sideCls = ev.team === 'h' ? 'mc-ev-h' : ev.team === 'a' ? 'mc-ev-a' : '';
+        if (ev.kind === 'RC') {
+          return (
+            '<span class="mc-ev-it">' +
+            '<span class="mc-ev-rc">RC</span>' +
+            '<span class="mc-ev-min">' + ev.min + "'</span>" +
+            '<span class="' + sideCls + '">' + esc(ev.player) + '</span>' +
+            '</span>'
+          );
+        }
+        const tag = ev.pen ? ' (P)' : ev.og ? ' (OG)' : '';
+        const asHtml = ev.assist ? ' <span class="mc-ev-as">(' + esc(ev.assist) + ')</span>' : '';
+        return (
+          '<span class="mc-ev-it">' +
+          '<span class="mc-ev-min">' + ev.min + "'</span>" +
+          '<span class="' + sideCls + '">' + esc(ev.player) + tag + '</span>' +
+          asHtml +
+          '</span>'
+        );
+      })
+      .join('');
+    return '<div class="mc-ev">' + items + '</div>';
+  }
+
   function renderMatchDrawer(m, isRes) {
     const ti = S.lang === 'ti';
     const d = m.detail;
-    if (isRes && d) {
-      const metrics = [
-        [ti ? 'ምሓዝ ኩዕሶ' : 'POSSESSION', d.hp, d.ap, '%'],
-        [ti ? 'ፍተነታት' : 'SHOTS', d.hs, d.as, ''],
-        [ti ? 'ናብ መርበብ' : 'ON TARGET', d.hot, d.aot, ''],
-        [ti ? 'ኩርናዕ' : 'CORNERS', d.hc, d.ac, ''],
-        [ti ? 'ምድሓን' : 'SAVES', d.hsv, d.asv, ''],
-      ];
+    const st = m.stats || (d && d.stats) || null;
+    const evs = (Array.isArray(m.events) && m.events.length ? m.events : d && d.events) || [];
+    if (isRes && (d || st || evs.length)) {
+      const metrics = [];
+      const addMetric = (lbl, hv, av, hText, aText) => {
+        if (typeof hv !== 'number' || typeof av !== 'number') return;
+        metrics.push([lbl, hv, av, hText !== undefined ? hText : String(hv), aText !== undefined ? aText : String(av)]);
+      };
+      const poss = (st && st.poss) || (d ? [d.hp, d.ap] : null);
+      const shots = (st && st.shots) || (d ? [d.hs, d.as] : null);
+      const sot = (st && st.sot) || (d ? [d.hot, d.aot] : null);
+      const passes = st && st.passes ? st.passes : null;
+      const passAcc = st && st.passAcc ? st.passAcc : null;
+      const corners = (st && st.corners) || (d ? [d.hc, d.ac] : null);
+      const fouls = st && st.fouls ? st.fouls : null;
+      const saves = (st && st.saves) || (d ? [d.hsv, d.asv] : null);
+
+      if (poss) addMetric(ti ? 'ዋንነት ኩዕሶ' : 'POSSESSION', poss[0], poss[1], poss[0] + '%', poss[1] + '%');
+      if (shots) addMetric(ti ? 'ፈተነታት' : 'SHOTS', shots[0], shots[1]);
+      if (sot) addMetric(ti ? 'ናብ ሸቶ ዝቐንዑ' : 'ON TARGET', sot[0], sot[1]);
+      if (passes) {
+        const hPassTxt = passAcc ? passes[0] + ' (' + passAcc[0] + '%)' : String(passes[0]);
+        const aPassTxt = passAcc ? passes[1] + ' (' + passAcc[1] + '%)' : String(passes[1]);
+        addMetric(ti ? 'ቅብብል ኩዕሶ' : 'PASSES', passes[0], passes[1], hPassTxt, aPassTxt);
+      }
+      if (corners) addMetric(ti ? 'ኩርናዕ' : 'CORNERS', corners[0], corners[1]);
+      if (fouls) addMetric(ti ? 'ጥሕሰት' : 'FOULS', fouls[0], fouls[1]);
+      if (saves) addMetric(ti ? 'ምድሓን ሸቶ' : 'SAVES', saves[0], saves[1]);
+
       const barsHtml = metrics
-        .map(([lbl, hv, av, unit]) => {
+        .map(([lbl, hv, av, hText, aText]) => {
           const tot = hv + av;
           const hpct = tot > 0 ? Math.round((hv / tot) * 100) : 50;
           const apct = tot > 0 ? 100 - hpct : 50;
           return (
             '<div class="mc-bar-row">' +
-            '<span class="mc-v r">' + hv + unit + '</span>' +
+            '<span class="mc-v r">' + esc(hText) + '</span>' +
             '<div class="mc-tr l"><div class="mc-fh" style="width:' + hpct + '%"></div></div>' +
             '<span class="mc-lbl">' + esc(lbl) + '</span>' +
             '<div class="mc-tr"><div class="mc-fa" style="width:' + apct + '%"></div></div>' +
-            '<span class="mc-v">' + av + unit + '</span>' +
+            '<span class="mc-v">' + esc(aText) + '</span>' +
             '</div>'
           );
         })
         .join('');
-      const hasXi = (d.hXI && d.hXI.length) || (d.aXI && d.aXI.length);
+      const hasXi = d && ((d.hXI && d.hXI.length) || (d.aXI && d.aXI.length));
       const xiHtml = hasXi
         ? '<div class="mc-xi">' +
           '<div><span class="mc-xi-team">' + esc(trClub(m.home)) + (d.hForm ? ' [' + esc(d.hForm) + ']' : '') + ':</span> ' +
@@ -735,7 +852,8 @@
         '<div class="mc-box">' +
         '<div class="mc-hd"><span>' + esc(trClub(m.home)) + ' ' + m.homeScore + ' - ' + m.awayScore + ' ' + esc(trClub(m.away)) + '</span>' +
         '<span class="sb-st">' + esc(lgBadge(m.comp)) + (m.matchday ? ' · MD ' + m.matchday : '') + '</span></div>' +
-        '<div class="mc-bars">' + barsHtml + '</div>' +
+        renderMatchTimeline(evs) +
+        (barsHtml ? '<div class="mc-bars">' + barsHtml + '</div>' : '') +
         xiHtml +
         '</div>'
       );
@@ -813,9 +931,11 @@
         const shareLine =
           lgBadge(m.comp) + ' ' + trClub(m.home) + ' ' + scoreCell + ' ' + trClub(m.away) +
           (htText ? ' (' + htText + ')' : '');
+        const hasRichStats = isRes && Boolean(m.detail || m.stats || (m.events && m.events.length));
+        const statCue = hasRichStats ? '<span class="sb-stat-cue">[STATS]</span>' : '';
         const mainRow =
           '<tr class="sb-row' + (isOpen ? ' open' : '') + '" data-mkey="' + esc(mKey) + '">' +
-          '<td class="sb-comp"><span class="sb-exp">' + (isOpen ? '[-]' : '[+]') + '</span>' + esc(lgBadge(m.comp)) + '</td>' +
+          '<td class="sb-comp"><span class="sb-exp">' + (isOpen ? '[-]' : '[+]') + '</span>' + esc(lgBadge(m.comp)) + statCue + '</td>' +
           '<td class="sb-st' + (live ? ' live' : '') + '">' + esc(stText) + '</td>' +
           '<td class="sb-tm sb-home">' + esc(trClub(m.home)) + '</td>' +
           '<td class="sb-sc' + (!hasScore ? ' vs' : '') + '">' + esc(scoreCell) + '</td>' +
@@ -1075,16 +1195,110 @@
       .join('');
   }
 
+  function getLiveMatches() {
+    const out = [];
+    const seen = new Set();
+    const pushIfNew = (m) => {
+      if (!m || !m.home || !m.away) return;
+      const key = normTeamKey(m.home) + '|' + normTeamKey(m.away);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(m);
+    };
+    for (const m of Array.isArray(S.livePl) ? S.livePl : []) {
+      pushIfNew(m);
+    }
+    const sbAll = (S.scoreboard.fixtures || []).concat(S.scoreboard.results || []);
+    for (const m of sbAll) {
+      if (m.status !== 'IN_PLAY' && m.status !== 'PAUSED') continue;
+      pushIfNew({
+        id: 'sb-' + (m.id || m.home),
+        home: m.home,
+        away: m.away,
+        homeScore: typeof m.homeScore === 'number' ? m.homeScore : 0,
+        awayScore: typeof m.awayScore === 'number' ? m.awayScore : 0,
+        clock: m.status === 'PAUSED' ? 'HT' : 'LIVE',
+        state: m.status,
+        scorers: [],
+      });
+    }
+    return out;
+  }
+
+  function renderLiveStrip() {
+    const strip = $('liveStrip');
+    if (!strip) return;
+    const live = getLiveMatches();
+    if (!live.length) {
+      strip.classList.add('hide');
+      strip.innerHTML = '';
+      return;
+    }
+    const ti = S.lang === 'ti';
+    const hdTxt = ti ? '● ቀጥታ ፕሪምየር ሊግ (' + live.length + ')' : '● LIVE PREMIER LEAGUE (' + live.length + ')';
+    const updTxt = S.liveUpdatedAt ? hhmm(S.liveUpdatedAt) : '';
+    const cards = live
+      .map((m) => {
+        const clk = m.clock === 'HT' ? (ti ? 'ዕረፍቲ' : 'HT') : m.clock || (ti ? 'ቀጥታ' : 'LIVE');
+        const scorers = Array.isArray(m.scorers) ? m.scorers : [];
+        const isOpen = S.openLiveId === m.id;
+        const scrsHtml = scorers.length
+          ? '<div class="live-scrs">' +
+            scorers
+              .map((sc) => {
+                const cls = sc.team === 'h' ? 'lv-h' : sc.team === 'a' ? 'lv-a' : '';
+                const tag = sc.penalty ? ' (P)' : sc.og ? ' (OG)' : '';
+                return '<span class="lv-m">' + esc(sc.min) + '</span> <span class="' + cls + '">' + esc(sc.player) + tag + '</span>';
+              })
+              .join(' · ') +
+            '</div>'
+          : isOpen
+            ? '<div class="live-scrs">' + (ti ? 'ሸቶ ገና ኣይተመዝገበን' : 'No goals recorded yet') + '</div>'
+            : '';
+        return (
+          '<div class="live-card" data-liveid="' + esc(m.id) + '">' +
+          '<div class="live-card-top">' +
+          '<span class="live-teams">' + esc(trClub(m.home)) + ' <span class="live-sc">' + m.homeScore + ' - ' + m.awayScore + '</span> ' + esc(trClub(m.away)) + '</span>' +
+          '<span class="live-clk">' + esc(clk) + '</span>' +
+          '</div>' +
+          scrsHtml +
+          '</div>'
+        );
+      })
+      .join('');
+    strip.classList.remove('hide');
+    strip.innerHTML =
+      '<div class="live-strip-hd"><span>' + esc(hdTxt) + '</span><span>' + esc(updTxt) + '</span></div>' +
+      '<div class="live-grid">' + cards + '</div>';
+  }
+
   function syncLiveBadge() {
     const el = $('liveTag');
     if (!el) return;
-    const all = (S.scoreboard.fixtures || []).concat(S.scoreboard.results || []);
-    const liveCount = all.filter((m) => m.status === 'IN_PLAY' || m.status === 'PAUSED').length;
+    const live = getLiveMatches();
+    const liveCount = live.length;
     if (liveCount > 0) {
-      el.textContent = S.lang === 'ti' ? '[ቀጥታ ' + liveCount + ']' : '[LIVE ' + liveCount + ']';
+      el.textContent = S.lang === 'ti' ? '[● ቀጥታ ' + liveCount + ']' : '[● LIVE ' + liveCount + ']';
       el.classList.remove('hide');
+      el.classList.add('pulsing');
     } else {
       el.classList.add('hide');
+      el.classList.remove('pulsing');
+    }
+    renderLiveStrip();
+  }
+
+  async function loadLivePl() {
+    try {
+      const data = await fetchJson(LIVE_PL_API, 8000);
+      if (data && Array.isArray(data.live)) {
+        S.livePl = data.live;
+        S.liveUpdatedAt = String(data.updatedAt || new Date().toISOString());
+        lastLiveTs = Date.now();
+        syncLiveBadge();
+      }
+    } catch (_) {
+      // Fail softly; never disturb main news wire
     }
   }
 
@@ -2131,14 +2345,29 @@
   $('btnRef').addEventListener('click', () => {
     if (S.filter === 'TABLES') loadTables(true);
     if (S.filter === 'PL_STATS') loadFpl(true);
+    loadLivePl();
     loadAll(true);
   });
   $('liveTag').addEventListener('click', () => {
+    const strip = $('liveStrip');
+    if (strip && !strip.classList.contains('hide')) {
+      strip.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
     S.filter = 'FIXTURES';
     S.league = 'ALL';
     document.querySelectorAll('.flt').forEach((x) => x.classList.toggle('on', x.dataset.f === 'FIXTURES'));
     render();
   });
+  if ($('liveStrip')) {
+    $('liveStrip').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-liveid]');
+      if (!card) return;
+      const lid = card.dataset.liveid;
+      S.openLiveId = S.openLiveId === lid ? '' : lid;
+      renderLiveStrip();
+    });
+  }
 
   document.querySelectorAll('.flt').forEach((b) => {
     b.addEventListener('click', () => {
@@ -2324,12 +2553,20 @@
     resumeRefreshTimer = setTimeout(() => {
       resumeRefreshTimer = null;
       loadAll(true);
+      if (Date.now() - lastLiveTs >= LIVE_POLL_MS) loadLivePl();
       if (S.filter === 'TABLES') loadTables(true);
       if (S.filter === 'PL_STATS') loadFpl(true);
     }, 350);
   }
   document.addEventListener('visibilitychange', maybeRefreshOnReturn);
   window.addEventListener('focus', maybeRefreshOnReturn);
+
+  // 60s Live PL refresh ONLY while tab is visible AND at least one live match is active
+  setInterval(() => {
+    if (document.visibilityState && document.visibilityState !== 'visible') return;
+    if (!getLiveMatches().length) return;
+    loadLivePl();
+  }, LIVE_POLL_MS);
 
   // Gentle 3-minute foreground auto-refresh so open tabs update automatically (0 background polling)
   setInterval(() => {
@@ -2341,4 +2578,5 @@
   }, AUTO_POLL_MS);
 
   loadAll(false);
+  loadLivePl();
 })();

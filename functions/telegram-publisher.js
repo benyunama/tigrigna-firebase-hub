@@ -27,6 +27,7 @@ const {
 const DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN = 50;
 const MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN = 100;
 const DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS = 48;
+const MIN_TELEGRAM_EDITORIAL_PRIORITY = 80;
 const DEFAULT_DEAD_MAN_STALE_HOURS = 8;
 const DEFAULT_ALERT_COOLDOWN_HOURS = 4;
 const DEFAULT_TELEGRAM_POST_DELAY_MS = 1200;
@@ -277,6 +278,12 @@ function evaluateTelegramCandidate(article, { now = new Date(), maxArticleAgeHou
   const genOvCheck = checkGenericOverviewBoilerplate(tiBody, enBody);
   if (genOvCheck.generic) {
     return { pass: false, reason: 'critic_generic_overview' };
+  }
+
+  // Telegram Priority Gate: structured PL MATCH/TABLE/STAT cards require editorialPriority >= 80
+  const isStructured = String(article.type || 'NEWS').toUpperCase() === 'MATCH' || article.sourceType === 'leon-data';
+  if (isStructured && typeof article.editorialPriority === 'number' && article.editorialPriority < MIN_TELEGRAM_EDITORIAL_PRIORITY) {
+    return { pass: false, reason: 'below_editorial_priority', detail: String(article.editorialPriority) };
   }
 
   return { pass: true };
@@ -830,6 +837,7 @@ module.exports = {
   DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
   MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN,
   DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS,
+  MIN_TELEGRAM_EDITORIAL_PRIORITY,
   DEFAULT_DEAD_MAN_STALE_HOURS,
   DEFAULT_ALERT_COOLDOWN_HOURS,
   DEFAULT_TELEGRAM_POST_DELAY_MS,
