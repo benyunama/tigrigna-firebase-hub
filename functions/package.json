@@ -7,8 +7,8 @@
     "node": "20"
   },
   "scripts": {
-    "lint": "node --check index.js && node --check gateway-utils.js && node --check entities-normalizer.js && node --check tigrigna-nlg-templates.js && node --check pl-ucl-data-sources.js && node --check sports-feed.js && node --check test-gateway.js && node --check test-sports-feed.js",
-    "test": "node test-gateway.js && node test-sports-feed.js",
+    "lint": "node --check index.js && node --check gateway-utils.js && node --check entities-normalizer.js && node --check tigrigna-nlg-templates.js && node --check pl-ucl-data-sources.js && node --check sports-feed.js && node --check telegram-publisher.js && node --check test-gateway.js && node --check test-sports-feed.js && node --check test-telegram.js",
+    "test": "node test-gateway.js && node test-sports-feed.js && node test-telegram.js",
     "build": "npm run lint && npm test"
   },
   "dependencies": {

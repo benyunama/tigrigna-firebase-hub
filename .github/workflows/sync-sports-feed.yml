@@ -54,4 +54,7 @@ jobs:
           LLM_ENDPOINT_URL: ${{ inputs.override_llm_url != '' && inputs.override_llm_url || secrets.LLM_ENDPOINT_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_MODEL_TAG: ${{ secrets.LLM_MODEL_TAG || 'full100_sft_v5' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
         run: node scripts/sync-sports-cli.js --max=${{ inputs.max_articles || '25' }} ${{ inputs.purge_existing && '--purge-existing' || '' }}

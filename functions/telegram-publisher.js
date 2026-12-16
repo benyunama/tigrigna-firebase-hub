@@ -1,0 +1,819 @@
+'use strict';
+
+/**
+ * LEON Football Telegram Channel Publisher & Dead-Man's Switch (`functions/telegram-publisher.js`)
+ * -----------------------------------------------------------------------------------------------
+ * Zero external dependencies (uses native Node 20 `fetch`).
+ *
+ * Features:
+ *   - Supports both numeric channel IDs (`-100...`) and `@handle` / `t.me/handle` channels.
+ *   - Evaluates recent Firestore articles (not only brand-new docs), marking posted items with
+ *     `telegramPostedAt` + `telegramMessageId` so manual/scheduled runs never double-post.
+ *   - Enforces Critic safety gates (`conflictingAges`, royal cross-wire, garble tokens,
+ *     repetition loops, dialect purity) and logs exact per-reason skip counts.
+ *   - Dead-Man's Switch notifies `TELEGRAM_ADMIN_CHAT_ID` on fatal sync errors, Telegram API
+ *     failures, or stale feeds (> `TELEGRAM_DEAD_MAN_STALE_HOURS`), with cooldown protection.
+ */
+
+const {
+  checkHallucinatedGarbleTokens,
+  checkRoyalCrosswireLeak,
+  checkConflictingAgesInBrief,
+  checkDialectPurity,
+} = require('./entities-normalizer');
+
+const DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN = 5;
+const MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN = 15;
+const DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS = 24;
+const DEFAULT_DEAD_MAN_STALE_HOURS = 8;
+const DEFAULT_ALERT_COOLDOWN_HOURS = 4;
+const DEFAULT_TELEGRAM_POST_DELAY_MS = 1100;
+const DEFAULT_TELEGRAM_TIMEOUT_MS = 12000;
+const TELEGRAM_API_BASE = 'https://api.telegram.org';
+const LEON_FOOTBALL_WEB_URL = 'https://leonfootball.web.app';
+const TELEGRAM_STATE_COLLECTION = 'internal';
+const TELEGRAM_STATE_DOC_ID = 'telegram_state';
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function stripSurroundingQuotes(raw) {
+  const s = String(raw || '').trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+/**
+ * Normalizes a Telegram chat/channel ID from secrets:
+ *   - Trims whitespace & accidental surrounding quotes
+ *   - Converts `https://t.me/channel` or `t.me/channel` -> `@channel`
+ *   - Preserves numeric IDs (`-1001234567890`, `123456789`) and `@handles` cleanly
+ */
+function normalizeTelegramChatId(raw) {
+  const cleaned = stripSurroundingQuotes(raw);
+  if (!cleaned) return '';
+  if (/^-?\d+$/.test(cleaned)) return cleaned;
+  const tmeMatch = cleaned.match(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\/([A-Za-z][A-Za-z0-9_]{3,})\/?$/i);
+  if (tmeMatch) return `@${tmeMatch[1]}`;
+  if (cleaned.startsWith('@')) return cleaned;
+  return cleaned;
+}
+
+function describeChatIdForLog(chatId) {
+  if (!chatId) return '(unset)';
+  if (chatId.startsWith('@')) return chatId;
+  if (/^-?\d+$/.test(chatId)) {
+    if (chatId.length <= 6) return `numeric(${chatId})`;
+    return `numeric(${chatId.slice(0, 4)}...${chatId.slice(-3)})`;
+  }
+  return `custom(len=${chatId.length})`;
+}
+
+function clampPositiveInt(raw, fallback, minVal, maxVal) {
+  const n = Number(stripSurroundingQuotes(raw));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(minVal, Math.min(maxVal, Math.round(n)));
+}
+
+function resolveTelegramConfig(env = process.env) {
+  const botToken = stripSurroundingQuotes(env.TELEGRAM_BOT_TOKEN || '');
+  const channelId = normalizeTelegramChatId(env.TELEGRAM_CHANNEL_ID || '');
+  const adminChatId = normalizeTelegramChatId(env.TELEGRAM_ADMIN_CHAT_ID || '');
+
+  return {
+    botToken,
+    channelId,
+    adminChatId,
+    botTokenConfigured: Boolean(botToken),
+    channelIdConfigured: Boolean(channelId),
+    adminChatConfigured: Boolean(adminChatId),
+    channelIdLabel: describeChatIdForLog(channelId),
+    adminChatLabel: describeChatIdForLog(adminChatId),
+    maxPostsPerRun: clampPositiveInt(
+      env.MAX_TELEGRAM_POSTS_PER_RUN,
+      DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
+      1,
+      MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN
+    ),
+    maxArticleAgeHours: clampPositiveInt(
+      env.TELEGRAM_MAX_ARTICLE_AGE_HOURS,
+      DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS,
+      1,
+      168
+    ),
+    deadManStaleHours: clampPositiveInt(
+      env.TELEGRAM_DEAD_MAN_STALE_HOURS,
+      DEFAULT_DEAD_MAN_STALE_HOURS,
+      1,
+      72
+    ),
+    alertCooldownHours: clampPositiveInt(
+      env.TELEGRAM_ALERT_COOLDOWN_HOURS,
+      DEFAULT_ALERT_COOLDOWN_HOURS,
+      1,
+      48
+    ),
+    postDelayMs: clampPositiveInt(env.TELEGRAM_POST_DELAY_MS, DEFAULT_TELEGRAM_POST_DELAY_MS, 0, 10000),
+    timeoutMs: clampPositiveInt(env.TELEGRAM_TIMEOUT_MS, DEFAULT_TELEGRAM_TIMEOUT_MS, 2000, 30000),
+  };
+}
+
+function toEpochMs(val) {
+  if (!val) return NaN;
+  if (typeof val.toDate === 'function') return val.toDate().getTime();
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+  const parsed = Date.parse(String(val));
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function hasSufficientGeezForTelegram(text) {
+  const matches = String(text || '').match(/[\u1200-\u135A]/g);
+  return Array.isArray(matches) && matches.length >= 12;
+}
+
+function hasRepetitionLoopBasic(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return false;
+  if (/([\u1200-\u135A][\u1200-\u135A\s፡፣፤።0-9-]{14,}?)\s*\1/u.test(s)) return true;
+  const words = s.split(/\s+/).filter(Boolean);
+  for (let n = 4; n <= 10; n++) {
+    for (let i = 0; i + n * 2 <= words.length; i++) {
+      let same = true;
+      for (let k = 0; k < n; k++) {
+        if (words[i + k] !== words[i + n + k]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return true;
+    }
+  }
+  return false;
+}
+
+function escapeTelegramHtml(raw) {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function isSafeHttpUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return false;
+  try {
+    const parsed = new URL(s);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Formats an article into a clean, minimal-bandwidth HTML Telegram channel message.
+ */
+function formatTelegramPostHtml(article) {
+  const tag = String(article?.tag || (article?.type === 'MATCH' ? 'MATCH' : 'NEWS')).trim().toUpperCase();
+  const bodyRaw = String(article?.tiBody || article?.tiSummary || '').replace(/\s+/g, ' ').trim();
+  const maxBodyChars = 3400;
+  const body = bodyRaw.length > maxBodyChars ? `${bodyRaw.slice(0, maxBodyChars - 1).trim()}…` : bodyRaw;
+
+  const lines = [`<b>[${escapeTelegramHtml(tag)}]</b>`, escapeTelegramHtml(body)];
+
+  const footerParts = [`<a href="${LEON_FOOTBALL_WEB_URL}">LEON FOOTBALL</a>`];
+  const isNews = String(article?.type || 'NEWS').toUpperCase() === 'NEWS';
+  const srcName = String(article?.src || '').trim();
+  const url = String(article?.url || '').trim();
+  if (isNews && isSafeHttpUrl(url)) {
+    footerParts.push(`<a href="${escapeTelegramHtml(url)}">${escapeTelegramHtml(srcName || 'Source')}</a>`);
+  }
+
+  lines.push('', footerParts.join(' · '));
+  return lines.join('\n');
+}
+
+/**
+ * Evaluates an article against Telegram publishing + Critic safety gates.
+ * Returns `{ pass: true }` or `{ pass: false, reason, detail? }`.
+ */
+function evaluateTelegramCandidate(article, { now = new Date(), maxArticleAgeHours = DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS } = {}) {
+  if (!article || !article.id) {
+    return { pass: false, reason: 'missing_id' };
+  }
+  if (article.telegramPostedAt || article.telegramMessageId) {
+    return { pass: false, reason: 'already_posted' };
+  }
+
+  const tiBody = String(article.tiBody || article.tiSummary || '').trim();
+  const enBody = String(article.enBody || article.enSummary || article.enTitle || '').trim();
+  if (article.translationStatus !== 'done' || !hasSufficientGeezForTelegram(tiBody)) {
+    return { pass: false, reason: 'not_translated' };
+  }
+
+  const pubMs = toEpochMs(article.publishedAt);
+  const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
+  const maxAgeMs = maxArticleAgeHours * 3600 * 1000;
+  if (!Number.isFinite(pubMs) || nowMs - pubMs > maxAgeMs) {
+    return { pass: false, reason: 'too_old' };
+  }
+
+  // Critic safety gates (prevent hallucinated/corrupted items from hitting public Telegram)
+  if (Array.isArray(article.conflictingAges) && article.conflictingAges.length >= 2) {
+    return { pass: false, reason: 'critic_conflicting_ages', detail: article.conflictingAges.join(',') };
+  }
+  const ageCheck = checkConflictingAgesInBrief(tiBody);
+  if (ageCheck.conflicting) {
+    return { pass: false, reason: 'critic_conflicting_ages', detail: ageCheck.ages.join(',') };
+  }
+
+  const royalCheck = checkRoyalCrosswireLeak(enBody, tiBody);
+  if (royalCheck.leaked) {
+    return { pass: false, reason: 'critic_royal_crosswire', detail: royalCheck.matchedTokens.join(',') };
+  }
+
+  const garbleCheck = checkHallucinatedGarbleTokens(tiBody);
+  if (garbleCheck.leaked) {
+    return { pass: false, reason: 'critic_garble', detail: garbleCheck.matchedTokens.join(',') };
+  }
+
+  if (hasRepetitionLoopBasic(tiBody)) {
+    return { pass: false, reason: 'critic_repetition_loop' };
+  }
+
+  const dialectCheck = checkDialectPurity(tiBody);
+  if (!dialectCheck.clean) {
+    return {
+      pass: false,
+      reason: 'critic_dialect_bleed',
+      detail: [...dialectCheck.amharicHits, ...dialectCheck.tigrayanHits].join(','),
+    };
+  }
+
+  return { pass: true };
+}
+
+/**
+ * Selects up to `maxPostsPerRun` passing candidates, prioritizing breaking `NEWS`
+ * interleaved 2:1 with `MATCH`/stat stories, then returns the selected batch in
+ * chronological order (oldest first -> newest last at the bottom of the channel).
+ */
+function selectTelegramCandidates(
+  articles,
+  { now = new Date(), maxPostsPerRun = DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN, maxArticleAgeHours = DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS } = {}
+) {
+  const skippedByReason = {};
+  const skippedDetails = [];
+  const passedAll = [];
+
+  for (const art of Array.isArray(articles) ? articles : []) {
+    const verdict = evaluateTelegramCandidate(art, { now, maxArticleAgeHours });
+    if (!verdict.pass) {
+      skippedByReason[verdict.reason] = (skippedByReason[verdict.reason] || 0) + 1;
+      if (verdict.reason.startsWith('critic_')) {
+        skippedDetails.push({ id: art.id, tag: art.tag || '', reason: verdict.reason, detail: verdict.detail || '' });
+      }
+      continue;
+    }
+    passedAll.push(art);
+  }
+
+  const byPubDesc = (a, b) => (toEpochMs(b.publishedAt) || 0) - (toEpochMs(a.publishedAt) || 0);
+  const newsQueue = passedAll.filter((a) => String(a.type || 'NEWS').toUpperCase() === 'NEWS').sort(byPubDesc);
+  const matchQueue = passedAll.filter((a) => String(a.type || 'NEWS').toUpperCase() !== 'NEWS').sort(byPubDesc);
+
+  const interleaved = [];
+  let ni = 0;
+  let mi = 0;
+  while (ni < newsQueue.length || mi < matchQueue.length) {
+    for (let k = 0; k < 2 && ni < newsQueue.length; k++) {
+      interleaved.push(newsQueue[ni++]);
+    }
+    if (mi < matchQueue.length) {
+      interleaved.push(matchQueue[mi++]);
+    }
+  }
+
+  const selectedDesc = interleaved.slice(0, maxPostsPerRun);
+  const overflowCount = Math.max(0, interleaved.length - selectedDesc.length);
+  if (overflowCount > 0) {
+    skippedByReason.over_run_cap = (skippedByReason.over_run_cap || 0) + overflowCount;
+  }
+
+  // Chronological order so the newest article lands at the bottom of the Telegram feed
+  const selected = [...selectedDesc].sort((a, b) => (toEpochMs(a.publishedAt) || 0) - (toEpochMs(b.publishedAt) || 0));
+
+  return {
+    evaluated: Array.isArray(articles) ? articles.length : 0,
+    passed: passedAll.length,
+    selected,
+    skippedByReason,
+    skippedDetails,
+  };
+}
+
+/**
+ * Low-level Telegram Bot API `sendMessage` wrapper.
+ * Never exposes `botToken` in returned errors or logs.
+ */
+async function sendTelegramMessage({
+  botToken,
+  chatId,
+  text,
+  parseMode = 'HTML',
+  disableWebPagePreview = true,
+  timeoutMs = DEFAULT_TELEGRAM_TIMEOUT_MS,
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+} = {}) {
+  const token = stripSurroundingQuotes(botToken);
+  const target = normalizeTelegramChatId(chatId);
+  if (!token || !target || !text) {
+    return { ok: false, status: 0, errorCode: 0, description: 'missing_bot_token_or_chat_id' };
+  }
+
+  const url = `${TELEGRAM_API_BASE}/bot${token}/sendMessage`;
+  const body = JSON.stringify({
+    chat_id: target,
+    text,
+    parse_mode: parseMode,
+    disable_web_page_preview: disableWebPagePreview,
+  });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: controller.signal,
+      });
+
+      let payload = null;
+      try {
+        payload = await resp.json();
+      } catch {
+        payload = null;
+      }
+
+      if (resp.ok && payload && payload.ok === true) {
+        return {
+          ok: true,
+          status: resp.status,
+          messageId: payload?.result?.message_id ?? null,
+          description: '',
+        };
+      }
+
+      const retryAfter = Number(payload?.parameters?.retry_after || 0);
+      if (attempt === 0 && resp.status === 429 && retryAfter > 0 && retryAfter <= 15) {
+        await sleepImpl((retryAfter + 1) * 1000);
+        continue;
+      }
+
+      const desc = String(payload?.description || `HTTP ${resp.status}`).replace(token, '[REDACTED]');
+      return {
+        ok: false,
+        status: resp.status,
+        errorCode: Number(payload?.error_code || resp.status) || resp.status,
+        description: desc,
+      };
+    } catch (err) {
+      const rawMsg = err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : err?.message || String(err);
+      const safeMsg = String(rawMsg).replace(token, '[REDACTED]');
+      return {
+        ok: false,
+        status: 0,
+        errorCode: 0,
+        description: safeMsg,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { ok: false, status: 429, errorCode: 429, description: 'rate_limited_after_retry' };
+}
+
+async function fetchRecentFirestoreArticles(db, { limit = 60, logger = console } = {}) {
+  if (!db) return [];
+  try {
+    const colRef = db.collection('apps').doc('sports').collection('articles');
+    let snap;
+    if (typeof colRef.orderBy === 'function') {
+      snap = await colRef.orderBy('publishedAt', 'desc').limit(limit).get();
+    } else if (typeof colRef.get === 'function') {
+      snap = await colRef.get();
+    } else {
+      return [];
+    }
+
+    const docs = Array.isArray(snap?.docs) ? snap.docs : [];
+    return docs.map((d) => {
+      const data = typeof d.data === 'function' ? d.data() || {} : d || {};
+      return {
+        ...data,
+        id: d.id || data.articleId || data.id || '',
+      };
+    });
+  } catch (err) {
+    if (logger?.warn) {
+      logger.warn('[LEON Telegram] Failed to read recent articles from Firestore', {
+        error: err?.message || String(err),
+      });
+    }
+    return [];
+  }
+}
+
+/**
+ * Publishes eligible unsent recent articles to the configured Telegram channel.
+ * Marks each posted article with `telegramPostedAt` and `telegramMessageId` in Firestore.
+ */
+async function publishArticlesToTelegram({
+  db,
+  TimestampClass = null,
+  env = process.env,
+  newlyProcessedArticles = [],
+  now = new Date(),
+  dryRun = false,
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+  logger = console,
+} = {}) {
+  const cfg = resolveTelegramConfig(env);
+  const baseSummary = {
+    enabled: false,
+    skippedReason: '',
+    botTokenConfigured: cfg.botTokenConfigured,
+    channelIdConfigured: cfg.channelIdConfigured,
+    channelIdLabel: cfg.channelIdLabel,
+    adminChatConfigured: cfg.adminChatConfigured,
+    maxPostsPerRun: cfg.maxPostsPerRun,
+    maxArticleAgeHours: cfg.maxArticleAgeHours,
+    evaluated: 0,
+    passed: 0,
+    selected: 0,
+    posted: 0,
+    failed: 0,
+    postedIds: [],
+    skippedByReason: {},
+    criticSkippedDetails: [],
+    apiErrors: [],
+    newestPublishedAtMs: null,
+  };
+
+  if (dryRun) {
+    baseSummary.skippedReason = 'dry_run';
+    if (logger?.info) logger.info('[LEON Telegram] Skipped publishing (dry-run mode).');
+    return baseSummary;
+  }
+
+  if (!cfg.botTokenConfigured || !cfg.channelIdConfigured) {
+    const missing = [];
+    if (!cfg.botTokenConfigured) missing.push('TELEGRAM_BOT_TOKEN');
+    if (!cfg.channelIdConfigured) missing.push('TELEGRAM_CHANNEL_ID');
+    baseSummary.skippedReason = `missing_env:${missing.join(',')}`;
+    if (logger?.warn) {
+      logger.warn(`[LEON Telegram] Channel publishing disabled — missing env: ${missing.join(', ')}.`);
+    }
+    return baseSummary;
+  }
+
+  baseSummary.enabled = true;
+
+  // Load recent Firestore articles and merge any newly processed articles by id
+  const recentDocs = await fetchRecentFirestoreArticles(db, { limit: 60, logger });
+  const mergedById = new Map();
+  for (const doc of recentDocs) {
+    if (doc && doc.id) mergedById.set(doc.id, doc);
+  }
+  for (const art of Array.isArray(newlyProcessedArticles) ? newlyProcessedArticles : []) {
+    if (art && art.id) {
+      const prev = mergedById.get(art.id) || {};
+      mergedById.set(art.id, { ...prev, ...art });
+    }
+  }
+
+  const allDocs = [...mergedById.values()];
+  for (const doc of allDocs) {
+    if (doc.translationStatus === 'done') {
+      const ms = toEpochMs(doc.publishedAt);
+      if (Number.isFinite(ms) && (baseSummary.newestPublishedAtMs === null || ms > baseSummary.newestPublishedAtMs)) {
+        baseSummary.newestPublishedAtMs = ms;
+      }
+    }
+  }
+
+  const selection = selectTelegramCandidates(allDocs, {
+    now,
+    maxPostsPerRun: cfg.maxPostsPerRun,
+    maxArticleAgeHours: cfg.maxArticleAgeHours,
+  });
+
+  baseSummary.evaluated = selection.evaluated;
+  baseSummary.passed = selection.passed;
+  baseSummary.selected = selection.selected.length;
+  baseSummary.skippedByReason = selection.skippedByReason;
+  baseSummary.criticSkippedDetails = selection.skippedDetails;
+
+  const colRef = db ? db.collection('apps').doc('sports').collection('articles') : null;
+
+  for (let i = 0; i < selection.selected.length; i++) {
+    const art = selection.selected[i];
+    if (i > 0 && cfg.postDelayMs > 0) {
+      await sleepImpl(cfg.postDelayMs);
+    }
+
+    // Re-check Firestore immediately before sending to prevent double-posts if fast-wire & rss-sync overlap
+    if (colRef) {
+      try {
+        const freshSnap = await colRef.doc(art.id).get();
+        if (freshSnap && freshSnap.exists) {
+          const freshData = freshSnap.data() || {};
+          if (freshData.telegramPostedAt || freshData.telegramMessageId) {
+            baseSummary.skippedByReason.already_posted = (baseSummary.skippedByReason.already_posted || 0) + 1;
+            continue;
+          }
+        }
+      } catch {
+        // Proceed cleanly if transient read fails
+      }
+    }
+
+    const html = formatTelegramPostHtml(art);
+    const res = await sendTelegramMessage({
+      botToken: cfg.botToken,
+      chatId: cfg.channelId,
+      text: html,
+      parseMode: 'HTML',
+      disableWebPagePreview: true,
+      timeoutMs: cfg.timeoutMs,
+      fetchImpl,
+      sleepImpl,
+    });
+
+    if (res.ok) {
+      baseSummary.posted++;
+      baseSummary.postedIds.push(art.id);
+      if (colRef) {
+        try {
+          const postedTs = TimestampClass ? TimestampClass.fromDate(now) : now.toISOString();
+          await colRef.doc(art.id).set(
+            {
+              telegramPostedAt: postedTs,
+              telegramMessageId: res.messageId,
+            },
+            { merge: true }
+          );
+        } catch (writeErr) {
+          if (logger?.warn) {
+            logger.warn('[LEON Telegram] Posted message but failed to stamp Firestore doc', {
+              articleId: art.id,
+              messageId: res.messageId,
+              error: writeErr?.message || String(writeErr),
+            });
+          }
+        }
+      }
+    } else {
+      baseSummary.failed++;
+      baseSummary.apiErrors.push({
+        articleId: art.id,
+        tag: art.tag || '',
+        status: res.status,
+        errorCode: res.errorCode,
+        description: res.description,
+      });
+      if (logger?.error) {
+        logger.error('[LEON Telegram] sendMessage failed', {
+          articleId: art.id,
+          channel: cfg.channelIdLabel,
+          status: res.status,
+          errorCode: res.errorCode,
+          description: res.description,
+        });
+      }
+      // Stop immediately on fatal auth/channel config errors instead of hammering Telegram
+      if (res.status === 401 || res.status === 403 || res.status === 400) {
+        break;
+      }
+    }
+  }
+
+  if (logger?.info) {
+    logger.info(
+      `[LEON Telegram] channel=${cfg.channelIdLabel} | evaluated=${baseSummary.evaluated} | passed=${baseSummary.passed} | posted=${baseSummary.posted}/${baseSummary.selected} | failed=${baseSummary.failed} | skipped=${JSON.stringify(baseSummary.skippedByReason)}`
+    );
+  }
+
+  return baseSummary;
+}
+
+/**
+ * Dead-Man's Switch: alerts `TELEGRAM_ADMIN_CHAT_ID` when:
+ *   1. A fatal sync error occurs (`syncError`),
+ *   2. Telegram channel posting returns an API error (`telegramSummary.apiErrors`), or
+ *   3. The newest translated article in Firestore is older than `TELEGRAM_DEAD_MAN_STALE_HOURS`.
+ * Uses `apps/sports/internal/telegram_state` for cooldown so admin chat is never spammed.
+ */
+async function checkAndNotifyDeadManSwitch({
+  db,
+  TimestampClass = null,
+  env = process.env,
+  syncSummary = null,
+  telegramSummary = null,
+  syncError = null,
+  mode = 'sync',
+  now = new Date(),
+  dryRun = false,
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+  logger = console,
+} = {}) {
+  const cfg = resolveTelegramConfig(env);
+  if (dryRun) {
+    return { enabled: false, status: 'dry_run', alertSent: false, reasons: [] };
+  }
+  if (!cfg.botTokenConfigured || !cfg.adminChatConfigured) {
+    return { enabled: false, status: 'disabled_missing_env', alertSent: false, reasons: [] };
+  }
+
+  const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
+  const reasons = [];
+  const details = [];
+
+  if (syncError) {
+    reasons.push('sync_fatal_error');
+    const msg = String(syncError?.message || syncError).slice(0, 240);
+    details.push(`Fatal sync error (${mode}): ${msg}`);
+  }
+
+  if (telegramSummary && Array.isArray(telegramSummary.apiErrors) && telegramSummary.apiErrors.length > 0) {
+    reasons.push('telegram_api_error');
+    const firstErr = telegramSummary.apiErrors[0];
+    details.push(
+      `Telegram channel API error (${cfg.channelIdLabel}): HTTP ${firstErr.status} / ${firstErr.description}`
+    );
+  }
+
+  // Check feed staleness if not already missing DB
+  let newestMs =
+    telegramSummary && Number.isFinite(telegramSummary.newestPublishedAtMs)
+      ? telegramSummary.newestPublishedAtMs
+      : null;
+
+  if (newestMs === null && db) {
+    const recent = await fetchRecentFirestoreArticles(db, { limit: 25, logger });
+    for (const doc of recent) {
+      if (doc.translationStatus === 'done') {
+        const ms = toEpochMs(doc.publishedAt);
+        if (Number.isFinite(ms) && (newestMs === null || ms > newestMs)) {
+          newestMs = ms;
+        }
+      }
+    }
+  }
+
+  if (db) {
+    const staleMs = cfg.deadManStaleHours * 3600 * 1000;
+    if (newestMs === null) {
+      reasons.push('feed_empty');
+      details.push('No translated articles found in apps/sports/articles.');
+    } else if (nowMs - newestMs > staleMs) {
+      const ageHours = ((nowMs - newestMs) / 3600000).toFixed(1);
+      reasons.push('feed_stale');
+      details.push(`Newest translated article is ${ageHours}h old (threshold: ${cfg.deadManStaleHours}h).`);
+    }
+  }
+
+  const stateRef = db
+    ? db.collection('apps').doc('sports').collection(TELEGRAM_STATE_COLLECTION).doc(TELEGRAM_STATE_DOC_ID)
+    : null;
+
+  let prevState = {};
+  if (stateRef) {
+    try {
+      const snap = await stateRef.get();
+      if (snap && snap.exists) prevState = snap.data() || {};
+    } catch {
+      prevState = {};
+    }
+  }
+
+  const nowTs = TimestampClass ? TimestampClass.fromDate(now) : now.toISOString();
+
+  if (reasons.length === 0) {
+    if (stateRef) {
+      try {
+        await stateRef.set(
+          {
+            lastHealthyCheckAt: nowTs,
+            lastMode: mode,
+            lastPostedCount: telegramSummary ? telegramSummary.posted : 0,
+          },
+          { merge: true }
+        );
+      } catch {
+        // Non-fatal telemetry write
+      }
+    }
+    return { enabled: true, status: 'healthy', alertSent: false, reasons: [] };
+  }
+
+  const reasonKey = reasons.join(',');
+  const lastAlertMs = toEpochMs(prevState.lastAlertAt);
+  const cooldownMs = cfg.alertCooldownHours * 3600 * 1000;
+  const sameReasonInCooldown =
+    !syncError &&
+    prevState.lastAlertReason === reasonKey &&
+    Number.isFinite(lastAlertMs) &&
+    nowMs - lastAlertMs < cooldownMs;
+
+  if (sameReasonInCooldown) {
+    if (logger?.info) {
+      logger.info(`[LEON Dead-Man's Switch] Alert suppressed by ${cfg.alertCooldownHours}h cooldown (${reasonKey}).`);
+    }
+    return { enabled: true, status: 'alert_cooldown', alertSent: false, reasons };
+  }
+
+  const alertLines = [
+    `<b>[LEON ALERT] ${escapeTelegramHtml(reasonKey)}</b>`,
+    ...details.map((d) => `• ${escapeTelegramHtml(d)}`),
+  ];
+  if (syncSummary) {
+    alertLines.push(
+      `• Sync: fetched=${syncSummary.fetched || 0}, created=${syncSummary.created || 0}, translated=${syncSummary.translated || 0}, gpuOffline=${Boolean(syncSummary.gpuOffline)}`
+    );
+  }
+  alertLines.push(`• Time: ${escapeTelegramHtml(now.toISOString())}`);
+
+  const sendRes = await sendTelegramMessage({
+    botToken: cfg.botToken,
+    chatId: cfg.adminChatId,
+    text: alertLines.join('\n'),
+    parseMode: 'HTML',
+    disableWebPagePreview: true,
+    timeoutMs: cfg.timeoutMs,
+    fetchImpl,
+    sleepImpl,
+  });
+
+  if (sendRes.ok && stateRef) {
+    try {
+      await stateRef.set(
+        {
+          lastAlertAt: nowTs,
+          lastAlertReason: reasonKey,
+          lastAlertMessageId: sendRes.messageId,
+        },
+        { merge: true }
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  if (logger?.warn) {
+    logger.warn(
+      `[LEON Dead-Man's Switch] admin=${cfg.adminChatLabel} | reasons=${reasonKey} | sent=${sendRes.ok}${sendRes.ok ? '' : ` | err=${sendRes.description}`}`
+    );
+  }
+
+  return {
+    enabled: true,
+    status: sendRes.ok ? 'alert_sent' : 'alert_failed',
+    alertSent: sendRes.ok,
+    reasons,
+    error: sendRes.ok ? '' : sendRes.description,
+  };
+}
+
+module.exports = {
+  DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
+  MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN,
+  DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS,
+  DEFAULT_DEAD_MAN_STALE_HOURS,
+  DEFAULT_ALERT_COOLDOWN_HOURS,
+  DEFAULT_TELEGRAM_POST_DELAY_MS,
+  DEFAULT_TELEGRAM_TIMEOUT_MS,
+  LEON_FOOTBALL_WEB_URL,
+  stripSurroundingQuotes,
+  normalizeTelegramChatId,
+  describeChatIdForLog,
+  resolveTelegramConfig,
+  escapeTelegramHtml,
+  formatTelegramPostHtml,
+  evaluateTelegramCandidate,
+  selectTelegramCandidates,
+  sendTelegramMessage,
+  fetchRecentFirestoreArticles,
+  publishArticlesToTelegram,
+  checkAndNotifyDeadManSwitch,
+};

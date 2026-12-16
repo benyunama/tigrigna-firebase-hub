@@ -35,6 +35,10 @@ const {
   buildPlUclFormulaStories,
 } = require(path.join(FUNCTIONS_DIR, 'sports-feed'));
 const { fetchEspnPlUcl } = require(path.join(FUNCTIONS_DIR, 'pl-ucl-data-sources'));
+const {
+  publishArticlesToTelegram,
+  checkAndNotifyDeadManSwitch,
+} = require(path.join(FUNCTIONS_DIR, 'telegram-publisher'));
 
 const COLD_START_WARMUP_TIMEOUT_MS = 150000;
 const DEFAULT_CLI_LLM_TIMEOUT_MS = '120000';
@@ -299,7 +303,7 @@ async function main() {
   }
 
   console.log(
-    `[LEON Football Sync] mode=${fastOnly ? 'FAST-ZERO-GPU' : dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)}`
+    `[LEON Football Sync] mode=${fastOnly ? 'FAST-ZERO-GPU' : dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)} | telegramChannelConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHANNEL_ID)} | telegramAdminConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_ADMIN_CHAT_ID)}`
   );
 
   let db;
@@ -374,6 +378,45 @@ async function main() {
   console.log('\n=== LEON FOOTBALL SYNC SUMMARY ===');
   console.log(JSON.stringify(summary, null, 2));
 
+  // Fault-isolated Telegram Channel Publisher & Dead-Man's Switch (never fails Firestore sync)
+  let telegramSummary = null;
+  try {
+    telegramSummary = await publishArticlesToTelegram({
+      db,
+      TimestampClass,
+      env,
+      dryRun,
+      logger: log,
+    });
+  } catch (tgErr) {
+    log.error('[LEON Telegram] Unexpected publisher error', tgErr?.message || String(tgErr));
+    telegramSummary = {
+      enabled: true,
+      posted: 0,
+      failed: 1,
+      apiErrors: [{ articleId: '', status: 0, errorCode: 0, description: tgErr?.message || String(tgErr) }],
+    };
+  }
+
+  let deadManSummary = null;
+  try {
+    deadManSummary = await checkAndNotifyDeadManSwitch({
+      db,
+      TimestampClass,
+      env,
+      syncSummary: summary,
+      telegramSummary,
+      mode: fastOnly ? 'fast-wire' : 'rss-sync',
+      dryRun,
+      logger: log,
+    });
+  } catch (dmErr) {
+    log.warn('[LEON Dead-Man\'s Switch] Unexpected monitor error', dmErr?.message || String(dmErr));
+  }
+
+  console.log('\n=== LEON TELEGRAM SUMMARY ===');
+  console.log(JSON.stringify({ telegram: telegramSummary, deadManSwitch: deadManSummary }, null, 2));
+
   if (memDb) {
     const byType = {};
     let idx = 0;
@@ -394,7 +437,21 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error('[LEON Football Sync] Fatal error:', err && err.message ? err.message : err);
+  try {
+    const args = parseArgs(process.argv);
+    if (!args.dryRun && !args.plUclDryRun) {
+      await checkAndNotifyDeadManSwitch({
+        db: null,
+        env: loadLocalEnvFallback(process.env),
+        syncError: err,
+        mode: args.fastOnly ? 'fast-wire-fatal' : 'rss-sync-fatal',
+        logger: console,
+      });
+    }
+  } catch {
+    // Best-effort fatal alert only
+  }
   process.exit(1);
 });
