@@ -17,6 +17,9 @@
   const QUIZ_STORE_KEY = 'leon_quiz_v1';
   const SITE_URL = 'https://leonfootball.web.app';
   const LIVE_PL_API = 'https://leon-ai-gateway.leon-ai-gateway.workers.dev/live-pl';
+  const ADMIN_API_BASE = 'https://leon-ai-gateway.leon-ai-gateway.workers.dev/api/admin';
+  const ADMIN_KEY_STORE = 'leon_admin_key_v1';
+  const ADMIN_ERROR_TAGS = ['HALLUCINATION', 'ENTITY', 'GRAMMAR', 'TONE', 'TRUNCATED'];
   const LIVE_POLL_MS = 60000;
   const CACHE_TTL = 120000;
   const AUTO_POLL_MS = 180000;
@@ -125,6 +128,20 @@
     polls: {},
     pollBusy: {},
     itemLang: {},
+    adminPrompt: false,
+    adminKey: '',
+    adminMsg: '',
+    adminMsgKind: '',
+    adminBusy: false,
+    dpoCount: null,
+    editId: '',
+    editTag: '',
+    editTitle: '',
+    editBody: '',
+    editBusy: false,
+    editErr: '',
+    hideArmId: '',
+    savedFlashId: '',
   };
 
   const BIG_CLUB_RE = /\b(?:arsenal|liverpool|man(?:chester)?\s*(?:city|united|utd)|chelsea|tottenham|spurs|newcastle|aston villa|real madrid|barcelona|bayern|psg|paris|inter|milan|juventus|atletico)\b/i;
@@ -580,6 +597,9 @@
   function decodeDoc(doc) {
     const f = doc && doc.fields;
     if (!f) return null;
+    if (fbool(f, 'hidden')) return null;
+    const tStatus = String(fv(f, 'translationStatus') || '').toLowerCase();
+    if (tStatus === 'hidden_by_admin') return null;
     const legacyCat = String(fv(f, 'category') || '').toLowerCase();
     if (legacyCat && legacyCat !== 'football') return null;
 
@@ -590,8 +610,10 @@
     const tag = String(fv(f, 'tag') || inferTag(src, type));
 
     // Single content block with graceful fallback for older docs that only had tiTitle / tiBrief
-    const tiBody = String(fv(f, 'tiBody') || fv(f, 'tiSummary') || fv(f, 'tiBrief') || fv(f, 'tiTitle') || '').trim();
-    const enBody = String(fv(f, 'enBody') || fv(f, 'enSummary') || fv(f, 'enSnippet') || fv(f, 'enTitle') || '').trim();
+    const tiTitle = String(fv(f, 'tiTitle') || '').trim();
+    const enTitle = String(fv(f, 'enTitle') || '').trim();
+    const tiBody = String(fv(f, 'tiBody') || fv(f, 'tiSummary') || fv(f, 'tiBrief') || tiTitle || '').trim();
+    const enBody = String(fv(f, 'enBody') || fv(f, 'enSummary') || fv(f, 'enSnippet') || enTitle || '').trim();
     if (!tiBody && !enBody) return null;
 
     const msF = f.matchStats && f.matchStats.mapValue && f.matchStats.mapValue.fields;
@@ -615,8 +637,12 @@
       tag,
       src,
       publishedAt: String(fv(f, 'publishedAt') || doc.updateTime || ''),
+      tiTitle,
+      enTitle,
       tiBody,
       enBody,
+      humanEdited: fbool(f, 'humanEdited'),
+      modelTag: String(fv(f, 'modelTag') || ''),
       matchStats: matchStats && matchStats.hp !== null && matchStats.ap !== null ? matchStats : null,
       url: safeAttrUrl(fv(f, 'url') || fv(f, 'sourceUrl'), type === 'MATCH' || srcType === 'leon-data'),
     };
@@ -1128,6 +1154,377 @@
     return out;
   }
 
+  let hideArmTimer = null;
+  let savedFlashTimer = null;
+
+  function isAdminActive() {
+    return Boolean(S.adminKey);
+  }
+
+  function clearFeedCache() {
+    try {
+      localStorage.removeItem(CACHE_KEY);
+    } catch (_) {}
+  }
+
+  function autoSizeTextarea(el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.max(84, el.scrollHeight + 2) + 'px';
+  }
+
+  function renderAdminBar() {
+    const bar = $('adminBar');
+    if (!bar) return;
+    if (!S.adminPrompt && !S.adminKey) {
+      bar.classList.add('hide');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.remove('hide');
+    const msgHtml = S.adminMsg
+      ? '<span class="adm-msg' + (S.adminMsgKind ? ' ' + S.adminMsgKind : '') + '">' + esc(S.adminMsg) + '</span>'
+      : '';
+
+    if (!S.adminKey) {
+      bar.innerHTML =
+        '<div class="adm-grp">' +
+        '<span class="adm-dot">[ADMIN UNLOCK]</span>' +
+        '<input id="admKeyIn" class="adm-in" type="password" autocomplete="off" placeholder="Enter ADMIN_API_KEY...">' +
+        '<button id="admUnlockBtn" class="adm-btn pri" type="button"' + (S.adminBusy ? ' disabled' : '') + '>' +
+        (S.adminBusy ? '[CHECKING...]' : '[UNLOCK]') +
+        '</button>' +
+        '<button id="admCancelBtn" class="adm-btn" type="button">[CANCEL]</button>' +
+        '</div>' +
+        msgHtml;
+      return;
+    }
+
+    const cntTxt = typeof S.dpoCount === 'number' ? ' (' + S.dpoCount + ')' : '';
+    bar.innerHTML =
+      '<div class="adm-grp">' +
+      '<span class="adm-dot">● ADMIN</span>' +
+      '<button id="admExportBtn" class="adm-btn pri" type="button"' + (S.adminBusy ? ' disabled' : '') + '>' +
+      '[EXPORT DPO JSONL' + cntTxt + ']' +
+      '</button>' +
+      '<button id="admLockBtn" class="adm-btn dng" type="button">[LOCK ADMIN]</button>' +
+      '</div>' +
+      msgHtml;
+  }
+
+  async function fetchAdminDpoCount() {
+    if (!S.adminKey) return;
+    try {
+      const resp = await fetch(ADMIN_API_BASE + '/export-dpo?countOnly=1', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + S.adminKey },
+        cache: 'no-store',
+      });
+      if (resp.status === 401) {
+        S.adminMsg = 'KEY EXPIRED/INVALID (401) — RE-UNLOCK';
+        S.adminMsgKind = 'err';
+        renderAdminBar();
+        return;
+      }
+      if (resp.ok) {
+        const data = await resp.json();
+        if (typeof data.count === 'number') {
+          S.dpoCount = data.count;
+          renderAdminBar();
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function unlockAdminWithKey(rawKey) {
+    const key = String(rawKey || '').trim();
+    if (!key) {
+      S.adminMsg = 'ENTER ADMIN_API_KEY';
+      S.adminMsgKind = 'err';
+      renderAdminBar();
+      return;
+    }
+    S.adminBusy = true;
+    S.adminMsg = '';
+    S.adminMsgKind = '';
+    renderAdminBar();
+    try {
+      const resp = await fetch(ADMIN_API_BASE + '/export-dpo?countOnly=1', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + key },
+        cache: 'no-store',
+      });
+      if (resp.status === 401) {
+        S.adminBusy = false;
+        S.adminMsg = 'INVALID ADMIN KEY (401)';
+        S.adminMsgKind = 'err';
+        renderAdminBar();
+        return;
+      }
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        S.adminBusy = false;
+        S.adminMsg = errBody.error || 'AUTH CHECK FAILED (' + resp.status + ')';
+        S.adminMsgKind = 'err';
+        renderAdminBar();
+        return;
+      }
+      const data = await resp.json();
+      S.adminKey = key;
+      S.adminPrompt = false;
+      S.adminBusy = false;
+      S.dpoCount = typeof data.count === 'number' ? data.count : 0;
+      S.adminMsg = 'UNLOCKED ✓';
+      S.adminMsgKind = 'ok';
+      try {
+        localStorage.setItem(ADMIN_KEY_STORE, key);
+      } catch (_) {}
+      renderAdminBar();
+      render();
+      setTimeout(() => {
+        if (S.adminMsg === 'UNLOCKED ✓') {
+          S.adminMsg = '';
+          renderAdminBar();
+        }
+      }, 2200);
+    } catch (err) {
+      S.adminBusy = false;
+      S.adminMsg = 'NETWORK ERROR: ' + (err && err.message ? err.message : 'CHECK WORKER');
+      S.adminMsgKind = 'err';
+      renderAdminBar();
+    }
+  }
+
+  function lockAdmin() {
+    try {
+      localStorage.removeItem(ADMIN_KEY_STORE);
+    } catch (_) {}
+    S.adminKey = '';
+    S.adminPrompt = false;
+    S.adminMsg = '';
+    S.adminMsgKind = '';
+    S.dpoCount = null;
+    S.editId = '';
+    S.editErr = '';
+    S.hideArmId = '';
+    renderAdminBar();
+    render();
+  }
+
+  async function exportAdminDpo() {
+    if (!S.adminKey || S.adminBusy) return;
+    S.adminBusy = true;
+    S.adminMsg = 'EXPORTING...';
+    S.adminMsgKind = '';
+    renderAdminBar();
+    try {
+      const resp = await fetch(ADMIN_API_BASE + '/export-dpo', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + S.adminKey },
+        cache: 'no-store',
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        S.adminBusy = false;
+        S.adminMsg = errBody.error || 'EXPORT FAILED (' + resp.status + ')';
+        S.adminMsgKind = 'err';
+        renderAdminBar();
+        return;
+      }
+      const countHdr = Number(resp.headers.get('X-Dpo-Count'));
+      const text = await resp.text();
+      const lineCount = Number.isFinite(countHdr) ? countHdr : text.trim() ? text.trim().split('\n').length : 0;
+      S.dpoCount = lineCount;
+      const blob = new Blob([text], { type: 'application/x-ndjson;charset=utf-8' });
+      const dlUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      a.download = 'dpo_pairs_v6.jsonl';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 1500);
+      S.adminBusy = false;
+      S.adminMsg = 'EXPORTED ' + lineCount + ' PAIRS ✓';
+      S.adminMsgKind = 'ok';
+      renderAdminBar();
+    } catch (err) {
+      S.adminBusy = false;
+      S.adminMsg = 'EXPORT ERROR: ' + (err && err.message ? err.message : 'FAILED');
+      S.adminMsgKind = 'err';
+      renderAdminBar();
+    }
+  }
+
+  function openInlineEditor(articleId) {
+    const it = S.items.find((x) => x.id === articleId);
+    if (!it) return;
+    if (S.editId === articleId) {
+      S.editId = '';
+      S.editErr = '';
+      renderArticles();
+      return;
+    }
+    S.editId = articleId;
+    S.editTitle = it.tiTitle || '';
+    S.editBody = it.tiBody || '';
+    S.editTag = '';
+    S.editErr = '';
+    S.editBusy = false;
+    S.hideArmId = '';
+    renderArticles();
+    const ta = $('admEditBody');
+    if (ta) {
+      autoSizeTextarea(ta);
+      ta.focus();
+    }
+  }
+
+  async function saveInlineEdit(articleId) {
+    if (!S.adminKey || S.editBusy) return;
+    const it = S.items.find((x) => x.id === articleId);
+    if (!it) return;
+    const tiTitle = String(S.editTitle || '').trim();
+    const tiBody = String(S.editBody || '').trim();
+    if (!tiBody) {
+      S.editErr = 'Tigrigna body cannot be empty.';
+      renderArticles();
+      return;
+    }
+    S.editBusy = true;
+    S.editErr = '';
+    renderArticles();
+    try {
+      const resp = await fetch(ADMIN_API_BASE + '/edit-article', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + S.adminKey,
+        },
+        body: JSON.stringify({
+          articleId,
+          tiTitle,
+          tiBody,
+          errorTag: S.editTag || '',
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        S.editBusy = false;
+        S.editErr = data.error || 'Save failed (HTTP ' + resp.status + ')';
+        renderArticles();
+        return;
+      }
+      it.tiBody = tiBody;
+      if (tiTitle) it.tiTitle = tiTitle;
+      it.humanEdited = true;
+      clearFeedCache();
+      if (!data.preservedOriginalRejected && typeof S.dpoCount === 'number') {
+        S.dpoCount += 1;
+      }
+      S.editBusy = false;
+      S.editId = '';
+      S.editErr = '';
+      S.savedFlashId = articleId;
+      if (savedFlashTimer) clearTimeout(savedFlashTimer);
+      savedFlashTimer = setTimeout(() => {
+        if (S.savedFlashId === articleId) {
+          S.savedFlashId = '';
+          renderArticles();
+        }
+      }, 2600);
+      renderAdminBar();
+      renderArticles();
+    } catch (err) {
+      S.editBusy = false;
+      S.editErr = 'Network error: ' + (err && err.message ? err.message : 'failed');
+      renderArticles();
+    }
+  }
+
+  async function hideArticleAdmin(articleId) {
+    if (!S.adminKey) return;
+    if (S.hideArmId !== articleId) {
+      S.hideArmId = articleId;
+      if (hideArmTimer) clearTimeout(hideArmTimer);
+      hideArmTimer = setTimeout(() => {
+        if (S.hideArmId === articleId) {
+          S.hideArmId = '';
+          renderArticles();
+        }
+      }, 4500);
+      renderArticles();
+      return;
+    }
+    if (hideArmTimer) clearTimeout(hideArmTimer);
+    S.hideArmId = '';
+    try {
+      const resp = await fetch(ADMIN_API_BASE + '/hide-article', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + S.adminKey,
+        },
+        body: JSON.stringify({ articleId, reason: 'admin_hidden' }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        S.adminMsg = data.error || 'HIDE FAILED (' + resp.status + ')';
+        S.adminMsgKind = 'err';
+        renderAdminBar();
+        return;
+      }
+      S.items = S.items.filter((x) => x.id !== articleId);
+      if (S.editId === articleId) S.editId = '';
+      clearFeedCache();
+      S.adminMsg = 'ARTICLE HIDDEN ✓';
+      S.adminMsgKind = 'ok';
+      renderAdminBar();
+      renderArticles();
+      setTimeout(() => {
+        if (S.adminMsg === 'ARTICLE HIDDEN ✓') {
+          S.adminMsg = '';
+          renderAdminBar();
+        }
+      }, 2200);
+    } catch (err) {
+      S.adminMsg = 'HIDE ERROR: ' + (err && err.message ? err.message : 'FAILED');
+      S.adminMsgKind = 'err';
+      renderAdminBar();
+    }
+  }
+
+  function renderInlineEditor(it) {
+    const enTitle = it.enTitle && it.enTitle !== it.enBody ? '<div><strong>EN TITLE:</strong> ' + esc(it.enTitle) + '</div>' : '';
+    const enBody = it.enBody ? '<div><strong>EN:</strong> ' + esc(it.enBody) + '</div>' : '';
+    const tagPills = ADMIN_ERROR_TAGS.map(
+      (t) =>
+        '<button class="adm-tag' + (S.editTag === t ? ' on' : '') + '" type="button" data-admtag="' + t + '">[' + t + ']</button>'
+    ).join('');
+    return (
+      '<div class="adm-ed" data-admed="' + esc(it.id) + '">' +
+      (enTitle || enBody ? '<div class="adm-ref">' + enTitle + enBody + '</div>' : '') +
+      '<div>' +
+      '<label class="adm-lbl" for="admEditTitle">TIGRIGNA HEADLINE (OPTIONAL)</label>' +
+      '<input id="admEditTitle" class="adm-ti-in" type="text" value="' + esc(S.editTitle) + '" placeholder="Optional headline..."' + (S.editBusy ? ' disabled' : '') + '>' +
+      '</div>' +
+      '<div>' +
+      '<label class="adm-lbl" for="admEditBody">TIGRIGNA BODY</label>' +
+      '<textarea id="admEditBody" class="adm-ta" rows="4"' + (S.editBusy ? ' disabled' : '') + '>' + esc(S.editBody) + '</textarea>' +
+      '</div>' +
+      '<div class="adm-tags">' + tagPills + '</div>' +
+      (S.editErr ? '<div class="adm-msg err">' + esc(S.editErr) + '</div>' : '') +
+      '<div class="adm-ed-act">' +
+      '<button class="adm-btn pri" type="button" data-admsave="' + esc(it.id) + '"' + (S.editBusy ? ' disabled' : '') + '>' +
+      (S.editBusy ? '[SAVING...]' : '[SAVE & LOG DPO]') +
+      '</button>' +
+      '<button class="adm-btn" type="button" data-admcancel="1"' + (S.editBusy ? ' disabled' : '') + '>[CANCEL]</button>' +
+      '<span class="adm-hint">Ctrl+Enter to save</span>' +
+      '</div>' +
+      '</div>'
+    );
+  }
+
   function renderArticles() {
     $('lgBar').classList.add('hide');
     let list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
@@ -1150,6 +1547,7 @@
       return;
     }
 
+    const adminOn = isAdminActive();
     $('wire').innerHTML = list
       .map((it) => {
         const lang = S.itemLang[it.id] || S.lang;
@@ -1174,8 +1572,17 @@
             ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(tip) + '">' + esc(badge) + '</a>'
             : '<span class="tg' + (isFormula ? ' match' : '') + '" title="' + esc(tip) + '">' + esc(badge) + '</span>';
 
+        const adminCtrls = adminOn
+          ? (S.savedFlashId === it.id ? '<span class="adm-flash">SAVED ✓</span>' : '') +
+            (it.humanEdited ? '<span class="adm-badge">[EDITED]</span>' : '') +
+            '<button class="adm-edit" type="button" data-admedit="' + esc(it.id) + '">' + (S.editId === it.id ? '[CLOSE]' : '[EDIT]') + '</button>' +
+            '<button class="adm-hide' + (S.hideArmId === it.id ? ' arm' : '') + '" type="button" data-admhide="' + esc(it.id) + '">' +
+            (S.hideArmId === it.id ? '[CONFIRM HIDE?]' : '[HIDE]') +
+            '</button>'
+          : '';
+
         return (
-          '<article class="item">' +
+          '<article class="item" data-aid="' + esc(it.id) + '">' +
           '<div class="item-top">' +
           '<span class="tm">' + esc(hhmm(it.publishedAt)) + '</span>' +
           tagEl +
@@ -1187,12 +1594,18 @@
           '<button class="shr" type="button" data-shr="' + esc(it.id) + '">[SHARE]</button>' +
           (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
           '<span>' + esc(shortDayMon(it.publishedAt)) + '</span>' +
+          adminCtrls +
           '</div>' +
+          (adminOn && S.editId === it.id ? renderInlineEditor(it) : '') +
           '</div>' +
           '</article>'
         );
       })
       .join('');
+
+    if (adminOn && S.editId) {
+      autoSizeTextarea($('admEditBody'));
+    }
   }
 
   function getLiveMatches() {
@@ -2423,6 +2836,35 @@
   });
 
   $('wire').addEventListener('click', (e) => {
+    const admEdit = e.target.closest('[data-admedit]');
+    if (admEdit) {
+      openInlineEditor(admEdit.dataset.admedit);
+      return;
+    }
+    const admHide = e.target.closest('[data-admhide]');
+    if (admHide) {
+      hideArticleAdmin(admHide.dataset.admhide);
+      return;
+    }
+    const admTag = e.target.closest('[data-admtag]');
+    if (admTag) {
+      const t = admTag.dataset.admtag;
+      S.editTag = S.editTag === t ? '' : t;
+      renderArticles();
+      return;
+    }
+    const admSave = e.target.closest('[data-admsave]');
+    if (admSave) {
+      saveInlineEdit(admSave.dataset.admsave);
+      return;
+    }
+    const admCancel = e.target.closest('[data-admcancel]');
+    if (admCancel) {
+      S.editId = '';
+      S.editErr = '';
+      renderArticles();
+      return;
+    }
     const tblLg = e.target.closest('[data-tbllg]');
     if (tblLg) {
       S.tblLeague = tblLg.dataset.tbllg;
@@ -2521,10 +2963,110 @@
       S.plLimit = 50;
       S.openPlayer = 0;
       renderPlTableOnly();
+      return;
+    }
+    if (e.target && e.target.id === 'admEditTitle') {
+      S.editTitle = e.target.value || '';
+      return;
+    }
+    if (e.target && e.target.id === 'admEditBody') {
+      S.editBody = e.target.value || '';
+      autoSizeTextarea(e.target);
     }
   });
 
+  $('wire').addEventListener('keydown', (e) => {
+    if (!S.editId) return;
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      saveInlineEdit(S.editId);
+    } else if (e.key === 'Escape') {
+      S.editId = '';
+      S.editErr = '';
+      renderArticles();
+    }
+  });
+
+  if ($('adminBar')) {
+    $('adminBar').addEventListener('click', (e) => {
+      if (e.target.closest('#admUnlockBtn')) {
+        const inp = $('admKeyIn');
+        unlockAdminWithKey(inp ? inp.value : '');
+        return;
+      }
+      if (e.target.closest('#admCancelBtn')) {
+        S.adminPrompt = false;
+        S.adminMsg = '';
+        renderAdminBar();
+        return;
+      }
+      if (e.target.closest('#admExportBtn')) {
+        exportAdminDpo();
+        return;
+      }
+      if (e.target.closest('#admLockBtn')) {
+        lockAdmin();
+      }
+    });
+    $('adminBar').addEventListener('keydown', (e) => {
+      if (e.target && e.target.id === 'admKeyIn' && e.key === 'Enter') {
+        e.preventDefault();
+        unlockAdminWithKey(e.target.value);
+      }
+    });
+  }
+
+  let ftrTapCount = 0;
+  let ftrTapTimer = null;
+  if ($('ftrBrand')) {
+    $('ftrBrand').addEventListener('click', () => {
+      ftrTapCount += 1;
+      if (ftrTapTimer) clearTimeout(ftrTapTimer);
+      ftrTapTimer = setTimeout(() => {
+        ftrTapCount = 0;
+      }, 3000);
+      if (ftrTapCount >= 5) {
+        ftrTapCount = 0;
+        if (!S.adminKey) {
+          S.adminPrompt = true;
+          S.adminMsg = '';
+          renderAdminBar();
+          const inp = $('admKeyIn');
+          if (inp) inp.focus();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }
+    });
+  }
+
+  function initAdminMode() {
+    try {
+      const savedKey = String(localStorage.getItem(ADMIN_KEY_STORE) || '').trim();
+      if (savedKey) {
+        S.adminKey = savedKey;
+        renderAdminBar();
+        fetchAdminDpoCount();
+        return;
+      }
+    } catch (_) {}
+    try {
+      const sp = new URLSearchParams(window.location.search || '');
+      if (sp.get('admin') === '1') {
+        S.adminPrompt = true;
+        renderAdminBar();
+      }
+    } catch (_) {}
+  }
+
   window.__leonHandleBack = () => {
+    if (S.editId) {
+      S.editId = '';
+      S.editErr = '';
+      renderArticles();
+      return true;
+    }
     if (S.glossOpen) {
       S.glossOpen = false;
       renderGlossary();
@@ -2552,6 +3094,7 @@
 
   let resumeRefreshTimer = null;
   function maybeRefreshOnReturn() {
+    if (S.editId) return;
     if (document.visibilityState && document.visibilityState !== 'visible') return;
     if (Date.now() - lastSyncTs < CACHE_TTL) return;
     if (resumeRefreshTimer) return;
@@ -2568,6 +3111,7 @@
 
   // 60s Live PL refresh ONLY while tab is visible AND at least one live match is active
   setInterval(() => {
+    if (S.editId) return;
     if (document.visibilityState && document.visibilityState !== 'visible') return;
     if (!getLiveMatches().length) return;
     loadLivePl();
@@ -2575,6 +3119,7 @@
 
   // Gentle 3-minute foreground auto-refresh so open tabs update automatically (0 background polling)
   setInterval(() => {
+    if (S.editId) return;
     if (document.visibilityState && document.visibilityState !== 'visible') return;
     if (Date.now() - lastSyncTs < AUTO_POLL_MS) return;
     loadAll(true);
@@ -2582,6 +3127,7 @@
     if (S.filter === 'PL_STATS') loadFpl(true);
   }, AUTO_POLL_MS);
 
+  initAdminMode();
   loadAll(false);
   loadLivePl();
 })();

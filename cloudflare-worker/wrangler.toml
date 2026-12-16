@@ -14,4 +14,6 @@ crons = ["7,37 * * * *", "17 */2 * * *"]
 # Set secrets via Wrangler CLI before deploying (never commit real secrets):
 #   npx wrangler secret put LLM_ENDPOINT_URL
 #   npx wrangler secret put LLM_API_KEY
-#   npx wrangler secret put GITHUB_DISPATCH_TOKEN   # optional fine-grained PAT (Actions: Read & Write)
+#   npx wrangler secret put GITHUB_DISPATCH_TOKEN          # optional fine-grained PAT (Actions: Read & Write)
+#   npx wrangler secret put ADMIN_API_KEY                  # admin Bearer secret for /api/admin/*
+#   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON  # Firebase service account JSON (raw or Base64) for Firestore writes

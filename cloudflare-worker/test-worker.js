@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import worker from './src/worker.js';
 import { DEFAULT_UPSTREAM_TIMEOUT_MS, resolveRuntimeConfig } from './src/gateway-core.js';
+import { resetTokenCacheForTests } from './src/admin-dpo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -256,7 +257,7 @@ async function main() {
     [109, 101, 100, 105, 99, 97, 116, 105, 111, 110],
   ].map((codes) => String.fromCharCode(...codes));
   const forbidden = new RegExp(`(?:${blockedTerms.join('|')})`, 'i');
-  for (const rel of ['src/gateway-core.js', 'src/sports-scores.js', 'src/live-pl.js', 'src/worker.js', 'wrangler.toml', 'package.json', 'test-worker.js']) {
+  for (const rel of ['src/gateway-core.js', 'src/sports-scores.js', 'src/live-pl.js', 'src/admin-dpo.js', 'src/worker.js', 'wrangler.toml', 'package.json', 'test-worker.js']) {
     const txt = fs.readFileSync(path.join(__dirname, rel), 'utf8');
     assert.equal(forbidden.test(txt), false, `Forbidden token found in ${rel}`);
   }
@@ -441,7 +442,278 @@ async function main() {
   assert.deepEqual(liveErrJson.live, []);
   assert.ok(liveErrJson.updatedAt);
 
-  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (11/11).');
+  // 12. Admin Inline Editor & DPO Training Logger (/api/admin/*)
+  resetTokenCacheForTests();
+  const optAdmin = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/edit-article', { method: 'OPTIONS' }),
+    {}
+  );
+  assert.equal(optAdmin.status, 204);
+  assert.ok((optAdmin.headers.get('Access-Control-Allow-Headers') || '').includes('Authorization'));
+  assert.ok((optAdmin.headers.get('Access-Control-Expose-Headers') || '').includes('X-Dpo-Count'));
+
+  // Missing ADMIN_API_KEY secret -> 503
+  const noSecretRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/export-dpo', { method: 'GET' }),
+    {}
+  );
+  assert.equal(noSecretRes.status, 503);
+
+  // Missing / wrong Bearer -> 401
+  const noAuthRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/edit-article', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ articleId: 'art1', tiBody: 'test' }),
+    }),
+    { ADMIN_API_KEY: 'super-secret-admin-key' }
+  );
+  assert.equal(noAuthRes.status, 401);
+
+  const badAuthRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/hide-article', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong-key' },
+      body: JSON.stringify({ articleId: 'art1' }),
+    }),
+    { ADMIN_API_KEY: 'super-secret-admin-key' }
+  );
+  assert.equal(badAuthRes.status, 401);
+
+  // Generate a real ephemeral RSA keypair to test genuine Web Crypto RS256 JWT signing
+  const kp = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const pkcs8Buf = await crypto.subtle.exportKey('pkcs8', kp.privateKey);
+  const pemBody = Buffer.from(pkcs8Buf).toString('base64').match(/.{1,64}/g).join('\n');
+  const testPem = `-----BEGIN PRIVATE KEY-----\n${pemBody}\n-----END PRIVATE KEY-----`;
+  const testSaJson = JSON.stringify({
+    project_id: 'tigrigna-heritage-hub',
+    client_email: 'worker-test@tigrigna-heritage-hub.iam.gserviceaccount.com',
+    private_key: testPem,
+    token_uri: 'https://oauth2.googleapis.com/token',
+  });
+
+  // In-memory mock Firestore REST backend
+  const fsArticles = new Map([
+    [
+      'art1',
+      {
+        enTitle: { stringValue: 'Arsenal beat Chelsea 2-1' },
+        enBody: { stringValue: 'Arsenal defeated Chelsea 2-1 at Emirates.' },
+        tiTitle: { stringValue: 'ኣርሰናል ንቸልሲ 2-1 ስዒራ' },
+        tiBody: { stringValue: 'ኣርሰናል ንቸልሲ 2-1 ብምስዓር ዓወት ኣመዝጊባ።' },
+        modelTag: { stringValue: 'full100_sft_v5' },
+        src: { stringValue: 'BBC Sport' },
+        tag: { stringValue: 'BBC' },
+        sourceType: { stringValue: 'rss' },
+      },
+    ],
+  ]);
+  const fsDpo = new Map();
+  let oauthCalls = 0;
+
+  const mockAdminFetch = async (rawUrl, init = {}) => {
+    const u = new URL(String(rawUrl));
+    if (u.hostname === 'oauth2.googleapis.com') {
+      oauthCalls += 1;
+      const params = new URLSearchParams(String(init.body || ''));
+      const assertion = params.get('assertion') || '';
+      const parts = assertion.split('.');
+      assert.equal(parts.length, 3);
+      // Verify RS256 signature using public key
+      const sigBytes = Buffer.from(parts[2].replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+      const verified = await crypto.subtle.verify(
+        'RSASSA-PKCS1-v1_5',
+        kp.publicKey,
+        sigBytes,
+        new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
+      );
+      assert.equal(verified, true, 'Service account JWT RS256 signature must verify');
+      return new Response(JSON.stringify({ access_token: 'ya29.mock-token', expires_in: 3600 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    assert.equal(init.headers?.Authorization, 'Bearer ya29.mock-token');
+    const pathAfterDocs = u.pathname.split('/documents/')[1] || '';
+
+    if (pathAfterDocs.startsWith('apps/sports/articles/')) {
+      const id = decodeURIComponent(pathAfterDocs.slice('apps/sports/articles/'.length));
+      if ((init.method || 'GET') === 'GET') {
+        const fields = fsArticles.get(id);
+        if (!fields) return new Response('Not Found', { status: 404 });
+        return new Response(JSON.stringify({ name: `projects/tigrigna-heritage-hub/databases/(default)/documents/${pathAfterDocs}`, fields }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (init.method === 'PATCH') {
+        const prev = fsArticles.get(id);
+        if (!prev) return new Response('Not Found', { status: 404 });
+        const incoming = JSON.parse(init.body).fields || {};
+        fsArticles.set(id, { ...prev, ...incoming });
+        return new Response(JSON.stringify({ fields: fsArticles.get(id) }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
+    if (pathAfterDocs === 'apps/sports/dpo_pairs' && (init.method || 'GET') === 'GET') {
+      const allEntries = [...fsDpo.entries()];
+      const pt = u.searchParams.get('pageToken') || '';
+      const slice = pt === 'p2' ? allEntries.slice(1) : allEntries.slice(0, 1);
+      const nextPageToken = !pt && allEntries.length > 1 ? 'p2' : undefined;
+      return new Response(
+        JSON.stringify({
+          documents: slice.map(([id, fields]) => ({
+            name: `projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports/dpo_pairs/${id}`,
+            fields,
+          })),
+          ...(nextPageToken ? { nextPageToken } : {}),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (pathAfterDocs.startsWith('apps/sports/dpo_pairs/')) {
+      const id = decodeURIComponent(pathAfterDocs.slice('apps/sports/dpo_pairs/'.length));
+      if ((init.method || 'GET') === 'GET') {
+        const fields = fsDpo.get(id);
+        if (!fields) return new Response('Not Found', { status: 404 });
+        return new Response(JSON.stringify({ fields }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (init.method === 'PATCH') {
+        const incoming = JSON.parse(init.body).fields || {};
+        fsDpo.set(id, incoming);
+        return new Response(JSON.stringify({ fields: incoming }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
+    return new Response('Unhandled path: ' + pathAfterDocs, { status: 404 });
+  };
+
+  const adminEnv = {
+    ADMIN_API_KEY: 'super-secret-admin-key',
+    FIREBASE_SERVICE_ACCOUNT_JSON: testSaJson,
+    __fetchImpl: mockAdminFetch,
+  };
+
+  // 12a. First edit patches article and logs original v5 output as rejected
+  const edit1Res = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/edit-article', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer super-secret-admin-key' },
+      body: JSON.stringify({
+        articleId: 'art1',
+        tiTitle: 'ኣርሰናል ንቸልሲ 2ብ1 ስዒራታ',
+        tiBody: 'ኣርሰናል ኣብ ሜዳኣ ንቸልሲ 2ብ1 ስዒራታ።',
+        errorTag: 'grammar',
+      }),
+    }),
+    adminEnv
+  );
+  assert.equal(edit1Res.status, 200);
+  const edit1Json = await edit1Res.json();
+  assert.equal(edit1Json.ok, true);
+  assert.equal(edit1Json.preservedOriginalRejected, false);
+  assert.equal(edit1Json.dpo.rejectedTiBody, 'ኣርሰናል ንቸልሲ 2-1 ብምስዓር ዓወት ኣመዝጊባ።');
+  assert.equal(edit1Json.dpo.chosenTiBody, 'ኣርሰናል ኣብ ሜዳኣ ንቸልሲ 2ብ1 ስዒራታ።');
+  assert.equal(edit1Json.dpo.errorTag, 'GRAMMAR');
+  assert.equal(fsArticles.get('art1').humanEdited.booleanValue, true);
+  assert.equal(fsArticles.get('art1').tiSummary.stringValue, 'ኣርሰናል ኣብ ሜዳኣ ንቸልሲ 2ብ1 ስዒራታ።');
+  assert.equal(oauthCalls, 1);
+
+  // 12b. Repeat edit preserves original rejectedTiBody & createdAt AND reuses cached OAuth token
+  const origCreatedAt = edit1Json.dpo.createdAt;
+  const edit2Res = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/edit-article', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer super-secret-admin-key' },
+      body: JSON.stringify({
+        articleId: 'art1',
+        tiTitle: 'ኣርሰናል ንቸልሲ 2ብ1 ስዒራታ',
+        tiBody: 'ኣርሰናል ኣብ ስታድዮም ኤምሬትስ ንቸልሲ 2ብ1 ስዒራታ።',
+        errorTag: 'TONE',
+      }),
+    }),
+    adminEnv
+  );
+  assert.equal(edit2Res.status, 200);
+  const edit2Json = await edit2Res.json();
+  assert.equal(edit2Json.preservedOriginalRejected, true);
+  assert.equal(edit2Json.dpo.rejectedTiBody, 'ኣርሰናል ንቸልሲ 2-1 ብምስዓር ዓወት ኣመዝጊባ።');
+  assert.equal(edit2Json.dpo.chosenTiBody, 'ኣርሰናል ኣብ ስታድዮም ኤምሬትስ ንቸልሲ 2ብ1 ስዒራታ።');
+  assert.equal(edit2Json.dpo.createdAt, origCreatedAt);
+  assert.equal(edit2Json.dpo.errorTag, 'TONE');
+  assert.equal(oauthCalls, 1, 'OAuth2 access token must be cached in-memory');
+
+  // 12c. Hide article sets hidden: true and translationStatus: 'hidden_by_admin'
+  const hideRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/hide-article', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer super-secret-admin-key' },
+      body: JSON.stringify({ articleId: 'art1', reason: 'duplicate_wire' }),
+    }),
+    adminEnv
+  );
+  assert.equal(hideRes.status, 200);
+  const hideJson = await hideRes.json();
+  assert.equal(hideJson.hidden, true);
+  assert.equal(fsArticles.get('art1').hidden.booleanValue, true);
+  assert.equal(fsArticles.get('art1').translationStatus.stringValue, 'hidden_by_admin');
+
+  // 12d. Export DPO paginates & returns valid JSONL + countOnly mode
+  fsDpo.set('art2', {
+    articleId: { stringValue: 'art2' },
+    enTitle: { stringValue: 'Liverpool draw 1-1' },
+    enSnippet: { stringValue: 'Liverpool drew 1-1 with City.' },
+    rejectedTiTitle: { stringValue: '' },
+    rejectedTiBody: { stringValue: 'ሊቨርፑል 1-1 ተፈላልያ።' },
+    chosenTiTitle: { stringValue: '' },
+    chosenTiBody: { stringValue: 'ሊቨርፑልን ማንቸስተር ሲቲን 1ብ1 ማዕረ ወጺአን።' },
+    errorTag: { stringValue: 'ENTITY' },
+    modelTag: { stringValue: 'full100_sft_v5' },
+    createdAt: { stringValue: '2026-12-16T06:00:00.000Z' },
+    updatedAt: { stringValue: '2026-12-16T06:05:00.000Z' },
+  });
+
+  const countRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/export-dpo?countOnly=1', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer super-secret-admin-key' },
+    }),
+    adminEnv
+  );
+  assert.equal(countRes.status, 200);
+  assert.deepEqual(await countRes.json(), { ok: true, count: 2 });
+
+  const expRes = await worker.fetch(
+    new Request('https://leon-ai-gateway.workers.dev/api/admin/export-dpo', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer super-secret-admin-key' },
+    }),
+    adminEnv
+  );
+  assert.equal(expRes.status, 200);
+  assert.ok((expRes.headers.get('Content-Type') || '').includes('application/x-ndjson'));
+  assert.equal(expRes.headers.get('X-Dpo-Count'), '2');
+  const expLines = (await expRes.text()).trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(expLines.length, 2);
+  assert.ok(expLines.some((r) => r.articleId === 'art1' && r.chosenTiBody.includes('ኤምሬትስ')));
+  assert.ok(expLines.some((r) => r.articleId === 'art2' && r.errorTag === 'ENTITY'));
+
+  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (12/12).');
 }
 
 main().catch((err) => {

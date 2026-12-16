@@ -231,6 +231,17 @@ rules_version = '2';
 //       increments by +1 while the other two remain unchanged
 //     - delete: strictly denied for all clients
 //
+// Collection: apps/sports/dpo_pairs/{articleId}
+//   Path Constraints:
+//     - articleId: string (deterministic article ID managed by Admin SDK / Worker API)
+//   Fields (internal DPO translation-preference dataset — Admin SDK / Service Account only):
+//     - articleId, enTitle, enSnippet, rejectedTiTitle, rejectedTiBody,
+//       chosenTiTitle, chosenTiBody, errorTag, modelTag, createdAt, updatedAt
+//   Access Pattern:
+//     - read / write (get, list, create, update, delete): strictly denied for all
+//       clients (accessed exclusively via authenticated Service Account / Admin SDK
+//       from the Cloudflare Worker admin API and local export CLI)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -800,6 +811,13 @@ service cloud.firestore {
 
       // Strictly forbid client deletion
       allow delete: if false;
+    }
+
+    match /apps/sports/dpo_pairs/{articleId} {
+      // Strictly denied to all public and client SDK callers (accessed exclusively
+      // via authenticated Service Account / Admin SDK from the Cloudflare Worker
+      // admin API and local export CLI)
+      allow read, write: if false;
     }
 
     // ===============================================================

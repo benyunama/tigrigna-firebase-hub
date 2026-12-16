@@ -23,11 +23,13 @@ import {
 } from './gateway-core.js';
 import { fetchLeagueScores, SPORTS_LEAGUES } from './sports-scores.js';
 import { fetchLivePlScoreboard } from './live-pl.js';
+import { handleAdminRequest } from './admin-dpo.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Expose-Headers': 'X-Dpo-Count, Content-Disposition',
 };
 
 function jsonResponse(payload, status = 200, extraHeaders = {}) {
@@ -47,6 +49,10 @@ export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch, 
 
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  if (pathname.startsWith('/api/admin/')) {
+    return handleAdminRequest(request, pathname, env, fetchImpl, CORS_HEADERS);
   }
 
   if (request.method === 'GET' && (pathname === '/status' || pathname === '/')) {
