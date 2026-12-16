@@ -184,9 +184,18 @@ function buildPlFixturePreviewCandidates({
     const aTop = scorerByClub[awayKey] || null;
     const hForm = formByKey[`PL:${homeKey}`] || null;
     const clubInjury =
-      gate.window === 'T_3_TO_1'
-        ? injuries.find((p) => p.teamKey === homeKey || p.teamKey === awayKey) || null
-        : null;
+      injuries.find((p) => p.teamKey === homeKey || p.teamKey === awayKey) || null;
+
+    // Suppress routine kickoff previews: require a non-obvious hidden signal (key injury, top-scorer duel, derby/relegation 6-pointer, or sharp form divergence)
+    const hasHiddenSignal = Boolean(
+      clubInjury ||
+        isRivalry ||
+        gate.tierReason === 'RELEGATION_SIX_POINTER' ||
+        (hRow.position <= 4 && aRow.position <= 4) ||
+        (hTop && aTop && hTop.goals >= 6 && aTop.goals >= 6) ||
+        (hForm && hForm.played >= 4 && (hForm.wins >= 4 || hForm.wins <= 1))
+    );
+    if (!hasHiddenSignal) continue;
 
     const lines = [
       `${fx.home} faces ${fx.away} in the Premier League${dateStr ? ` on ${dateStr}${kickoffTime ? ` at ${kickoffTime}` : ''}` : ''}.`,
@@ -257,7 +266,8 @@ function buildPlFixturePreviewCandidates({
     });
   }
 
-  return candidates.sort((a, b) => b.editorialPriority - a.editorialPriority);
+  // Cap to max 1 non-obvious hidden-signal PL preview per sync run
+  return candidates.sort((a, b) => b.editorialPriority - a.editorialPriority).slice(0, 1);
 }
 
 // ============================================================================
@@ -663,7 +673,8 @@ function buildPlResultAngleCandidates({
     });
   }
 
-  return candidates.sort((a, b) => b.editorialPriority - a.editorialPriority);
+  // Cap to max 1 non-obvious hidden-signal PL preview per sync run
+  return candidates.sort((a, b) => b.editorialPriority - a.editorialPriority).slice(0, 1);
 }
 
 // ============================================================================

@@ -763,6 +763,7 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       const num = Number(val);
       return Number.isFinite(num) && Math.abs(num) >= 1000 ? num.toLocaleString('en-US') : String(val ?? 0);
     };
+    const fmtAst = (val) => (Number(val) === 1 ? '1 ንሸቶ እትኸውን ኩዕሶ' : `${val} ንሸቶ ዝኾና ኮዓሳሱ`);
 
     if (angle === 'SHARP_VS_WASTEFUL') {
       const hooks = v.isSharp
@@ -782,9 +783,9 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
         `ክሳብ ሕጂ ${pNoun} ካብቲ ከመዝግቦ ዝግብኦ ዝነበረ ${v.xg} ሸቶታት ${v.goals} ሸቶታት ኣመዝጊቡ ኣሎ።`,
       ];
       const consequences = [
-        `${pNoun} ማልያ ጋንታኡ ወድዩ ኣብ ዝተጻወተለን ${v.minutes} ደቓይቕ ${v.assists} ንሸቶ ዝኾና ኮዓሳሱ እውን ኣበርኪቱ ኣሎ።`,
-        `${pNoun} ኣብ ሜዳ ካብ ዝወረደለን ${v.minutes} ደቓይቕ ${v.assists} ንሸቶ ዝኾና ኮዓሳሱ እውን ኣበርኪቱ ኣሎ።`,
-        `ማልያ ጋንታኡ ወድዩ ኣብ ዝተጻወተለን ${v.minutes} ደቓይቕ ${v.assists} ንሸቶ ዝኾና ኮዓሳሱ ብምብርካት ቀንዲ ሓይሊ ${t1} ኮይኑ ኣሎ።`,
+        `${pNoun} ማልያ ${t1} ወድዩ ${v.minutes} ደቓይቕ ብምጽዋት ${fmtAst(v.assists)} እውን ኣበርኪቱ ኣሎ።`,
+        `${pNoun} ኣብ ሜዳ ${v.minutes} ደቓይቕ ተጻዊቱ ${fmtAst(v.assists)} እውን ኣበርኪቱ ኣሎ።`,
+        `ማልያ ${t1} ወድዩ ${v.minutes} ደቓይቕ ተጻዊቱ ${fmtAst(v.assists)} ብምብርካት ቀንዲ ሓይሊ ${t1} ኮይኑ ኣሎ።`,
       ];
       return composeThreeBlocks(seed, `PL_STAT_ANGLE:${angle}`, hooks, evidences, consequences, { avoidSkeletonId });
     }
@@ -804,14 +805,14 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       ];
       const consequences = opp
         ? [
-            `${t1} ኣብ ዝመጽእ ጸወታ ፕሪምየር ሊግ ምስ ${opp} ክትጋጠም ከላ ${p1} ${v.goals} ሸቶታትን ${v.assists} ንሸቶ ዝኾና ኮዓሳሱን ኣመዝጊቡ ኔሩ።`,
-            `ቅድሚ ጸወታ ${t1} ምስ ${opp}፡ ${p1} ኣብዚ ወቕቲ ${v.goals} ሸቶታትን ${v.assists} ንሸቶ ዝኾና ኮዓሳሱን ኣመዝጊቡ ኔሩ።`,
-            `${p1} ቅድሚ ጸወታ ${t1} ኣንጻር ${opp} ${v.goals} ሸቶታትን ${v.assists} ንሸቶ ዝኾና ኮዓሳሱን ኣበርኪቱ ኔሩ።`,
+            `${t1} ኣብ ዝመጽእ ጸወታ ፕሪምየር ሊግ ምስ ${opp} ክትጋጠም ከላ ${p1} ${v.goals} ሸቶታትን ${fmtAst(v.assists)}ን ኣመዝጊቡ ኔሩ።`,
+            `ቅድሚ ጸወታ ${t1} ምስ ${opp}፡ ${p1} ኣብዚ ወቕቲ ${v.goals} ሸቶታትን ${fmtAst(v.assists)}ን ኣመዝጊቡ ኔሩ።`,
+            `${p1} ቅድሚ ጸወታ ${t1} ኣንጻር ${opp} ${v.goals} ሸቶታትን ${fmtAst(v.assists)}ን ኣበርኪቱ ኔሩ።`,
           ]
         : [
-            `${p1} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${v.goals} ሸቶታትን ${v.assists} ንሸቶ ዝኾና ኮዓሳሱን ኣመዝጊቡ ኣሎ።`,
-            `ክሳብ ሕጂ ${p1} ን${t1} ${v.goals} ሸቶታትን ${v.assists} ንሸቶ ዝኾና ኮዓሳሱን ኣበርኪቱ ኣሎ።`,
-            `ኣብዚ ወቕቲ ፕሪምየር ሊግ ${p1} ብ${v.goals} ሸቶታትን ${v.assists} ንሸቶ ዝኾና ኮዓሳሱን ን${t1} ይመርሕ ኣሎ።`,
+            `${p1} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${v.goals} ሸቶታትን ${fmtAst(v.assists)}ን ኣመዝጊቡ ኣሎ።`,
+            `ክሳብ ሕጂ ${p1} ን${t1} ${v.goals} ሸቶታትን ${fmtAst(v.assists)}ን ኣበርኪቱ ኣሎ።`,
+            `ኣብዚ ወቕቲ ፕሪምየር ሊግ ${p1} ብ${v.goals} ሸቶታትን ${fmtAst(v.assists)}ን ን${t1} ይመርሕ ኣሎ።`,
           ];
       return composeThreeBlocks(seed, `PL_STAT_ANGLE:${angle}`, hooks, evidences, consequences, { avoidSkeletonId });
     }

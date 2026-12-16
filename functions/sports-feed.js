@@ -78,6 +78,8 @@ const {
   normalizeTigrignaMatchScores,
   expandPlayerAgeParentheticals,
   checkHallucinatedGarbleTokens,
+  checkMixedGeezLatinToken,
+  checkUnmentionedEntityHallucination,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
@@ -233,8 +235,8 @@ const SERIE_A_TOPIC_RE =
   /\b(?:serie\s+a|scudetto|coppa\s+italia|italian\s+top[- ]flight|inter\s+milan|internazionale|ac\s+milan|juventus|juve|napoli|as\s+roma|roma|lazio|atalanta|fiorentina|bologna|torino|udinese|genoa|cagliari|empoli|parma|como|verona|hellas\s+verona|lecce|monza|venezia|simone\s+inzaghi|antonio\s+conte|thiago\s+motta|gasperini|claudio\s+ranieri|lautaro\s+martinez|lautaro|osimhen|kvaratskhelia|rafael\s+leao|leão|pulisic|lukaku|dybala|vlahovic|vlahović|barella|bastoni|calhanoglu|thuram|lookman|retegui|mctominay)\b/i;
 
 const OTHER_LEAGUE_TOPIC_RE = Object.freeze({
-  CL: /\b(?:champions\s+league|ucl|uefa)\b/i,
-  BL1: /\b(?:bundesliga|bayern|dortmund|leverkusen|leipzig|frankfurt|stuttgart|wolfsburg)\b/i,
+  CL: /\b(?:champions\s+league|\bucl\b)\b/i,
+  BL1: /\b(?:bundesliga|2\.\s*bundesliga|bayern|werder\s+bremen|bremen|dortmund|leverkusen|leipzig|frankfurt|stuttgart|wolfsburg|koln|köln|schalke|hamburger\s+sv|hertha|mainz|freiburg|augsburg|union\s+berlin|hoffenheim|bochum|heidenheim|st\.\s*pauli|holstein\s+kiel|gladbach|monchengladbach)\b/i,
   FL1: /\b(?:ligue\s+1|psg|paris\s+saint[- ]germain|marseille|lyon|monaco|lille|nice|lens)\b/i,
 });
 
@@ -251,9 +253,17 @@ function isActiveLeagueStory(title, snippet, { activeLeagues = DEFAULT_ACTIVE_LE
   const activeCfg = resolveActiveLeagues(activeLeagues);
   if (activeCfg.codes.length >= 6) return true;
   const hay = `${title || ''} ${snippet || ''}`;
-  if (activeCfg.set.has('PL') && isPremierLeagueStory(title, snippet, { fplPlayers })) return true;
-  if (activeCfg.set.has('PD') && LA_LIGA_TOPIC_RE.test(hay)) return true;
-  if (activeCfg.set.has('SA') && SERIE_A_TOPIC_RE.test(hay)) return true;
+  const hasCoreLeague =
+    (activeCfg.set.has('PL') && isPremierLeagueStory(title, snippet, { fplPlayers })) ||
+    (activeCfg.set.has('PD') && LA_LIGA_TOPIC_RE.test(hay)) ||
+    (activeCfg.set.has('SA') && SERIE_A_TOPIC_RE.test(hay));
+  if (hasCoreLeague) return true;
+
+  // Drop pure Bundesliga / 2. Bundesliga items when BL1 is inactive unless linked to an active core club or direct UCL match
+  if (!activeCfg.set.has('BL1') && OTHER_LEAGUE_TOPIC_RE.BL1.test(hay)) {
+    return activeCfg.set.has('CL') && OTHER_LEAGUE_TOPIC_RE.CL.test(hay);
+  }
+
   for (const code of ['CL', 'BL1', 'FL1']) {
     if (activeCfg.set.has(code) && OTHER_LEAGUE_TOPIC_RE[code].test(hay)) return true;
   }
@@ -2920,6 +2930,16 @@ function verifyTigrignaHardRules(
     reasons.push(`garble_token(${garbleHits.join(',')})`);
     severity += 7;
   }
+  const mixedCheck = checkMixedGeezLatinToken(rawTi || tiCandidate);
+  if (mixedCheck.mixed) {
+    reasons.push(`mixed_geez_latin(${mixedCheck.tokens.slice(0, 3).join(',')})`);
+    severity += 7;
+  }
+  const entHall = checkUnmentionedEntityHallucination(srcText, tiCandidate);
+  if (entHall.hallucinated) {
+    reasons.push(`unmentioned_entity(${entHall.entities.slice(0, 3).join(',')})`);
+    severity += 9;
+  }
   const ageConflict = checkConflictingAgesInBrief(tiCandidate);
   if (ageConflict.conflicting) {
     reasons.push(`conflicting_ages(${ageConflict.ages.join(',')})`);
@@ -2970,6 +2990,8 @@ function verifyTigrignaHardRules(
     cptLeaked: pr.leaked,
     royalCrosswired: royalHits.length > 0,
     garbleLeaked: garbleHits.length > 0,
+    mixedGeezLatin: mixedCheck.mixed,
+    entityHallucinated: entHall.hallucinated,
     conflictingAges: ageConflict.conflicting ? ageConflict.ages : [],
     objectInverted: objInv.inverted,
     rankRevenueHallucinated: rankRev.hallucinated,
@@ -3183,9 +3205,13 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
         ? `Translate ONLY the exact facts in the English sentence below literally into pure Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, MTN, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${srcLine}`
         : v1.royalCrosswired
           ? `Translate ONLY the football finance/news facts in the English sentence below literally into pure Eritrean Tigrigna. Do NOT output unrelated royal, throne, or monarchy terms. Output only the Tigrigna translation:\n\n${srcLine}`
-          : v1.looped
-            ? `Translate this football news sentence concisely once into natural Eritrean Tigrigna without repeating any phrase:\n\n${srcLine}`
-            : `Translate this football sentence accurately into pure Eritrean Tigrigna, keeping every score and number exact. Use zero Amharic words or Tigrayan 'እንት-' prefixes, NEVER invent stadium names or unstated facts, and NEVER repeat phrases:\n\n${srcLine}`;
+          : v1.entityHallucinated
+            ? `Translate ONLY the exact players and clubs named in the English sentence below literally into pure Eritrean Tigrigna (Ge'ez script only). NEVER substitute or invent unmentioned clubs or players. Output only the Tigrigna translation:\n\n${srcLine}`
+            : v1.mixedGeezLatin
+              ? `Translate this football sentence accurately into pure Ge'ez script Eritrean Tigrigna with ZERO Latin letters mixed inside Ge'ez words:\n\n${srcLine}`
+              : v1.looped
+                ? `Translate this football news sentence concisely once into natural Eritrean Tigrigna without repeating any phrase:\n\n${srcLine}`
+                : `Translate this football sentence accurately into pure Eritrean Tigrigna, keeping every score and number exact. Use zero Amharic words or Tigrayan 'እንት-' prefixes, NEVER invent stadium names or unstated facts, and NEVER repeat phrases:\n\n${srcLine}`;
       const rawCand2 = await callTranslate(retryPrompt, 200);
       const cand2 = stage1RepairSentence(rawCand2);
       const v2 = verifyTigrignaHardRules(srcLine, cand2, { isMatch, isStrictFormula: false, rawTi: rawCand2 });
@@ -3195,10 +3221,11 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
         v1 = v2;
       }
 
-      // Drop individual sentence ONLY if severe corruption persists (CPT prior, royal cross-wire, repetition loop, rank/revenue hallucination, generic overview, inverted matchup, or match hallucination)
+      // Drop individual sentence ONLY if severe corruption persists (CPT prior, royal cross-wire, unmentioned entity hallucination, repetition loop, rank/revenue hallucination, generic overview, inverted matchup, or match hallucination)
       if (
         v1.cptLeaked ||
         v1.royalCrosswired ||
+        v1.entityHallucinated ||
         v1.looped ||
         v1.matchHallucinated ||
         v1.rankRevenueHallucinated ||
@@ -3298,13 +3325,29 @@ function createEmptyEditorialState() {
     lastSkeletonIds: [],
     lastAngles: [],
     lastEnrichmentTypes: [],
+    recentEnrichedPlayers: [],
     publishedDeltaHashes: [],
     prevTableRanks: null,
     updatedAt: '',
   };
 }
 
-async function loadEditorialState(db) {
+function pruneRecentEnrichedPlayers(list, now = new Date()) {
+  const cutoffMs = (now instanceof Date ? now.getTime() : Number(now) || Date.now()) - 24 * 3600000;
+  const seen = new Set();
+  const out = [];
+  for (const entry of Array.isArray(list) ? list : []) {
+    const k = String(entry?.k || entry || '').trim().toLowerCase();
+    if (!k || seen.has(k)) continue;
+    const atMs = entry?.at ? Date.parse(entry.at) : Date.now();
+    if (Number.isFinite(atMs) && atMs < cutoffMs) continue;
+    seen.add(k);
+    out.push({ k, at: entry?.at || new Date(now).toISOString() });
+  }
+  return out.slice(-25);
+}
+
+async function loadEditorialState(db, { now = new Date() } = {}) {
   if (!db) return createEmptyEditorialState();
   try {
     const snap = await db.collection('apps').doc('sports').collection('scoreboard').doc(EDITORIAL_STATE_DOC_ID).get();
@@ -3314,6 +3357,7 @@ async function loadEditorialState(db) {
       lastSkeletonIds: Array.isArray(d.lastSkeletonIds) ? d.lastSkeletonIds.slice(-12) : [],
       lastAngles: Array.isArray(d.lastAngles) ? d.lastAngles.slice(-12) : [],
       lastEnrichmentTypes: Array.isArray(d.lastEnrichmentTypes) ? d.lastEnrichmentTypes.slice(-8) : [],
+      recentEnrichedPlayers: pruneRecentEnrichedPlayers(d.recentEnrichedPlayers, now),
       publishedDeltaHashes: Array.isArray(d.publishedDeltaHashes) ? d.publishedDeltaHashes.slice(-60) : [],
       prevTableRanks: d.prevTableRanks && typeof d.prevTableRanks === 'object' ? d.prevTableRanks : null,
       updatedAt: String(d.updatedAt || ''),
@@ -3328,6 +3372,7 @@ async function saveEditorialState(db, state, { TimestampClass = null, now = new 
     lastSkeletonIds: (Array.isArray(state?.lastSkeletonIds) ? state.lastSkeletonIds : []).filter(Boolean).slice(-12),
     lastAngles: (Array.isArray(state?.lastAngles) ? state.lastAngles : []).filter(Boolean).slice(-12),
     lastEnrichmentTypes: (Array.isArray(state?.lastEnrichmentTypes) ? state.lastEnrichmentTypes : []).filter(Boolean).slice(-8),
+    recentEnrichedPlayers: pruneRecentEnrichedPlayers(state?.recentEnrichedPlayers, now),
     publishedDeltaHashes: [...new Set((Array.isArray(state?.publishedDeltaHashes) ? state.publishedDeltaHashes : []).filter(Boolean))].slice(-60),
     prevTableRanks: state?.prevTableRanks || null,
     updatedAt: TimestampClass ? TimestampClass.fromDate(now) : now.toISOString(),
@@ -3579,7 +3624,7 @@ async function runSportsFeedSync({
     );
   }
 
-  const usePlEditorial = activeCfg.set.has('PL') && activeCfg.codes.length <= 3;
+  const usePlEditorial = activeCfg.set.has('PL') && activeCfg.codes.length <= 4;
   const rawPlUclStories = buildPlUclFormulaStories({
     sources: plUclRes.sources,
     maxStories: MAX_PL_UCL_FORMULA_STORIES,
@@ -3671,6 +3716,8 @@ async function runSportsFeedSync({
   let consecutiveGpuErrors = 0;
   let gpuOffline = !completionsUrl;
   const recentEnrichFactTypes = [...(editorialState.lastEnrichmentTypes || [])];
+  const recentEnrichedPlayers = [...(editorialState.recentEnrichedPlayers || [])];
+  const enrichedPlayerKeys = new Set(recentEnrichedPlayers.map((e) => e.k).filter(Boolean));
   const newSkeletonIds = [...(editorialState.lastSkeletonIds || [])];
   const newAngles = [...(editorialState.lastAngles || [])];
   const newDeltaHashes = [...(editorialState.publishedDeltaHashes || [])];
@@ -3773,12 +3820,16 @@ async function runSportsFeedSync({
             players: fplPlayersForEnrichment,
             dobMap: plDobMap,
             recentFactTypes: recentEnrichFactTypes,
+            enrichedPlayerKeys,
             now,
           });
           if (enr.enriched) {
             finalTi = enr.tiBody;
             finalEn = enr.enBody;
             enrichedRssCount++;
+            if (enr.playerKey) {
+              recentEnrichedPlayers.push({ k: enr.playerKey, at: now.toISOString() });
+            }
             playerEnrichMeta = { player: enr.playerName, factType: enr.factType };
           }
         }
@@ -3875,6 +3926,7 @@ async function runSportsFeedSync({
       lastSkeletonIds: newSkeletonIds,
       lastAngles: newAngles,
       lastEnrichmentTypes: recentEnrichFactTypes,
+      recentEnrichedPlayers,
       publishedDeltaHashes: newDeltaHashes,
       prevTableRanks: nextTableSnap,
     },
@@ -4023,6 +4075,8 @@ module.exports = {
   checkGenericOverviewBoilerplate,
   checkRankRevenueHallucination,
   checkHallucinatedGarbleTokens,
+  checkMixedGeezLatinToken,
+  checkUnmentionedEntityHallucination,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,

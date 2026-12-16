@@ -1810,12 +1810,15 @@
     if (changed) writeJsonStore(PRED_STORE_KEY, st);
   }
 
+  const PREDICT_LEAGUES = new Set(['PL', 'PD', 'SA', 'CL']);
+
   function pickMatchOfTheDay() {
     const fixtures = (S.scoreboard && S.scoreboard.fixtures) || [];
     const nowMs = Date.now();
     const max72Ms = nowMs + 72 * 3600000;
     const upcoming = fixtures.filter((m) => {
       if (!m || !m.id || (m.status !== 'TIMED' && m.status !== 'SCHEDULED')) return false;
+      if (!PREDICT_LEAGUES.has(String(m.comp || '').toUpperCase())) return false;
       const ms = new Date(m.utcDate || 0).getTime();
       return Number.isFinite(ms) && ms > nowMs - 600000;
     });
@@ -1839,8 +1842,8 @@
         const hr = rankOf(m.home);
         const ar = rankOf(m.away);
         sc = hr <= 6 && ar <= 6 ? 95 : hr <= 6 || ar <= 6 ? 70 : 55;
-      } else if (m.comp === 'PD' || m.comp === 'SA' || m.comp === 'BL1' || m.comp === 'FL1') {
-        sc = 35;
+      } else if (m.comp === 'PD' || m.comp === 'SA') {
+        sc = 45;
       }
       if (BIG_CLUB_RE.test(m.home)) sc += 18;
       if (BIG_CLUB_RE.test(m.away)) sc += 18;

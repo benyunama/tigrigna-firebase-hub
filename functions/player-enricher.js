@@ -114,12 +114,30 @@ function round1(val) {
   return n.toFixed(1);
 }
 
+const NOBILIARY_PREFIX_RE = /^(?:van|von|de|di|da|del|della|dos|das|la|le|el|al)\b/i;
+
+function formatAssistsTi(count) {
+  const n = Number(count) || 0;
+  return n === 1 ? '1 ንሸቶ እትኸውን ኩዕሶ' : `${n} ንሸቶ ዝኾና ኮዓሳሱ`;
+}
+
 function shortDisplayPlayerName(fullName, webName = '') {
   const full = String(fullName || '').replace(/\s+/g, ' ').trim();
   const web = String(webName || '').replace(/\s+/g, ' ').trim();
   const words = full ? full.split(/\s+/) : [];
-  if (words.length >= 4 && web && !/^[A-Z]\./.test(web)) {
+  const webClean = Boolean(web) && !/^[A-Z]\./.test(web) && !web.includes('.');
+  if (words.length >= 4 && webClean) {
     return web;
+  }
+  if (words.length === 3 && webClean) {
+    const webWords = web.split(/\s+/);
+    if (webWords.length >= 2) {
+      return NOBILIARY_PREFIX_RE.test(web) ? full : web;
+    }
+    if (web.toLowerCase() === words[0].toLowerCase()) {
+      return web;
+    }
+    return `${words[0]} ${web}`;
   }
   return full || web;
 }
@@ -384,16 +402,16 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
   const clubTi = trClubTi(player.team);
   const facts = [];
 
-  // 1. Discipline / Yellow-Card Watch
+  // 1. Discipline / Yellow-Card Suspension Watch (yc >= 4 only; skip routine 2-3 yellow cards)
   const mentionsDiscipline =
     /\b(?:yellow\s*cards?|bookings?|booked|suspension|suspended|one\s+booking\s+away)\b/i.test(enLow) ||
     /(?:ብጫ\s+ካርድ|ቅጽዓት|ክእገድ)/.test(tiStr);
-  if (!mentionsDiscipline && player.yellowCards >= 2) {
+  if (!mentionsDiscipline && player.yellowCards >= 4) {
     const isSuspensionRisk = player.yellowCards === 4 || player.yellowCards === 9;
     const ti = isSuspensionRisk
       ? `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.yellowCards} ብጫ ካርድታት ስለ ዝተዋህቦ፡ ሓንቲ ተወሳኺት ካርድ እንተ ተቐቢሉ ካብ ጸወታ ክእገድ እዩ።`
       : `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.yellowCards} ብጫ ካርድታት ተዋሂቡዎ ኣሎ።`;
-  const en = isSuspensionRisk
+    const en = isSuspensionRisk
       ? `${shownName} has ${player.yellowCards} Premier League yellow cards this season and is one booking away from suspension.`
       : `${shownName} has received ${player.yellowCards} Premier League yellow cards this season.`;
     facts.push({
@@ -407,7 +425,7 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
   // 2. Sharp vs. Expected Output (goals vs xG, or goals + assists)
   const mentionsOutput =
     /\b(?:goals?|scored|assists?|expected\s+goals|\bxg\b|\bxgi\b|goal\s+involvements?)\b/i.test(enLow) ||
-    /(?:ሸቶታት|ንሸቶ\s+ዝኾና\s+ኮዓሳሱ|ሓገዝ\s+ሸቶ|ከመዝግቦ\s+ዝግብኦ)/.test(tiStr);
+    /(?:ሸቶታት|ንሸቶ\s+ዝኾና\s+ኮዓሳሱ|ንሸቶ\s+እትኸውን\s+ኩዕሶ|ሓገዝ\s+ሸቶ|ከመዝግቦ\s+ዝግብኦ)/.test(tiStr);
   if (!mentionsOutput && ((player.goals >= 3 && player.xg > 0) || player.goals + player.assists >= 4)) {
     let ti;
     let en;
@@ -416,10 +434,10 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
       ti = `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ካብቲ ከመዝግቦ ዝግብኦ ዝነበረ ${xgStr} ሸቶታት ${player.goals} ሸቶታት ኣመዝጊቡ ኣሎ።`;
       en = `${shownName} has scored ${player.goals} Premier League goals from ${xgStr} expected goals this season.`;
     } else if (player.goals > 0 && player.assists > 0) {
-      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.goals} ሸቶታትን ${player.assists} ንሸቶ ዝኾና ኮዓሳሱን ኣመዝጊቡ ኣሎ።`;
-      en = `${shownName} has recorded ${player.goals} goals and ${player.assists} assists for ${player.team} in the Premier League this season.`;
+      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.goals} ሸቶታትን ${formatAssistsTi(player.assists)}ን ኣመዝጊቡ ኣሎ።`;
+      en = `${shownName} has recorded ${player.goals} goals and ${player.assists} ${player.assists === 1 ? 'assist' : 'assists'} for ${player.team} in the Premier League this season.`;
     } else if (player.assists >= 3) {
-      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.assists} ንሸቶ ዝኾና ኮዓሳሱ ኣበርኪቱ ኣሎ።`;
+      ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${formatAssistsTi(player.assists)} ኣበርኪቱ ኣሎ።`;
       en = `${shownName} has provided ${player.assists} Premier League assists for ${player.team} this season.`;
     } else {
       ti = `ተጻዋታይ ${clubTi} ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ${player.goals} ሸቶታት ኣመዝጊቡ ኣሎ።`;
@@ -435,8 +453,8 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
   if (!mentionsWorkload && player.starts >= 3 && player.minutes >= 270) {
     const useJersey = (player.id || player.minutes) % 2 === 0;
     const ti = useJersey
-      ? `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ብምስላፍ ማልያ ጋንታኡ ወድዩ ኣብ ዝተጻወተለን ${player.minutes} ደቓይቕ ተሳቲፉ ኣሎ።`
-      : `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ብምስላፍ ኣብ ሜዳ ካብ ዝወረደለን ${player.minutes} ደቓይቕ ተሳቲፉ ኣሎ።`;
+      ? `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ብምስላፍ ማልያ ${clubTi} ወድዩ ${player.minutes} ደቓይቕ ተጻዊቱ ኣሎ።`
+      : `${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ብምስላፍ ኣብ ሜዳ ${player.minutes} ደቓይቕ ተጻዊቱ ኣሎ።`;
     const en = `${shownName} has made ${player.starts} Premier League starting 11 appearances across ${player.minutes} minutes for ${player.team} this season.`;
     facts.push({ factType: 'WORKLOAD', priority: 78, ti, en });
   }
@@ -466,7 +484,7 @@ function buildEligiblePlayerFacts(player, { enSource = '', tiBody = '', now = ne
   if (!mentionsAge && ageInfo && player.minutes > 0) {
     const ti = ageInfo.nearBirthday && player.starts > 0
       ? `ወዲ ${ageInfo.age} ዓመት ${nameTi} ኣብዘን መዓልታት መዓልቲ ልደቱ ከብዕል ከሎ፡ ኣብዚ ወቕቲ ን${clubTi} ኣብ ${player.starts} ጸወታታት ምስ ቀዳሞት 11 ተሰሊፉ ኣሎ።`
-      : `ወዲ ${ageInfo.age} ዓመት ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ማልያ ${clubTi} ወድዩ ኣብ ዝተጻወተለን ${player.minutes} ደቓይቕ ተሳቲፉ ኣሎ።`;
+      : `ወዲ ${ageInfo.age} ዓመት ${nameTi} ኣብዚ ወቕቲ ፕሪምየር ሊግ ማልያ ${clubTi} ወድዩ ${player.minutes} ደቓይቕ ተጻዊቱ ኣሎ።`;
     const en = ageInfo.nearBirthday && player.starts > 0
       ? `${ageInfo.age}-year-old ${shownName}, celebrating a birthday this week, has made ${player.starts} Premier League starting 11 appearances for ${player.team}.`
       : `${ageInfo.age}-year-old ${shownName} has played ${player.minutes} Premier League minutes for ${player.team} this season.`;
@@ -493,6 +511,7 @@ function enrichRssArticleWithPlayerContext({
   players = [],
   dobMap = {},
   recentFactTypes = [],
+  enrichedPlayerKeys = null,
   now = new Date(),
 } = {}) {
   const baseTi = String(tiBody || '').trim();
@@ -504,6 +523,24 @@ function enrichRssArticleWithPlayerContext({
   const matched = matchPremierLeaguePlayer(enTitle, baseEn, players, { dobMap });
   if (!matched) {
     return { enriched: false, tiBody: baseTi, enBody: baseEn, factType: null, playerName: '', addedTi: '', addedEn: '' };
+  }
+
+  const alreadyEnriched =
+    enrichedPlayerKeys instanceof Set
+      ? enrichedPlayerKeys.has(matched.player.fullKey)
+      : Array.isArray(enrichedPlayerKeys) && enrichedPlayerKeys.includes(matched.player.fullKey);
+  if (alreadyEnriched) {
+    return {
+      enriched: false,
+      reason: 'player_already_enriched',
+      tiBody: baseTi,
+      enBody: baseEn,
+      factType: null,
+      playerName: matched.player.displayName || matched.player.fullName,
+      playerKey: matched.player.fullKey,
+      addedTi: '',
+      addedEn: '',
+    };
   }
 
   const eligible = buildEligiblePlayerFacts(matched.player, {
@@ -549,13 +586,19 @@ function enrichRssArticleWithPlayerContext({
   const nextTi = `${baseTi} ${cleanTi}`.replace(/\s+/g, ' ').trim();
   const nextEn = baseEn ? `${baseEn} ${chosen.en}`.replace(/\s+/g, ' ').trim() : chosen.en;
   recentFactTypes.push(chosen.factType);
+  if (enrichedPlayerKeys instanceof Set) {
+    enrichedPlayerKeys.add(matched.player.fullKey);
+  } else if (Array.isArray(enrichedPlayerKeys)) {
+    enrichedPlayerKeys.push(matched.player.fullKey);
+  }
 
   return {
     enriched: true,
     tiBody: nextTi,
     enBody: nextEn,
     factType: chosen.factType,
-    playerName: matched.player.fullName,
+    playerName: matched.player.displayName || matched.player.fullName,
+    playerKey: matched.player.fullKey,
     matchedBy: matched.matchedBy,
     addedTi: cleanTi,
     addedEn: chosen.en,
@@ -566,6 +609,7 @@ module.exports = {
   PL_CLUB_ALIASES_BY_CODE,
   PL_CLUB_CANONICAL_NAME_BY_CODE,
   FACT_TYPE_ORDER,
+  formatAssistsTi,
   shortDisplayPlayerName,
   normalizeRosterPlayer,
   fetchPlSquadDobMap,

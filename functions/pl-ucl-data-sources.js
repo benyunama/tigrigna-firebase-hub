@@ -40,11 +40,11 @@ const COMP_META_BY_CODE = Object.freeze(
 );
 
 const COVERED_COMP_CODES = Object.freeze(BIG5_AND_UCL_LEAGUES.map((lg) => lg.code));
-const DEFAULT_ACTIVE_LEAGUES = 'PL,PD,SA';
+const DEFAULT_ACTIVE_LEAGUES = 'PL,PD,SA,CL';
 
 /**
- * Parses `ACTIVE_LEAGUES` (env string, CSV string, or array; defaults to `'PL,PD,SA'` — Premier League, La Liga, Serie A).
- * Supports `'PL'`, `'PL,PD,SA'`, `'PL,CL'`, `'ALL'` / `'BIG5'` so any league subset can be configured cleanly.
+ * Parses `ACTIVE_LEAGUES` (env string, CSV string, or array; defaults to `'PL,PD,SA,CL'` — Premier League, La Liga, Serie A, Champions League).
+ * Supports `'PL'`, `'PL,PD,SA,CL'`, `'ALL'` / `'BIG5'` so any league subset can be configured cleanly.
  */
 function resolveActiveLeagues(rawOrEnv = DEFAULT_ACTIVE_LEAGUES) {
   let raw = rawOrEnv;
@@ -68,7 +68,7 @@ function resolveActiveLeagues(rawOrEnv = DEFAULT_ACTIVE_LEAGUES) {
   }
 
   const valid = [...new Set(tokens.filter((c) => Boolean(COMP_META_BY_CODE[c])))];
-  const codes = valid.length > 0 ? valid : ['PL', 'PD', 'SA'];
+  const codes = valid.length > 0 ? valid : ['PL', 'PD', 'SA', 'CL'];
   return {
     raw: codes.join(','),
     codes,
@@ -1290,8 +1290,8 @@ async function fetchEspnPlUcl({
     ? Number(maxSummariesPerComp)
     : activeCfg.isPlOnly
       ? 15
-      : activeCfg.codes.length <= 3
-        ? 8
+      : activeCfg.codes.length <= 4
+        ? 7
         : 4;
   const leagues = BIG5_AND_UCL_LEAGUES.filter((lg) => activeCfg.set.has(lg.code)).map((lg) => ({
     slug: lg.espnSlug,
@@ -3694,7 +3694,7 @@ function buildPlUclFormulaStories({
   add(buildEspnBoxScoreStories(sources, now));
   add(buildFplMatchScorersStories(sources, now));
   add(buildTitleProjectionStories(sources, now));
-  add(buildPlBigPreviewStory(sources, now));
+  if (!usePlAngleEngine) add(buildPlBigPreviewStory(sources, now));
   if (activeCfg.set.has('CL')) add(buildUclBigPreviewStory(sources, now));
   if (['PD', 'SA', 'BL1', 'FL1'].some((c) => activeCfg.set.has(c))) {
     add(buildLeagueBigPreviewStories(sources, now));

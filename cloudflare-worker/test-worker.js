@@ -329,7 +329,7 @@ async function main() {
             { status: 200, headers: { 'Content-Type': 'application/json' } }
           );
         }
-        if (urlStr.includes('ita.1/scoreboard')) {
+        if (urlStr.includes('ita.1/scoreboard') || urlStr.includes('uefa.champions/scoreboard')) {
           return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         assert.ok(urlStr.includes('eng.1/scoreboard'));
@@ -410,7 +410,7 @@ async function main() {
   assert.equal(liveRes.headers.get('Cache-Control'), 'public, max-age=60');
   const liveJson = await liveRes.json();
   assert.ok(liveJson.updatedAt);
-  assert.deepEqual(liveJson.leagues, ['PL', 'PD', 'SA']);
+  assert.deepEqual(liveJson.leagues, ['PL', 'PD', 'SA', 'CL']);
   assert.equal(liveJson.live.length, 3);
   assert.equal(liveJson.live[0].comp, 'PL');
   assert.equal(liveJson.live[0].home, 'Arsenal');

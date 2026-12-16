@@ -157,7 +157,7 @@ const PLAYER_POST_WEDI_RE =
 const TRANSFER_LEAD_ZEMETSIE_RE =
   /(ዜና\s+ምስግጋር\s+ተጻወትቲ\s+ፕሪምየር\s+ሊግ\s+ዝመጽእ)\s+[\u1200-\u135AA-Za-z0-9'-]+/g;
 const VERBOSE_TRANSFER_LEAD_RE =
-  /ዜና\s+ምስግጋር(?:\s+ተጻወትቲ)?\s+(?:ፕሪምየር\s+ሊግ|ላ\s+ሊጋ|ሰሪ\s+ኣ|ቡንደስሊጋ|ሊግ\s+1)\s+ኣብ\s+ዝሓጸረ\s+እዋን(?=[፡።:\s]|$)/g;
+  /ዜና\s+ምስግጋር(?:\s+ተጻወትቲ)?\s+(?:ፕሪምየር\s+ሊግ|ላ\s+ሊጋ|ሰሪ\s+ኣ|ቡንደስሊጋ|ሊግ\s+1)\s+(?:ኣብ\s+ዝሓጸረ\s+እዋን|ኣብዚ\s+ሕጂ\s+እዋን|ሕጂ\s+እዋን)(?=[፡።:\s]|$)/g;
 
 // Fixture date phrasing: `ብ<Date> ኣብ ዝካየድ እዚ ጸወታ` -> `እዚ <Date> ዝካየድ ጸወታ`
 const FIXTURE_DATE_REORDER_RE = /ብ(\d{1,2}\s+[\u1200-\u135A]+\s+\d{4})\s+ኣብ\s+ዝካየድ\s+እዚ\s+ጸወታ/g;
@@ -187,8 +187,59 @@ const INVERTED_DUP_OBJECT_RE =
   /ን([\u1200-\u135A]{2,20})\s+(ዝደሃኸታ|ዝደሃኻ|ዝሰዓረታ|ዝሰዓራ|ዝረትዓታ|ዝረትዓ|ዝሰዓረቶ)\s+([\u1200-\u135A]{2,20})\s+\1(?=$|[\s።፣፤.,!?;:])/g;
 
 // Aggressive boilerplate & filler strippers
-const VIDEO_FILLER_RE = /(?:^|(?<=[\s።፣፤.,!?;:]))(?:ቪድዮ\s+ስእሊ\s+ከም\s+ዘርኣዮ|ቪድዮ\s+ስእሊ\s+ከም\s+ዘርእዮ|ስእሊ\s+ቪድዮ\s+ከም\s+ዘርኣዮ|ብቪድዮ\s+ከም\s+ዝተራእየ)[፡።:,.\s]*/g;
+const VIDEO_FILLER_RE = /(?:^|(?<=[\s።፣፤.,!?;:]))(?:ቪድዮ\s+ስእሊ\s+ከም\s+ዘርኣዮ|ቪድዮ\s+ስእሊ\s+ከም\s+ዘርእዮ|ቪድዮ\s+ሓበሬታ\s+ከም\s+ዘርኣዮ|ቪድዮ\s+ሓበሬታ\s+ከም\s+ዘርእዮ|ስእሊ\s+ቪድዮ\s+ከም\s+ዘርኣዮ|ብቪድዮ\s+ከም\s+ዝተራእየ)[፡።:,.\s]*/g;
 const MORE_INFO_BOILERPLATE_RE = /\s*(?:ንተወሳኺ\s+ሓበሬታ(?:\s+ኣብዚ\s+ጠውቑ)?|ንዝያዳ\s+ሓበሬታ|ተወሳኺ\s+ሓበሬታ)[።.!:,፡…\s]*/g;
+
+// Domain suffixes glued to Ge'ez words (e.g. `ኣልፍሬዶፐዱላ.com` -> `ኣልፍሬዶ ፐዱላ`)
+const GEEZ_DOMAIN_SUFFIX_RE = /([\u1200-\u135A]{2,})\.(?:com|co\.uk|org|net|es|it|de|fr)\b/gi;
+
+// Mixed Ge'ez+Latin tokens (e.g. `ቪየira`, `ማርሙሽae`) — excludes clean domain `.com` which Stage 1 strips
+const MIXED_GEEZ_LATIN_RE = /(?:[\u1200-\u135A]+[A-Za-z]+|[A-Za-z]+[\u1200-\u135A]+)/g;
+
+// High-prior clubs & players checked against English source to catch LLM entity-substitution hallucinations
+const HALLUCINATION_GUARD_ENTITIES = Object.freeze([
+  { kind: 'club', tiRe: /ማንቸስተር(?:\s+ሲቲ|\s+ዩናይትድ)?/, enRe: /\b(?:manchester|man\s*city|man\s*utd|man\s*united|mcfc|mufc|old\s+trafford|etihad|red\s+devils)\b/i, label: 'ማንቸስተር' },
+  { kind: 'club', tiRe: /ባርሴሎና/, enRe: /\b(?:barcelona|barca|barça|blaugrana|camp\s+nou)\b/i, label: 'ባርሴሎና' },
+  { kind: 'club', tiRe: /ሪያል\s+ማድሪድ/, enRe: /\b(?:real\s+madrid|los\s+blancos|bernabeu|bernabéu)\b/i, label: 'ሪያል ማድሪድ' },
+  { kind: 'club', tiRe: /ኣርሰናል/, enRe: /\b(?:arsenal|gunners|emirates)\b/i, label: 'ኣርሰናል' },
+  { kind: 'club', tiRe: /ሊቨርፑል/, enRe: /\b(?:liverpool|anfield|reds)\b/i, label: 'ሊቨርፑል' },
+  { kind: 'club', tiRe: /ቸልሲ/, enRe: /\b(?:chelsea|stamford\s+bridge)\b/i, label: 'ቸልሲ' },
+  { kind: 'club', tiRe: /ቶተንሃም/, enRe: /\b(?:tottenham|spurs)\b/i, label: 'ቶተንሃም' },
+  { kind: 'club', tiRe: /ባየርን\s+ሙኒክ/, enRe: /\b(?:bayern|munich)\b/i, label: 'ባየርን ሙኒክ' },
+  { kind: 'club', tiRe: /ፓሪስ\s+ሳን[- ]?ዠርመን/, enRe: /\b(?:paris|psg|saint[- ]germain)\b/i, label: 'ፓሪስ ሳን-ዠርመን' },
+  { kind: 'club', tiRe: /ጁቬንቱስ/, enRe: /\b(?:juventus|juve|bianconeri)\b/i, label: 'ጁቬንቱስ' },
+  { kind: 'club', tiRe: /ኢንተር\s+ሚላን/, enRe: /\b(?:inter\s+milan|internazionale|\binter\b|nerazzurri)\b/i, label: 'ኢንተር ሚላን' },
+  { kind: 'club', tiRe: /ኤሲ\s+ሚላን/, enRe: /\b(?:ac\s+milan|\bmilan\b|rossoneri)\b/i, label: 'ኤሲ ሚላን' },
+  { kind: 'player', tiRe: /(?:ሪያድ\s+)?ማሕረዝ/, enRe: /\bmahrez\b/i, label: 'ሪያድ ማሕረዝ' },
+  { kind: 'player', tiRe: /ሳድዮ\s+ማኔ/, enRe: /\bman[eé]\b/i, label: 'ሳድዮ ማኔ' },
+  { kind: 'player', tiRe: /መሓመድ\s+ሳላሕ/, enRe: /\bsalah\b/i, label: 'መሓመድ ሳላሕ' },
+  { kind: 'player', tiRe: /ክርስትያኖ\s+ሮናልዶ/, enRe: /\bronaldo\b/i, label: 'ክርስትያኖ ሮናልዶ' },
+  { kind: 'player', tiRe: /ሊዮነል\s+ሜሲ/, enRe: /\bmessi\b/i, label: 'ሊዮነል ሜሲ' },
+  { kind: 'player', tiRe: /ኪልያን\s+ምባፔ/, enRe: /\bmbapp[eé]\b/i, label: 'ኪልያን ምባፔ' },
+  { kind: 'player', tiRe: /ኤርሊንግ\s+ሃላንድ/, enRe: /\bhaaland\b/i, label: 'ኤርሊንግ ሃላንድ' },
+  { kind: 'player', tiRe: /ሃሪ\s+ኬን/, enRe: /\bkane\b/i, label: 'ሃሪ ኬን' },
+  { kind: 'player', tiRe: /ላሚን\s+ያማል/, enRe: /\byamal\b/i, label: 'ላሚን ያማል' },
+  { kind: 'player', tiRe: /ቡካዮ\s+ሳካ/, enRe: /\bsaka\b/i, label: 'ቡካዮ ሳካ' },
+]);
+
+function checkMixedGeezLatinToken(rawText) {
+  const withoutDomains = String(rawText || '').replace(GEEZ_DOMAIN_SUFFIX_RE, '$1');
+  const hits = withoutDomains.match(MIXED_GEEZ_LATIN_RE) || [];
+  return { mixed: hits.length > 0, tokens: [...new Set(hits)] };
+}
+
+function checkUnmentionedEntityHallucination(sourceEn, tiText) {
+  const src = String(sourceEn || '').trim();
+  const ti = String(tiText || '').trim();
+  if (!src || !ti) return { hallucinated: false, entities: [] };
+  const entities = [];
+  for (const rule of HALLUCINATION_GUARD_ENTITIES) {
+    if (rule.tiRe.test(ti) && !rule.enRe.test(src)) {
+      entities.push(`${rule.kind}:${rule.label}`);
+    }
+  }
+  return { hallucinated: entities.length > 0, entities };
+}
 
 // Known European rivalries & derbies eligible for `መሳጢ` ("exciting/thrilling")
 const KNOWN_RIVALRY_PAIRS = new Set([
@@ -646,7 +697,7 @@ function normalizeTigrignaCanonical(rawText) {
   out = out.replace(ORDINAL_OVER_10_RE, 'ኣብ መበል $1 ደረጃ');
   if (out !== beforeOrd10) repairs.push('ordinal_over_10_normalized');
 
-  // 5e. Feminine club appointment verb (`ሰምያ`), feminine goal verb (`ብዘመዝገባ`), Amharic `ትኽክለኛነት`, standings `ኣብ` pairing, no country + league together, and wonderkid translation
+  // 5e. Feminine club appointment verb (`ሰምያ`), feminine goal verb (`ብዘመዝገባ`), Amharic `ትኽክለኛነት`, standings `ኣብ` pairing, domain suffixes, spelling & title fixes
   const beforeClubGram = out;
   out = out.replace(CLUB_FEMININE_SEMYA_RE, '$1 ሰምያ');
   out = out.replace(/ብዘመዝገቦ\s+((?:ወሳኒት\s+|መዐወቲት\s+)?ሸቶ)/g, 'ብዘመዝገባ $1');
@@ -654,6 +705,10 @@ function normalizeTigrignaCanonical(rawText) {
   out = out.replace(/ዋንነት\s+ኩዕሶ\s+(ክትቆጻጸር|ተቆጻጺራ)/g, 'ኩዕሶ $1');
   out = out.replace(/ኣብ\s+((?:መበል\s+\d+|\d+ይ)\s+ደረጃ)\s+(ሒዛ|ክትሕዝ)/g, '$1 $2');
   out = out.replace(/ደረጃ\s+ተሪፋ\s+ኣላ/g, 'ደረጃ ተቐሚጣ ኣላ');
+  out = out.replace(/ኣልፍሬዶፐዱላ(?:\.com)?/gi, 'ኣልፍሬዶ ፐዱላ');
+  out = out.replace(GEEZ_DOMAIN_SUFFIX_RE, '$1');
+  out = out.replace(/ስታድየም/g, 'ስታድዩም');
+  out = out.replace(/ቀዳማይ\s+ሚኒስተር\s+(ፈደረሽን|ፊፋ|ዩኤፋ)/g, 'ፕረዚደንት $1');
   out = out.replace(LEAGUE_PLUS_NATIONALITY_RE, '$1 $2');
   out = out.replace(NATIONALITY_PLUS_LEAGUE_RE, '$1 $2');
   out = out.replace(/\bw[ou]nderkids?\b/gi, 'ተኣምራታዊ በዓል ተውህቦ');
@@ -699,6 +754,19 @@ function normalizeTigrignaCanonical(rawText) {
   if (qRes.changed) {
     out = qRes.text;
     repairs.push('question_first_reordered');
+  }
+
+  // 10. Auto-close any unbalanced opening curly quote `“` at the end of a brief
+  const openQuotes = (out.match(/“/g) || []).length;
+  const closeQuotes = (out.match(/”/g) || []).length;
+  if (openQuotes > closeQuotes) {
+    const missing = '”'.repeat(openQuotes - closeQuotes);
+    if (/[።፧?!.]$/.test(out)) {
+      out = out.replace(/([።፧?!.])$/, `${missing}$1`);
+    } else {
+      out = `${out}${missing}`;
+    }
+    repairs.push('unbalanced_quote_closed');
   }
 
   out = out.replace(/\s+/g, ' ').replace(/\s+([።፣፤.,!?;:])/g, '$1').trim();
@@ -1014,6 +1082,8 @@ module.exports = {
   normalizeTigrignaMatchScores,
   expandPlayerAgeParentheticals,
   checkHallucinatedGarbleTokens,
+  checkMixedGeezLatinToken,
+  checkUnmentionedEntityHallucination,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,

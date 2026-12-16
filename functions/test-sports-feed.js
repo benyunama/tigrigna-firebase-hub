@@ -68,6 +68,8 @@ const {
   checkGenericOverviewBoilerplate,
   checkRankRevenueHallucination,
   checkHallucinatedGarbleTokens,
+  checkMixedGeezLatinToken,
+  checkUnmentionedEntityHallucination,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
@@ -151,13 +153,16 @@ const {
   formatBraceWinPhraseTi,
 } = require('./tigrigna-nlg-templates');
 const {
+  formatAssistsTi,
   shortDisplayPlayerName,
   matchPremierLeaguePlayer,
   computeVerifiedAgeAndBirthday,
   fetchPlSquadDobMap,
+  buildEligiblePlayerFacts,
 } = require('./player-enricher');
 const {
   classifyPlFixtureWindow,
+  buildPlFixturePreviewCandidates,
   classifyPlResultAngle,
   evaluatePlTableDelta,
   snapshotPlTableState,
@@ -2410,9 +2415,9 @@ async function main() {
   console.log('ALL Broadcast NLG, Normalizer & Quality-Gate Refinements PASSED (16/16).');
 
   // 16. Premier League-First Focus, RSS Player Enricher, Story Angle Engine & 3-Block Compositional Synthesis
-  // 16a. ACTIVE_LEAGUES defaults to 'PL,PD,SA' (Premier League, La Liga, Serie A), keeps PL-only & ALL configurable
-  assert.equal(DEFAULT_ACTIVE_LEAGUES, 'PL,PD,SA');
-  assert.deepEqual(resolveActiveLeagues({}).codes, ['PL', 'PD', 'SA']);
+  // 16a. ACTIVE_LEAGUES defaults to 'PL,PD,SA,CL' (PL, La Liga, Serie A, UCL), keeps PL-only & ALL configurable
+  assert.equal(DEFAULT_ACTIVE_LEAGUES, 'PL,PD,SA,CL');
+  assert.deepEqual(resolveActiveLeagues({}).codes, ['PL', 'PD', 'SA', 'CL']);
   assert.equal(resolveActiveLeagues({}).isPlOnly, false);
   assert.equal(resolveActiveLeagues('PL').isPlOnly, true);
   assert.equal(resolveActiveLeagues('ALL').codes.length, 6);
@@ -2421,10 +2426,10 @@ async function main() {
   const plOnlyFromBig5 = buildPlUclFormulaStories({ sources: big5Sources, activeLeagues: 'PL', maxStories: 20, now: testNow });
   assert.equal(plOnlyFromBig5.length, 0, 'Explicit ACTIVE_LEAGUES=PL must filter out pure La Liga/Serie A/Bundesliga structured cards');
 
-  const focus3FromBig5 = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, now: testNow });
+  const focus4FromBig5 = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, now: testNow });
   assert.ok(
-    focus3FromBig5.length > 0 && focus3FromBig5.every((s) => /(?:·PL|·LIGA|·SERA)$/.test(s.tag)),
-    `Default ACTIVE_LEAGUES=PL,PD,SA must emit ONLY PL/LIGA/SERA tags, got: ${focus3FromBig5.map((s) => s.tag).join(',')}`
+    focus4FromBig5.length > 0 && focus4FromBig5.every((s) => /(?:·PL|·LIGA|·SERA|·UCL)$/.test(s.tag)),
+    `Default ACTIVE_LEAGUES=PL,PD,SA,CL must emit ONLY PL/LIGA/SERA/UCL tags, got: ${focus4FromBig5.map((s) => s.tag).join(',')}`
   );
 
   const plOnlyFromMixed = buildPlUclFormulaStories({ sources: syntheticSources, activeLeagues: 'PL', maxStories: 20, now: testNow });
@@ -2893,7 +2898,7 @@ async function main() {
     vars: { angle: 'SHARP_VS_WASTEFUL', name1: 'Erling Haaland', team1: 'Manchester City', pos: 'FWD', isSharp: true, absDiff: '3.6', goals: 17, xg: '13.4', assists: 2, minutes: 1410 },
   }, 'seed_fwd_0');
   assert.ok(fwdSharpTi.includes('እዚ ኣጥቃዓይ') && fwdSharpTi.includes('ካብቲ ከመዝግቦ ዝግብኦ ዝነበረ 13.4 ሸቶታት 17 ሸቶታት'), `Expected FWD noun + ዝነበረ xG: ${fwdSharpTi}`);
-  assert.ok(/(?:ማልያ ጋንታኡ ወድዩ ኣብ ዝተጻወተለን|ኣብ ሜዳ ካብ ዝወረደለን) 1410 ደቓይቕ/.test(fwdSharpTi), `Expected varied minutes phrasing: ${fwdSharpTi}`);
+  assert.ok(/(?:ማልያ .* ወድዩ|ኣብ ሜዳ) 1410 ደቓይቕ/.test(fwdSharpTi), `Expected clean minutes phrasing: ${fwdSharpTi}`);
 
   const gkDualTi = renderDeterministicTigrigna({
     template: 'PL_STAT_ANGLE',
@@ -2917,9 +2922,95 @@ async function main() {
   });
   assert.equal(enrWorkload.factType, 'WORKLOAD');
   assert.ok(enrWorkload.addedTi.includes('ምስ ቀዳሞት 11 ብምስላፍ'), `Expected ምስ ቀዳሞት 11 in WORKLOAD enricher: ${enrWorkload.addedTi}`);
+  assert.ok(/(?:ማልያ .* ወድዩ|ኣብ ሜዳ) 1390 ደቓይቕ ተጻዊቱ ኣሎ።/.test(enrWorkload.addedTi), `Expected non-redundant minutes phrasing: ${enrWorkload.addedTi}`);
   assert.equal(checkScoreGuard(enrWorkload.addedEn, enrWorkload.addedTi).needsRetry, false, `Digit parity on WORKLOAD enricher:\nEN: ${enrWorkload.addedEn}\nTI: ${enrWorkload.addedTi}`);
 
-  console.log('ALL 17 Native Eritrean Tigrigna Editorial Polish & 3-League Focus (PL,PD,SA) tests PASSED (18/18).');
+  // 19. Live 39-Item Audit Fixes: 4-League Scope, Max-1 Hidden-Signal Preview, Enricher Dedup/Threshold/Singular, Critic Hardening
+  // 19a. Pure Bundesliga / 2. Bundesliga blocked under default PL,PD,SA,CL; UCL & PL-linked stories allowed
+  assert.equal(isActiveLeagueStory('Bayern Munich host Werder Bremen in Bundesliga', 'Bayern prepare for Friday league action.'), false, 'Pure Bundesliga story must be dropped');
+  assert.equal(isActiveLeagueStory('Schalke win 2. Bundesliga clash', 'Hamburger SV trail in 2. Bundesliga table.'), false, '2. Bundesliga story must be dropped');
+  assert.equal(isActiveLeagueStory('Bayern Munich face Arsenal in Champions League', 'Huge UCL quarter-final clash.'), true, 'PL/UCL linked Bayern story must pass');
+  assert.equal(isActiveLeagueStory('Real Madrid prepare for Champions League night', 'UCL return at the Bernabeu.'), true);
+
+  // 19b. Max-1 hidden-signal PL preview cap per sync (routine previews suppressed)
+  const previewStandings = [
+    { position: 1, team: 'Arsenal', teamKey: 'arsenal', points: 39, playedGames: 16, goalDifference: 22 },
+    { position: 2, team: 'Liverpool', teamKey: 'liverpool', points: 36, playedGames: 16, goalDifference: 18 },
+    { position: 3, team: 'Chelsea', teamKey: 'chelsea', points: 33, playedGames: 16, goalDifference: 14 },
+    { position: 4, team: 'Aston Villa', teamKey: 'aston villa', points: 31, playedGames: 16, goalDifference: 10 },
+    { position: 10, team: 'Fulham', teamKey: 'fulham', points: 21, playedGames: 16, goalDifference: 0 },
+    { position: 11, team: 'Brentford', teamKey: 'brentford', points: 20, playedGames: 16, goalDifference: -1 },
+  ];
+  const prevCands = buildPlFixturePreviewCandidates({
+    upcomingPl: [
+      { home: 'Arsenal', away: 'Liverpool', utcDate: new Date(plNow.getTime() + 20 * 3600000).toISOString() },
+      { home: 'Chelsea', away: 'Aston Villa', utcDate: new Date(plNow.getTime() + 21 * 3600000).toISOString() },
+      { home: 'Fulham', away: 'Brentford', utcDate: new Date(plNow.getTime() + 2 * 3600000).toISOString() },
+    ],
+    standingsTotal: previewStandings,
+    now: plNow,
+  });
+  assert.equal(prevCands.length, 1, `Max-1 hidden-signal preview per sync expected, got ${prevCands.length}`);
+
+  // 19c. Player Enricher: yc >= 4 threshold, per-batch player dedup, singular/plural assists, 3-word passport names
+  assert.equal(shortDisplayPlayerName('Martin Zubimendi Ibanez', 'Zubimendi'), 'Martin Zubimendi');
+  assert.equal(shortDisplayPlayerName('Virgil van Dijk', 'Van Dijk'), 'Virgil van Dijk');
+  assert.equal(shortDisplayPlayerName('Gabriel dos Santos Magalhaes', 'Gabriel'), 'Gabriel');
+  assert.equal(formatAssistsTi(1), '1 ንሸቶ እትኸውን ኩዕሶ');
+  assert.equal(formatAssistsTi(2), '2 ንሸቶ ዝኾና ኮዓሳሱ');
+
+  const lowYcFacts = buildEligiblePlayerFacts({
+    id: 50, fullName: 'Martin Zubimendi Ibanez', displayName: 'Martin Zubimendi', webName: 'Zubimendi',
+    team: 'Arsenal', teamCode: 'ARS', pos: 'MID', goals: 3, assists: 1, xg: 2.5, minutes: 1200, starts: 14, yellowCards: 3,
+  });
+  assert.equal(lowYcFacts.some((f) => f.factType === 'DISCIPLINE'), false, '3 yellow cards must NOT trigger DISCIPLINE enrichment (requires yc >= 4)');
+  const singAstFact = lowYcFacts.find((f) => f.factType === 'OUTPUT_XG');
+  assert.ok(singAstFact && singAstFact.ti.includes('1 ንሸቶ እትኸውን ኩዕሶ') && singAstFact.ti.includes('ማርቲን ዙቢመንዲ') && !singAstFact.ti.includes('ኢባነዝ'), `Expected singular assist & clean 3-word name: ${singAstFact?.ti}`);
+
+  const dedupKeys = new Set();
+  const dedup1 = enrichRssArticleWithPlayerContext({
+    enTitle: 'Bukayo Saka leads Arsenal', enBody: 'Bukayo Saka trained with Arsenal.', tiBody: 'ቡካዮ ሳካ ምስ ኣርሰናል ልምምድ ኣካይዱ።',
+    players: mockRoster, enrichedPlayerKeys: dedupKeys, recentFactTypes: [], now: plNow,
+  });
+  const dedup2 = enrichRssArticleWithPlayerContext({
+    enTitle: 'Bukayo Saka speaks to fans', enBody: 'Bukayo Saka thanked Arsenal supporters.', tiBody: 'ቡካዮ ሳካ ንደገፍቲ ኣርሰናል ኣመስጊኑ።',
+    players: mockRoster, enrichedPlayerKeys: dedupKeys, recentFactTypes: [], now: plNow,
+  });
+  assert.equal(dedup1.enriched, true);
+  assert.equal(dedup2.enriched, false, 'Same player must NOT be enriched twice in the same batch/day');
+  assert.equal(dedup2.reason, 'player_already_enriched');
+
+  // 19d. Normalizer & Critic hardening: mixed Ge'ez+Latin, .com strip, video filler, stadium, transfer lead, federation president, unbalanced quote, unmentioned entity hallucination
+  assert.equal(checkMixedGeezLatinToken('ኣርሰናል ንቪየira ኣሰሊፋ።').mixed, true, 'Mixed Ge\'ez+Latin token ቪየira must trigger Critic');
+  assert.equal(checkMixedGeezLatinToken('ኣልፍሬዶፐዱላ.com ከም ዝሓበሮ').mixed, false, 'Clean .com domain stripped by Stage 1 should not trigger mixed-script retry');
+  assert.equal(
+    normalizeTigrignaCanonical('ቪድዮ ሓበሬታ ከም ዘርኣዮ፡ ኣልፍሬዶፐዱላ.com ከም ዝሓበሮ ቀዳማይ ሚኒስተር ፈደረሽን ኣብ ስታድየም “ዓቢ ዓወት እዩ።').text,
+    'ኣልፍሬዶ ፐዱላ ከም ዝሓበሮ ፕረዚደንት ፈደረሽን ኣብ ስታድዩም “ዓቢ ዓወት እዩ”።'
+  );
+  assert.equal(
+    normalizeTigrignaCanonical('ዜና ምስግጋር ፕሪምየር ሊግ ሕጂ እዋን፡ ኣርሰናል ሓድሽ ተጻዋታይ ትደሊ ኣላ።').text,
+    'ዜና ምስግጋር፡ ኣርሰናል ሓድሽ ተጻዋታይ ትደሊ ኣላ።'
+  );
+  assert.equal(
+    checkUnmentionedEntityHallucination('Liverpool teenager Rio Ngumoha impressed in training.', 'ሪያድ ማሕረዝ ኣብ ልምምድ ሊቨርፑል ብሉጽ ብቕዓት ኣርእዩ።').hallucinated,
+    true,
+    'Hallucinated Riyad Mahrez on Rio Ngumoha story must be caught'
+  );
+  assert.equal(
+    checkUnmentionedEntityHallucination('Bayern Munich and Arsenal are tracking the winger.', 'ማንቸስተር ሲቲ ንኣርሰናል ኣብ ምስግጋር ትወዳደር ኣላ።').hallucinated,
+    true,
+    'Hallucinated Manchester when source only mentions Bayern & Arsenal must be caught'
+  );
+  assert.equal(
+    verifyTigrignaHardRules('Liverpool teenager Rio Ngumoha impressed in training.', 'ሪያድ ማሕረዝ ኣብ ልምምድ ሊቨርፑል ብሉጽ ብቕዓት ኣርእዩ።').entityHallucinated,
+    true
+  );
+  assert.equal(
+    verifyTigrignaHardRules('Arsenal sign midfielder Vieira.', 'ኣርሰናል ንቪየ ኣሰሊፋ።', { rawTi: 'ኣርሰናል ንቪየira ኣሰሊፋ።' }).mixedGeezLatin,
+    true
+  );
+
+  console.log('ALL 17 Polishes + Live 39-Item Audit Fixes & 4-League Focus (PL,PD,SA,CL) tests PASSED (19/19).');
 }
 
 main().catch((err) => {

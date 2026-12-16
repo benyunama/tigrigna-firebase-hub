@@ -11,6 +11,7 @@ export const ESPN_LIVE_LEAGUES = Object.freeze([
   { comp: 'PL', slug: 'eng.1' },
   { comp: 'PD', slug: 'esp.1' },
   { comp: 'SA', slug: 'ita.1' },
+  { comp: 'CL', slug: 'uefa.champions' },
 ]);
 
 export const ESPN_PL_SCOREBOARD_URL =
