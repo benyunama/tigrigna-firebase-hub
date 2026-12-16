@@ -59,6 +59,14 @@ const {
   verifyTigrignaHardRules,
   normalizeTigrignaMatchScores,
   expandPlayerAgeParentheticals,
+  isMesatiEligibleMatch,
+  enforceMesatiGate,
+  normalizeMediaInterviewPhrasing,
+  repairInvertedObjectMatchup,
+  checkObjectDirectionInversion,
+  reorderQuestionFirstAnswerLast,
+  checkGenericOverviewBoilerplate,
+  checkRankRevenueHallucination,
   checkHallucinatedGarbleTokens,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
@@ -120,6 +128,8 @@ const {
 const {
   HOUSE_STYLE_TERMS_TI,
   trClubTi,
+  trOrdinalTi,
+  trRankPhraseTi,
   renderDeterministicTigrigna,
   transliterateNameToTi,
   formatBraceWinPhraseTi,
@@ -1778,7 +1788,7 @@ async function main() {
   const seraBoxTi = big5Built.find((s) => s.tag === 'MATCH·SERA').tiBody;
   assert.ok(seraBoxTi.includes('ላዝዮ') && !seraBoxTi.includes('ላጽዮ') && seraBoxTi.includes('ፈተነታት') && !seraBoxTi.includes('ፍተነታት'), 'Serie A card must use ላዝዮ and ፈተነታት');
   const ligaPrevTi = big5Built.find((s) => s.tag === 'MATCH·LIGA').tiBody;
-  assert.ok(ligaPrevTi.includes('ሪያል በቲስ') && !ligaPrevTi.includes('ሪል በቲስ') && ligaPrevTi.includes('ኣብ ዝካየድ እዚ ጸወታ'), 'La Liga preview must use ሪያል በቲስ and ኣብ ዝካየድ እዚ ጸወታ');
+  assert.ok(ligaPrevTi.includes('ሪያል በቲስ') && !ligaPrevTi.includes('ሪል በቲስ') && ligaPrevTi.includes('እዚ 20 ታሕሳስ 2026 ዝካየድ ጸወታ'), 'La Liga preview must use ሪያል በቲስ and እዚ <Date> ዝካየድ ጸወታ');
   for (const st of big5Built) {
     assert.equal(st.nlgMode, 'deterministic_template');
     assert.equal(/[A-Za-z]/.test(st.tiBody), false, `Zero Latin leak in ${st.tag}: ${st.tiBody}`);
@@ -2089,16 +2099,16 @@ async function main() {
   console.log('ALL LEON FOOTBALL v5, Entities, Two-Stage Critic, 6h Dedup & Inverted Pyramid unit checks PASSED (13/13).');
 
   // 14. Live Audit Cleanup, Normalizer & Critic Rules (Rules 1-7)
-  // 14.1 Age parenthetical expansion (`ኤርሊንግ ሃላንድ (26)` -> `ኤርሊንግ ሃላንድ ንወዲ 26 ዓመት` / `ወዲ 26 ዓመት`)
+  // 14.1 Age-before-name parenthetical & post-name normalization
   assert.equal(
     normalizeTigrignaCanonical('ኤርሊንግ ሃላንድ (26) ኣብ ፕሪምየር ሊግ ሸቶ ኣመዝጊቡ።').text,
-    'ኤርሊንግ ሃላንድ ንወዲ 26 ዓመት ኣብ ፕሪምየር ሊግ ሸቶ ኣመዝጊቡ።'
+    'ወዲ 26 ዓመት ኤርሊንግ ሃላንድ ኣብ ፕሪምየር ሊግ ሸቶ ኣመዝጊቡ።'
   );
   assert.equal(
     normalizeTigrignaCanonical('ኣርሰናል ንኤርሊንግ ሃላንድ (26) ትከታተሎ ኣላ።').text,
-    'ኣርሰናል ንኤርሊንግ ሃላንድ ወዲ 26 ዓመት ትከታተሎ ኣላ።'
+    'ኣርሰናል ንወዲ 26 ዓመት ኤርሊንግ ሃላንድ ትከታተሎ ኣላ።'
   );
-  assert.equal(expandPlayerAgeParentheticals('ተጻዋታይ ኣርሰናል ቡካዮ ሳካ (24) ተዓዊቱ።').text, 'ተጻዋታይ ኣርሰናል ቡካዮ ሳካ ወዲ 24 ዓመት ተዓዊቱ።');
+  assert.equal(expandPlayerAgeParentheticals('ተጻዋታይ ኣርሰናል ቡካዮ ሳካ (24) ተዓዊቱ።').text, 'ተጻዋታይ ኣርሰናል ወዲ 24 ዓመት ቡካዮ ሳካ ተዓዊቱ።');
 
   // 14.2 Past-tense `ኔራ` support preserved cleanly with zero dialect/critic false positives
   const neraLoanSent = 'ኣብዚ ወርሒ ብልቓሕ ከተጻውቶ መዲባ ኔራ።';
@@ -2217,6 +2227,155 @@ async function main() {
   assert.equal(royalRejected.droppedPriorSentences, 1);
 
   console.log('ALL Live Audit Cleanup, Normalizer & Critic Rules unit checks PASSED (14/14).');
+
+  // 15. Broadcast NLG, Canonical Normalizer & Quality-Gate Refinements (Rules 1-16)
+  // Rule 1: Points accumulation (`ኣኪባ ክትርከብ ከላ` -> `ክትእክብ ከላ`) & Rule 3: Second-place `ትስዕባ` / `ይስዕቦ`
+  assert.ok(tableRaceTi.includes('ክትእክብ ከላ') && !tableRaceTi.includes('ኣኪባ ክትርከብ ከላ'), `TABLE_RACE must use ክትእክብ ከላ: ${tableRaceTi}`);
+  assert.ok(tableRaceTi.includes('ካልኣይቲ ኮይና ትስዕባ ኣላ።'), `TABLE_RACE must append ትስዕባ for 2nd place: ${tableRaceTi}`);
+  assert.ok(projTitleTi.includes('ካልኣይቲ ኮይና ትስዕባ ኣላ።'), `TITLE_PROJECTION must append ትስዕባ for 2nd place: ${projTitleTi}`);
+  assert.ok(fplScorersTi.includes('ካልኣይ ኮይኑ ይስዕቦ ኣሎ።'), `SCORERS_RACE must append ይስዕቦ for 2nd place: ${fplScorersTi}`);
+  assert.equal(
+    normalizeTigrignaCanonical('ኣርሰናል 40 ነጥቢ ኣኪባ ክትርከብ ከላ፡ ቸልሲ ካልኣይቲ ኮይና ኣላ።').text,
+    'ኣርሰናል 40 ነጥቢ ክትእክብ ከላ፡ ቸልሲ ካልኣይቲ ኮይና ትስዕባ ኣላ።'
+  );
+
+  // Rule 2: Fixture date phrasing (`ብ<Date> ኣብ ዝካየድ እዚ ጸወታ` -> `እዚ <Date> ዝካየድ ጸወታ`)
+  assert.equal(
+    normalizeTigrignaCanonical('ብ19 ታሕሳስ 2026 ኣብ ዝካየድ እዚ ጸወታ፡ ኣርሰናል ምስ ቸልሲ ክትጋጠም እያ።').text,
+    'እዚ 19 ታሕሳስ 2026 ዝካየድ ጸወታ፡ ኣርሰናል ምስ ቸልሲ ክትጋጠም እያ።'
+  );
+
+  // Rule 4: Ordinal ranks above 10 (`> 10`) -> `ኣብ መበል <N> ደረጃ` (never `19ይ ደረጃ`)
+  assert.equal(trOrdinalTi(19), 'መበል 19 ደረጃ');
+  assert.equal(trRankPhraseTi(19, { withAb: true }), 'ኣብ መበል 19 ደረጃ');
+  assert.equal(trRankPhraseTi(4, { withAb: true }), 'ኣብ 4ይ ደረጃ');
+  assert.equal(
+    normalizeTigrignaCanonical('ዌስት ሃም ኣብ 19ይ ደረጃ ክትርከብ ከላ፡ ዎልቭስ 18ይቲ ደረጃ ኣላ።').text,
+    'ዌስት ሃም ኣብ መበል 19 ደረጃ ክትርከብ ከላ፡ ዎልቭስ ኣብ መበል 18 ደረጃ ኣላ።'
+  );
+  const xgRank19Ti = renderDeterministicTigrigna({
+    template: 'UNDERSTAT_XG_GAP',
+    vars: { team: 'West Ham', isOver: false, absGap: '5.4', points: 11, rank: 19, xPTS: '16.4', xRank: 14, goals: 12, xG: '17.2' },
+  }, 'xg_rank19');
+  assert.ok(xgRank19Ti.includes('ኣብ መበል 19 ደረጃ') && xgRank19Ti.includes('መበል 14 ደረጃ') && !xgRank19Ti.includes('19ይ') && !xgRank19Ti.includes('14ይ'));
+
+  // Rule 5: Feminine club verbs (`ሰምያ`), Rule 6: No country + league together
+  assert.equal(
+    normalizeTigrignaCanonical('ወግዓዊ፡ ማላጋ ሓድሽ ኣሰልጣኒ ስምዩ፡ ላ ሊጋ እስጳኛዊት ክለብ ማላጋ ሓድሽ ውዕል ፈሪማ።').text,
+    'ወግዓዊ፡ ማላጋ ሓድሽ ኣሰልጣኒ ሰምያ፡ እስጳኛዊት ክለብ ማላጋ ሓድሽ ውዕል ፈሪማ።'
+  );
+
+  // Rule 7: Media interview phrasing (`ምስ <media> ኣብ ዝገበሮ ቃለመሕትት`)
+  assert.equal(
+    normalizeMediaInterviewPhrasing('ሮበርቶ ማንቺኒ ንቴለቪዥን ራይ ስፖርት ተዛሪቡ።').text,
+    'ሮበርቶ ማንቺኒ ምስ ቴለቪዥን ራይ ስፖርት ኣብ ዝገበሮ ቃለመሕትት።'
+  );
+  assert.equal(
+    normalizeTigrignaCanonical('ሳካ ንስካይ ስፖርትስ ኣብ ዝሃቦ ቃል ዓወት ከም ዝደሊ ገሊጹ።').text,
+    'ሳካ ምስ ስካይ ስፖርትስ ኣብ ዝገበሮ ቃለመሕትት ዓወት ከም ዝደሊ ገሊጹ።'
+  );
+
+  // Rule 8: Object `ን-` direction check & duplicated-club repair
+  assert.equal(
+    repairInvertedObjectMatchup('ንሲቲ ዝደሃኸታ ብሬንትፎርድ ሲቲ').text,
+    'ንብሬንትፎርድ ዝደሃኸታ ሲቲ'
+  );
+  assert.equal(
+    checkObjectDirectionInversion('City crushed Brentford 4-0 in London.', 'ብሬንትፎርድ ንሲቲ ስዒራ 4ብ0።').inverted,
+    true
+  );
+  assert.equal(
+    checkObjectDirectionInversion('City crushed Brentford 4-0 in London.', 'ሲቲ ንብሬንትፎርድ 4ብ0 ስዒራ።').inverted,
+    false
+  );
+
+  // Rule 9: Summer phrasing (`ናይ ሓጋይ` -> `ኣብ ሓጋይ`)
+  assert.equal(
+    normalizeTigrignaCanonical('ባርሴሎና ኣብ ናይ ሓጋይ ዕዳጋ ምስግጋር ተጻዋታይ ክትዕድግ እያ፣ ናይ ሓጋይ መደብ ኣውጺኣ።').text,
+    'ባርሴሎና ኣብ ሓጋይ ዕዳጋ ምስግጋር ተጻዋታይ ክትዕድግ እያ፣ ኣብ ሓጋይ መደብ ኣውጺኣ።'
+  );
+
+  // Rule 10: Strict `መሳጢ` gate (allowed ONLY for rivalries, derbies, or Top-4 clashes)
+  assert.equal(isMesatiEligibleMatch({ home: 'Arsenal', away: 'Tottenham', homePos: 1, awayPos: 9 }), true, 'North London derby is eligible for መሳጢ');
+  assert.equal(isMesatiEligibleMatch({ home: 'Arsenal', away: 'Aston Villa', homePos: 1, awayPos: 4 }), true, 'Top-4 clash is eligible for መሳጢ');
+  assert.equal(isMesatiEligibleMatch({ home: 'Manchester City', away: 'Hull City', homePos: 2, awayPos: 17 }), false, 'Non-rival non-Top-4 match must NOT use መሳጢ');
+  assert.equal(
+    enforceMesatiGate('ማንቸስተር ሲቲን ሃል ሲቲን ኣብ መሳጢ ጸወታ ፕሪምየር ሊግ ክራኸባ እየን።', { sourceEn: 'Manchester City face Hull City.' }).text,
+    'ማንቸስተር ሲቲን ሃል ሲቲን ኣብ ጸወታ ፕሪምየር ሊግ ክራኸባ እየን።'
+  );
+  assert.equal(
+    enforceMesatiGate('ኣርሰናልን ቶተንሃምን ኣብ መሳጢ ጸወታ ፕሪምየር ሊግ ክራኸባ እየን።', { sourceEn: 'Arsenal face Tottenham in the derby.' }).text,
+    'ኣርሰናልን ቶተንሃምን ኣብ መሳጢ ጸወታ ፕሪምየር ሊግ ክራኸባ እየን።'
+  );
+  for (let i = 0; i < 12; i++) {
+    const nonRivalPrev = renderDeterministicTigrigna({
+      template: 'PL_BIG_PREVIEW',
+      vars: { comp: 'PL', home: 'Manchester City', away: 'Hull City', dateStr: '19 December 2026', homePos: 2, homePts: 36, awayPos: 17, awayPts: 14, homePlayed: 16, homeGd: '+18', formWins: 4, formPlayed: 5 },
+    }, `non_rival_seed_${i}`);
+    assert.equal(nonRivalPrev.includes('መሳጢ'), false, `Non-rival preview must never emit መሳጢ: ${nonRivalPrev}`);
+    assert.ok(nonRivalPrev.includes('እዚ 19 ታሕሳስ 2026 ዝካየድ ጸወታ') && nonRivalPrev.includes('ኣብ መበል 17 ደረጃ'));
+  }
+
+  // Rule 11: Age ALWAYS before player name (and idempotent on already-ordered anchor style)
+  assert.equal(normalizeTigrignaCanonical('ኤርሊንግ ሃላንድ ንወዲ 26 ዓመት').text, 'ንወዲ 26 ዓመት ኤርሊንግ ሃላንድ');
+  assert.equal(normalizeTigrignaCanonical('ንኣማኑኤል ዛቢሪ ወዲ 21 ዓመት').text, 'ንወዲ 21 ዓመት ኣማኑኤል ዛቢሪ');
+  assert.equal(normalizeTigrignaCanonical('ፋረስ ቻቢ ወዲ 24 ዓመት').text, 'ወዲ 24 ዓመት ፋረስ ቻቢ');
+  assert.equal(normalizeTigrignaCanonical('ፋረስ ቻቢ ንወዲ 24 ዓመት').text, 'ንወዲ 24 ዓመት ፋረስ ቻቢ');
+  const anchorAge = 'እዚ ወዲ 25 ዓመት ኣጥቃዓይ፡ ቅድሚ ናብ ማርሰይ ምምጽኡ ኣብ ሊዮን ተጻዊቱ።';
+  assert.equal(normalizeTigrignaCanonical(anchorAge).text, anchorAge);
+  assert.equal(
+    normalizeTigrignaCanonical('ኣርሰናል ንወዲ 26 ዓመት ኤርሊንግ ሃላንድ ትደልዮ ኣላ።').text,
+    'ኣርሰናል ንወዲ 26 ዓመት ኤርሊንግ ሃላንድ ትደልዮ ኣላ።',
+    'Already-ordered club + ንወዲ <age> ዓመት <player> must stay idempotent'
+  );
+
+  // Rule 12: Transfer news lead -> `ዜና ምስግጋር` & Rule 13: Wunderkid/Wonderkid -> `ተኣምራታዊ በዓል ተውህቦ`
+  assert.equal(
+    normalizeTigrignaCanonical('ዜና ምስግጋር ፕሪምየር ሊግ ኣብ ዝሓጸረ እዋን፡ ኣርሰናል ንሓደ wonderkid ትከታተሎ ኣላ።').text,
+    'ዜና ምስግጋር፡ ኣርሰናል ንሓደ ተኣምራታዊ በዓል ተውህቦ ትከታተሎ ኣላ።'
+  );
+  assert.equal(
+    normalizeTigrignaCanonical('ባርሴሎና ንዋንደርኪድ ላሚን ያማል ውዕል ኣናዊሓትሉ።').text,
+    'ባርሴሎና ንተኣምራታዊ በዓል ተውህቦ ላሚን ያማል ውዕል ኣናዊሓትሉ።'
+  );
+
+  // Rule 14: Question-first with answer at the end
+  assert.equal(
+    reorderQuestionFirstAnswerLast('ላሚን ያማል ኣብዚ ወቕቲ 15 ሸቶታት ኣመዝጊቡ። እቲ ብሉጽ ተጻዋታይ ባርሴሎና መን’ዩ?').text,
+    'እቲ ብሉጽ ተጻዋታይ ባርሴሎና መን’ዩ? ላሚን ያማል ኣብዚ ወቕቲ 15 ሸቶታት ኣመዝጊቡ።'
+  );
+
+  // Rule 15: Aggressive boilerplate purge (`ቪድዮ ስእሊ ከም ዘርኣዮ`, `ንተወሳኺ ሓበሬታ`) & generic overview blocker
+  assert.equal(
+    normalizeTigrignaCanonical('ቪድዮ ስእሊ ከም ዘርኣዮ፡ ኣውቶቡስ ጋንታ ባርሴሎና ቅድሚ ጸወታ መጥቃዕቲ ኣጋጢሙዋ። ንተወሳኺ ሓበሬታ።').text,
+    'ኣውቶቡስ ጋንታ ባርሴሎና ቅድሚ ጸወታ መጥቃዕቲ ኣጋጢሙዋ።'
+  );
+  assert.equal(
+    isEditorialClickbaitOrFluff(
+      'Lowdown on the 36 Champions League teams',
+      'Key players, top signings, official schedules, and complete overview details for all 36 clubs participating in the 2026/27 tournament.'
+    ).reason,
+    'generic_overview_boilerplate'
+  );
+  assert.equal(
+    checkGenericOverviewBoilerplate(
+      'ንኹለን ጋንታታት ሻምፕዮንስ ሊግ ዝገልጽ ትሕዝቶ ብዛዕባ ኣብ ወቕቲ 2026/27 ዝሳተፋ 36 ጋንታታት ዝርዝራዊ ሓበሬታ።',
+      'Lowdown on the 36 Champions League teams.'
+    ).generic,
+    true
+  );
+
+  // Rule 16: Reject nonsensical rank/revenue hallucinations
+  const garbledRevTi = 'ባርሴሎና ብመኽሰብ መሰረት ኣታዊታት ተለቪዥን ካልኣይቲ ንሪያል ማድሪድ ስዒባ ሳልሰይቲ ኮይና ኣላ።';
+  assert.equal(checkRankRevenueHallucination(garbledRevTi).hallucinated, true);
+  assert.equal(verifyTigrignaHardRules('Barcelona topped La Liga TV revenue ahead of Real Madrid.', garbledRevTi).rankRevenueHallucinated, true);
+
+  console.log('\n=== SAMPLE REFINED TIGRIGNA OUTPUTS (Rules 1-16) ===');
+  console.log('[TABLE·PL]  ', tableRaceTi);
+  console.log('[XG·PL >10] ', xgRank19Ti);
+  console.log('[MATCH·LIGA]', ligaPrevTi);
+  console.log('[AGE-FIRST] ', normalizeTigrignaCanonical('ንኣማኑኤል ዛቢሪ ወዲ 21 ዓመት ኣብ ናይ ሓጋይ ዕዳጋ ንቴለቪዥን ቢቢሲ ተዛሪቡ። ንተወሳኺ ሓበሬታ።').text);
+  console.log('ALL Broadcast NLG, Normalizer & Quality-Gate Refinements PASSED (16/16).');
 }
 
 main().catch((err) => {

@@ -20,14 +20,17 @@ const {
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   checkDialectPurity,
+  checkGenericOverviewBoilerplate,
+  checkRankRevenueHallucination,
 } = require('./entities-normalizer');
 
-const DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN = 5;
-const MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN = 15;
-const DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS = 24;
+const DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN = 50;
+const MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN = 100;
+const DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS = 48;
 const DEFAULT_DEAD_MAN_STALE_HOURS = 8;
 const DEFAULT_ALERT_COOLDOWN_HOURS = 4;
-const DEFAULT_TELEGRAM_POST_DELAY_MS = 1100;
+const DEFAULT_TELEGRAM_POST_DELAY_MS = 1200;
+const BURST_TELEGRAM_POST_DELAY_MS = 3100;
 const DEFAULT_TELEGRAM_TIMEOUT_MS = 12000;
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const LEON_FOOTBALL_WEB_URL = 'https://leonfootball.web.app';
@@ -78,10 +81,26 @@ function clampPositiveInt(raw, fallback, minVal, maxVal) {
   return Math.max(minVal, Math.min(maxVal, Math.round(n)));
 }
 
+function parseMaxPostsPerRun(raw) {
+  const cleaned = stripSurroundingQuotes(raw).toLowerCase();
+  if (!cleaned) return DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN;
+  if (cleaned === 'all' || cleaned === '0' || cleaned === 'unlimited') return MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN;
+  return clampPositiveInt(cleaned, DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN, 1, MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN);
+}
+
+function parseNonNegativeInt(raw, fallback, maxVal) {
+  const cleaned = stripSurroundingQuotes(raw);
+  if (!cleaned) return fallback;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.max(0, Math.min(maxVal, Math.round(n)));
+}
+
 function resolveTelegramConfig(env = process.env) {
   const botToken = stripSurroundingQuotes(env.TELEGRAM_BOT_TOKEN || '');
   const channelId = normalizeTelegramChatId(env.TELEGRAM_CHANNEL_ID || '');
   const adminChatId = normalizeTelegramChatId(env.TELEGRAM_ADMIN_CHAT_ID || '');
+  const explicitDelay = stripSurroundingQuotes(env.TELEGRAM_POST_DELAY_MS || '') !== '';
 
   return {
     botToken,
@@ -92,12 +111,7 @@ function resolveTelegramConfig(env = process.env) {
     adminChatConfigured: Boolean(adminChatId),
     channelIdLabel: describeChatIdForLog(channelId),
     adminChatLabel: describeChatIdForLog(adminChatId),
-    maxPostsPerRun: clampPositiveInt(
-      env.MAX_TELEGRAM_POSTS_PER_RUN,
-      DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
-      1,
-      MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN
-    ),
+    maxPostsPerRun: parseMaxPostsPerRun(env.MAX_TELEGRAM_POSTS_PER_RUN),
     maxArticleAgeHours: clampPositiveInt(
       env.TELEGRAM_MAX_ARTICLE_AGE_HOURS,
       DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS,
@@ -116,7 +130,8 @@ function resolveTelegramConfig(env = process.env) {
       1,
       48
     ),
-    postDelayMs: clampPositiveInt(env.TELEGRAM_POST_DELAY_MS, DEFAULT_TELEGRAM_POST_DELAY_MS, 0, 10000),
+    postDelayMs: parseNonNegativeInt(env.TELEGRAM_POST_DELAY_MS, DEFAULT_TELEGRAM_POST_DELAY_MS, 10000),
+    explicitPostDelay: explicitDelay,
     timeoutMs: clampPositiveInt(env.TELEGRAM_TIMEOUT_MS, DEFAULT_TELEGRAM_TIMEOUT_MS, 2000, 30000),
   };
 }
@@ -254,6 +269,16 @@ function evaluateTelegramCandidate(article, { now = new Date(), maxArticleAgeHou
     };
   }
 
+  const rankRevCheck = checkRankRevenueHallucination(tiBody);
+  if (rankRevCheck.hallucinated) {
+    return { pass: false, reason: 'critic_rank_revenue_hallucination', detail: rankRevCheck.matched.slice(0, 32) };
+  }
+
+  const genOvCheck = checkGenericOverviewBoilerplate(tiBody, enBody);
+  if (genOvCheck.generic) {
+    return { pass: false, reason: 'critic_generic_overview' };
+  }
+
   return { pass: true };
 }
 
@@ -344,7 +369,7 @@ async function sendTelegramMessage({
     disable_web_page_preview: disableWebPagePreview,
   });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -372,7 +397,7 @@ async function sendTelegramMessage({
       }
 
       const retryAfter = Number(payload?.parameters?.retry_after || 0);
-      if (attempt === 0 && resp.status === 429 && retryAfter > 0 && retryAfter <= 15) {
+      if (attempt < 2 && resp.status === 429 && retryAfter > 0 && retryAfter <= 65) {
         await sleepImpl((retryAfter + 1) * 1000);
         continue;
       }
@@ -489,7 +514,7 @@ async function publishArticlesToTelegram({
   baseSummary.enabled = true;
 
   // Load recent Firestore articles and merge any newly processed articles by id
-  const recentDocs = await fetchRecentFirestoreArticles(db, { limit: 60, logger });
+  const recentDocs = await fetchRecentFirestoreArticles(db, { limit: 100, logger });
   const mergedById = new Map();
   for (const doc of recentDocs) {
     if (doc && doc.id) mergedById.set(doc.id, doc);
@@ -525,10 +550,16 @@ async function publishArticlesToTelegram({
 
   const colRef = db ? db.collection('apps').doc('sports').collection('articles') : null;
 
+  // Adaptive flood-safe pacing: when sending > 12 posts in a batch, pace >= 3.1s (~19 msgs/min < Telegram 20/min channel limit)
+  const effectiveDelayMs =
+    !cfg.explicitPostDelay && selection.selected.length > 12
+      ? Math.max(cfg.postDelayMs, BURST_TELEGRAM_POST_DELAY_MS)
+      : cfg.postDelayMs;
+
   for (let i = 0; i < selection.selected.length; i++) {
     const art = selection.selected[i];
-    if (i > 0 && cfg.postDelayMs > 0) {
-      await sleepImpl(cfg.postDelayMs);
+    if (i > 0 && effectiveDelayMs > 0) {
+      await sleepImpl(effectiveDelayMs);
     }
 
     // Re-check Firestore immediately before sending to prevent double-posts if fast-wire & rss-sync overlap

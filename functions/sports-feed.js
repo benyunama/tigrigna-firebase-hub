@@ -55,6 +55,15 @@ const {
   TIGRAYAN_ENT_PREFIX_RE,
   HALLUCINATED_GARBLE_TOKENS,
   ROYAL_CROSSWIRE_TOKENS,
+  GENERIC_OVERVIEW_EN_RE,
+  isMesatiEligibleMatch,
+  enforceMesatiGate,
+  normalizeMediaInterviewPhrasing,
+  repairInvertedObjectMatchup,
+  checkObjectDirectionInversion,
+  reorderQuestionFirstAnswerLast,
+  checkGenericOverviewBoilerplate,
+  checkRankRevenueHallucination,
   normalizeTigrignaMatchScores,
   expandPlayerAgeParentheticals,
   checkHallucinatedGarbleTokens,
@@ -193,7 +202,7 @@ const MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT =
   "You are a formal Eritrean Tigrigna football journalist. Translate the provided football match or standings sentence accurately into natural Eritrean Tigrigna. Preserve every team name, competition name, position, points total, score, minute, and date exactly. NEVER invent stadium names, venues, scorers, managers, or any facts not explicitly present in the English input. Output strictly natural Eritrean Tigrigna only: NEVER append English explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 const NEWS_TRANSLATOR_SYSTEM_PROMPT =
-  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
+  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Clubs are grammatically feminine (use feminine verbs like ሰምያ, ተዓዊታ, ስዒራ). Always place player age before the player's name (e.g., ወዲ 26 ዓመት ኤርሊንግ ሃላንድ), translate wonderkid/wunderkid as ተኣምራታዊ በዓል ተውህቦ, use ኣብ ሓጋይ for summer, use ምስ <media> ኣብ ዝገበሮ ቃለመሕትት for media interviews, and never combine a country nationality with a league name together. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 // Exclude American Football (NFL), video channels, and podcasts when importing arbitrary OPML files
 const NON_SOCCER_OPML_RE =
@@ -639,6 +648,13 @@ function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
   if (PROMO_OR_MAGAZINE_RE.test(combined)) return { reject: true, reason: 'promo_or_magazine' };
   if (TABLOID_TEASER_RE.test(combined)) return { reject: true, reason: 'tabloid_teaser' };
   if (NON_NEWS_TITLE_RE.test(title)) return { reject: true, reason: 'non_news_format' };
+
+  if (GENERIC_OVERVIEW_EN_RE.test(combined)) {
+    const sig = extractEntitySignature(combined);
+    if (sig.clubs.length === 0 && sig.persons.length === 0) {
+      return { reject: true, reason: 'generic_overview_boilerplate' };
+    }
+  }
 
   const titleWithoutPublisher = title.replace(PUBLISHER_PIPE_RE, '').trim();
   if (COLUMNIST_BYLINE_PIPE_RE.test(titleWithoutPublisher)) {
@@ -2850,6 +2866,21 @@ function verifyTigrignaHardRules(
     reasons.push(`conflicting_ages(${ageConflict.ages.join(',')})`);
     severity += 6;
   }
+  const objInv = checkObjectDirectionInversion(srcText, tiCandidate);
+  if (objInv.inverted) {
+    reasons.push(`object_direction_inverted(${objInv.detail})`);
+    severity += 8;
+  }
+  const rankRev = checkRankRevenueHallucination(tiCandidate);
+  if (rankRev.hallucinated) {
+    reasons.push(`rank_revenue_hallucination(${rankRev.matched.slice(0, 32)})`);
+    severity += 9;
+  }
+  const genOv = checkGenericOverviewBoilerplate(tiCandidate, srcText);
+  if (genOv.generic) {
+    reasons.push('generic_overview_boilerplate');
+    severity += 9;
+  }
   const dp = checkDialectPurity(tiCandidate);
   if (dp.amharicHits.length > 0) {
     reasons.push(`amharic_marker(${dp.amharicHits.slice(0, 3).join(',')})`);
@@ -2881,6 +2912,9 @@ function verifyTigrignaHardRules(
     royalCrosswired: royalHits.length > 0,
     garbleLeaked: garbleHits.length > 0,
     conflictingAges: ageConflict.conflicting ? ageConflict.ages : [],
+    objectInverted: objInv.inverted,
+    rankRevenueHallucinated: rankRev.hallucinated,
+    genericOverviewBoilerplate: genOv.generic,
     matchHallucinated: (isMatch || isStrictFormula) && reasons.some((r) => r.startsWith('match_hallucination')),
     digitMismatchCount: sc.mismatchCount,
   };
@@ -3102,8 +3136,16 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
         v1 = v2;
       }
 
-      // Drop individual sentence ONLY if severe corruption persists (CPT prior, royal cross-wire, repetition loop, or match hallucination)
-      if (v1.cptLeaked || v1.royalCrosswired || v1.looped || v1.matchHallucinated) {
+      // Drop individual sentence ONLY if severe corruption persists (CPT prior, royal cross-wire, repetition loop, rank/revenue hallucination, generic overview, inverted matchup, or match hallucination)
+      if (
+        v1.cptLeaked ||
+        v1.royalCrosswired ||
+        v1.looped ||
+        v1.matchHallucinated ||
+        v1.rankRevenueHallucinated ||
+        v1.genericOverviewBoilerplate ||
+        v1.objectInverted
+      ) {
         droppedPriorSentences++;
         continue;
       }
@@ -3160,15 +3202,20 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     }
   }
 
-  // Final Stage-1 assembly pass: punctuation polish (`።` after finite-verb leads) + >60% headline-vs-body overlap trim
+  // Final Stage-1 assembly pass: punctuation polish (`።` after finite-verb leads) + >60% headline-vs-body overlap trim + strict `መሳጢ` gate
   const assembled = autoRepairTigrignaOutput({ lead: cleanTiLead, body: tiLinesText });
   assembled.repairs.forEach((r) => criticRepairsSet.add(r));
-  const briefAgeCheck = checkConflictingAgesInBrief(assembled.text);
+  const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
+  const mesatiRes = enforceMesatiGate(assembled.text, { sourceEn: enBody });
+  if (mesatiRes.stripped) {
+    criticRepairsSet.add('mesati_gated');
+  }
+  const finalTiBody = mesatiRes.text;
+  const briefAgeCheck = checkConflictingAgesInBrief(finalTiBody);
   if (briefAgeCheck.conflicting) {
     criticRepairsSet.add(`conflicting_ages_flagged:${briefAgeCheck.ages.join(',')}`);
   }
-  const tiBody = assembled.text;
-  const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
+  const tiBody = finalTiBody;
 
   return {
     tiBody,
@@ -3696,6 +3743,14 @@ module.exports = {
   verifyTigrignaHardRules,
   normalizeTigrignaMatchScores,
   expandPlayerAgeParentheticals,
+  isMesatiEligibleMatch,
+  enforceMesatiGate,
+  normalizeMediaInterviewPhrasing,
+  repairInvertedObjectMatchup,
+  checkObjectDirectionInversion,
+  reorderQuestionFirstAnswerLast,
+  checkGenericOverviewBoilerplate,
+  checkRankRevenueHallucination,
   checkHallucinatedGarbleTokens,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,

@@ -17,6 +17,7 @@ const {
   COMPETITIONS_TI,
   PLAYERS_TI,
   TERMS_TI,
+  isMesatiEligibleMatch,
   normalizeTigrignaCanonical,
 } = require('./entities-normalizer');
 
@@ -215,7 +216,22 @@ function trDateTi(humanDateEn) {
 function trOrdinalTi(n, feminine = false) {
   const v = Number(n);
   if (!Number.isFinite(v) || v <= 0) return String(n);
+  if (v > 10) return `መበል ${v} ደረጃ`;
   return feminine ? `${v}ይቲ` : `${v}ይ`;
+}
+
+function trRankPhraseTi(n, { withAb = false } = {}) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return String(n);
+  const core = v > 10 ? `መበል ${v} ደረጃ` : `${v}ይ ደረጃ`;
+  return withAb ? `ኣብ ${core}` : core;
+}
+
+function trPreviewPosTi(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return String(n);
+  if (v > 10) return `ኣብ መበል ${v} ደረጃ`;
+  return `${v}ይቲ`;
 }
 
 function pickVariant(seedStr, variants) {
@@ -403,7 +419,7 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       const s1 =
         v.gap === 0
           ? `ተጻዋታይ ${t2} ${n2} ብ${v.goals2} ሸቶታት ማዕረ ቀዳማይ ደረጃ ሒዙ ኣሎ።`
-          : `ተጻዋታይ ${t2} ${n2} ብ${v.gap} ሸቶ ድሒሩ ብ${v.goals2} ሸቶታት ካልኣይ ኮይኑ ኣሎ።`;
+          : `ተጻዋታይ ${t2} ${n2} ብ${v.gap} ሸቶ ድሒሩ ብ${v.goals2} ሸቶታት ካልኣይ ኮይኑ ይስዕቦ ኣሎ።`;
       let s2 = '';
       if (v.assistName) {
         s2 = `ተጻዋታይ ${trClubTi(v.assistTeam)} ${transliterateNameToTi(v.assistName)} ድማ ብ${v.assists1} ሓገዝ ሸቶ ቀዳማይ ኮይኑ ኣሎ።`;
@@ -428,7 +444,7 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
             `${t} ካብቲ ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ ፕሪምየር ሊግ ብ${v.absGap} ነጥቢ ትሒታ ትርከብ።`,
             `ኣብ ፕሪምየር ሊግ ${t} ካብቲ ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ ብ${v.absGap} ነጥቢ ትሒታ ትርከብ።`,
           ]);
-      const s1 = `እዛ ጋንታ ብ${v.points} ነጥቢ ኣብ ${trOrdinalTi(v.rank)} ደረጃ ክትርከብ ከላ፡ ብመሰረት ዝፈጠረቶ ዕድላት ግን ብ${v.xPTS} ነጥቢ ${trOrdinalTi(v.xRank)} ደረጃ ክትሕዝ ነይርዋ።`;
+      const s1 = `እዛ ጋንታ ብ${v.points} ነጥቢ ${trRankPhraseTi(v.rank, { withAb: true })} ክትርከብ ከላ፡ ብመሰረት ዝፈጠረቶ ዕድላት ግን ብ${v.xPTS} ነጥቢ ${trRankPhraseTi(v.xRank)} ክትሕዝ ነይርዋ።`;
       const underGoals = Number(v.goals) < Number(v.xG);
       const s2 = underGoals
         ? `ኣብ መስመር መጥቃዕቲ ድማ ካብቲ ከተመዝግቦ ዝግብኣ ${v.xG} ሸቶታት ${v.goals} ሸቶታት ጥራይ ኣመዝጊባ ኣላ።`
@@ -449,8 +465,8 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       // Inverted Pyramid: S1 gives exact played/points/gap without repeating the lead verb
       const s1 =
         v.gap === 0
-          ? `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ኣኪባ ክትርከብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ኣላ።`
-          : `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ኣኪባ ክትርከብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ኣላ።`;
+          ? `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`
+          : `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ትስዕባ ኣላ።`;
       const s2 = v.hasHome
         ? v.homeL === 0 && v.homeW >= 3
           ? `${t1} ኣብ ሜዳኣ ናይ ዘይተሳዓርነት ጉዕዞ ብምዕቃብ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`
@@ -480,7 +496,7 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
         `ኣብ ግምት ሻምፕዮንነት ፕሪምየር ሊግ ${t1} ${v.titlePct1}% ዕድል ሒዛ ኣላ።`,
       ]);
       // Inverted Pyramid: S1 advances directly to Top-4 % + challenger (no repeating titlePct1)
-      const s1 = `ኣብ ላዕለዎት 4 ናይ ምውዳእ ${v.top4Pct1}% ዕድል ክህልዋ ከሎ፡ ${t2} ብ${v.titlePct2}% ዕድል ዋንጫን ${v.meanPts2} ዝተገመተ ነጥብን ካልኣይቲ ኮይና ኣላ።`;
+      const s1 = `ኣብ ላዕለዎት 4 ናይ ምውዳእ ${v.top4Pct1}% ዕድል ክህልዋ ከሎ፡ ${t2} ብ${v.titlePct2}% ዕድል ዋንጫን ${v.meanPts2} ዝተገመተ ነጥብን ካልኣይቲ ኮይና ትስዕባ ኣላ።`;
       const s2 = `${rt} ብ${v.relPct}% ኣብ ዝለዓለ ሓደጋ ምውራድ ትርከብ።`;
       rendered = `${lead} ${s1} ${s2}`;
       break;
@@ -492,14 +508,33 @@ function renderDeterministicTigrigna(nlg, seedKey = '') {
       const h = trClubTi(v.home);
       const a = trClubTi(v.away);
       const comp = trCompTi(v.comp);
-      const dtLead = v.dateStr ? `ብ${trDateTi(v.dateStr)} ኣብ ዝካየድ እዚ ጸወታ፡ ` : 'ኣብዚ መጋጠምያ፡ ';
-      const lead = pickVariant(seed, [
+      const dtLead = v.dateStr ? `እዚ ${trDateTi(v.dateStr)} ዝካየድ ጸወታ፡ ` : 'ኣብዚ መጋጠምያ፡ ';
+      const mesatiAllowed = isMesatiEligibleMatch({
+        home: v.home,
+        away: v.away,
+        homePos: v.homePos,
+        awayPos: v.awayPos,
+      });
+      const leadVariants = [
         `${h} ኣብ ${comp} ምስ ${a} ክትጋጠም እያ።`,
-        `ኣብ ዓቢ ጸወታ ${comp} ${h} ን${a} ክትቅበል እያ።`,
-        `${h}ን ${a}ን ኣብ መሳጢ ጸወታ ${comp} ክራኸባ እየን።`,
-      ]);
+        `ኣብ ጸወታ ${comp} ${h} ን${a} ክትቅበል እያ።`,
+        mesatiAllowed
+          ? `${h}ን ${a}ን ኣብ መሳጢ ጸወታ ${comp} ክራኸባ እየን።`
+          : `${h}ን ${a}ን ኣብ ጸወታ ${comp} ክራኸባ እየን።`,
+      ];
+      const lead = pickVariant(seed, leadVariants);
       // Inverted Pyramid: S1 advances immediately to kickoff date + table positions & points
-      const s1 = `${dtLead}${h} ብ${v.homePts} ነጥቢ ${trOrdinalTi(v.homePos, true)} ክትከውን ከላ ${a} ብ${v.awayPts} ነጥቢ ${trOrdinalTi(v.awayPos, true)} ኮይና ኣላ።`;
+      const homeRankClause =
+        Number(v.homePos) > 10
+          ? `${trPreviewPosTi(v.homePos)} ክትርከብ ከላ`
+          : `${trPreviewPosTi(v.homePos)} ክትከውን ከላ`;
+      const awayRankClause =
+        Number(v.awayPos) > 10
+          ? `${trPreviewPosTi(v.awayPos)} ትርከብ ኣላ።`
+          : Number(v.awayPos) === 2 && Number(v.homePos) === 1
+            ? `2ይቲ ኮይና ትስዕባ ኣላ።`
+            : `${trPreviewPosTi(v.awayPos)} ኮይና ኣላ።`;
+      const s1 = `${dtLead}${h} ብ${v.homePts} ነጥቢ ${homeRankClause} ${a} ብ${v.awayPts} ነጥቢ ${awayRankClause}`;
       let s2 = '';
       if (v.formWins !== null && v.formPlayed >= 2) {
         s2 = `${h} ካብ ዝሓለፉ ${v.formPlayed} ጸወታታት ${comp} ${v.formWins} ዓወት ኣመዝጊባ።`;
@@ -557,6 +592,7 @@ module.exports = {
   trCompTi,
   trDateTi,
   trOrdinalTi,
+  trRankPhraseTi,
   transliterateNameToTi,
   formatBraceWinPhraseTi,
   renderDeterministicTigrigna,

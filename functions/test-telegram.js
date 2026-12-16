@@ -83,11 +83,15 @@ async function runTests() {
   const noopLogger = { info() {}, warn() {}, error() {} };
   const noSleep = async () => {};
 
-  // 1. Env parsing & chat ID normalization
+  // 1. Env parsing & chat ID normalization + high default cap (50 / all)
   assert.equal(normalizeTelegramChatId('  "-1001234567890"  '), '-1001234567890');
   assert.equal(normalizeTelegramChatId(" '@leonfootball' "), '@leonfootball');
   assert.equal(normalizeTelegramChatId('https://t.me/LeonFootball_TI/'), '@LeonFootball_TI');
   assert.equal(normalizeTelegramChatId('t.me/leon_wire'), '@leon_wire');
+
+  const defaultCfg = resolveTelegramConfig({});
+  assert.equal(defaultCfg.maxPostsPerRun, 50);
+  assert.equal(resolveTelegramConfig({ MAX_TELEGRAM_POSTS_PER_RUN: 'all' }).maxPostsPerRun, 100);
 
   const cfg = resolveTelegramConfig({
     TELEGRAM_BOT_TOKEN: ' "123456:ABC-DEF" ',
@@ -100,14 +104,14 @@ async function runTests() {
   assert.equal(cfg.adminChatId, '987654321');
   assert.equal(cfg.maxPostsPerRun, 4);
   assert.equal(cfg.channelIdLabel, 'numeric(-100...655)');
-  console.log('PASS [1/6] Env trimming, numeric -100 IDs, and @handle/t.me normalization');
+  console.log('PASS [1/6] Env trimming, numeric -100 IDs, all-posts default cap (50), and @handle/t.me normalization');
 
   // 2. Critic & freshness gating + 2:1 NEWS:MATCH selection + chronological post order
   const validTi = 'ኣርሰናል ንማንቸስተር ሲቲ 2ብ1 ስዒራ ንሰሌዳ ፕሪምየር ሊግ ትመርሕ ኣላ። ቡካዮ ሳካ ኣብ ካልኣይ እብረ ሸቶ ኣመዝጊቡ ኣሎ።';
   const candidates = [
     { id: 'already', type: 'NEWS', tag: 'BBC', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(5), telegramPostedAt: recentIso(2) },
     { id: 'pending', type: 'NEWS', tag: 'BBC', translationStatus: 'pending', tiBody: '', publishedAt: recentIso(5) },
-    { id: 'stale', type: 'NEWS', tag: 'BBC', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(30 * 60) },
+    { id: 'stale', type: 'NEWS', tag: 'BBC', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(60 * 60) },
     {
       id: 'bad_ages',
       type: 'NEWS',
@@ -133,13 +137,30 @@ async function runTests() {
       tiBody: 'ቸልሲ ንወንደራዊ ተጻዋታይ ኣብ ዝመጽእ ወርሒ ክትፍርም ትዳሎ ኣላ።',
       publishedAt: recentIso(15),
     },
+    {
+      id: 'bad_rank_rev',
+      type: 'NEWS',
+      tag: 'ASEN',
+      translationStatus: 'done',
+      tiBody: 'ባርሴሎና ብመኽሰብ መሰረት ኣታዊታት ተለቪዥን ካልኣይቲ ንሪያል ማድሪድ ስዒባ ሳልሰይቲ ኮይና ኣላ።',
+      publishedAt: recentIso(16),
+    },
+    {
+      id: 'bad_generic',
+      type: 'NEWS',
+      tag: 'UEFA',
+      translationStatus: 'done',
+      enBody: 'Lowdown on the 36 Champions League teams: key stats and schedule.',
+      tiBody: 'ንኹለን ጋንታታት ሻምፕዮንስ ሊግ ዝገልጽ ትሕዝቶ ብዛዕባ ኣብ ወቕቲ 2026/27 ዝሳተፋ 36 ጋንታታት ዝርዝራዊ ሓበሬታ።',
+      publishedAt: recentIso(17),
+    },
     { id: 'news_1', type: 'NEWS', tag: 'BBC', src: 'BBC Sport', url: 'https://bbc.co.uk/sport/1', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(30) },
     { id: 'news_2', type: 'NEWS', tag: 'ESPN', src: 'ESPN', url: 'https://espn.com/2', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(20) },
     { id: 'news_3', type: 'NEWS', tag: 'GDN', src: 'Guardian', url: 'https://theguardian.com/3', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(10) },
     { id: 'match_1', type: 'MATCH', tag: 'MATCH·PL', src: 'Premier League', url: '', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(15) },
   ];
 
-  const sel = selectTelegramCandidates(candidates, { now, maxPostsPerRun: 3, maxArticleAgeHours: 24 });
+  const sel = selectTelegramCandidates(candidates, { now, maxPostsPerRun: 3, maxArticleAgeHours: 48 });
   assert.equal(sel.evaluated, candidates.length);
   assert.equal(sel.passed, 4);
   assert.equal(sel.selected.length, 3);
@@ -149,7 +170,12 @@ async function runTests() {
   assert.equal(sel.skippedByReason.critic_conflicting_ages, 1);
   assert.equal(sel.skippedByReason.critic_royal_crosswire, 1);
   assert.equal(sel.skippedByReason.critic_garble, 1);
+  assert.equal(sel.skippedByReason.critic_rank_revenue_hallucination, 1);
+  assert.equal(sel.skippedByReason.critic_generic_overview, 1);
   assert.equal(sel.skippedByReason.over_run_cap, 1);
+  // Default cap (50) delivers ALL 4 passing posts
+  const selAll = selectTelegramCandidates(candidates, { now });
+  assert.equal(selAll.selected.length, 4);
   // Top 3 picked: news_3 (10m), news_2 (20m), match_1 (15m) -> sorted chronologically oldest first: news_2, match_1, news_3
   assert.deepEqual(
     sel.selected.map((x) => x.id),
