@@ -222,15 +222,40 @@ const NON_SOCCER_OPML_RE =
 const FOOTBALL_TOPIC_RE =
   /\b(?:football|soccer|premier league|champions league|europa league|la liga|serie a|bundesliga|ligue 1|fifa|uefa|afcon|caf|world cup|fa cup|carabao cup|efl|striker|midfielder|defender|goalkeeper|penalty|arsenal|bayern|liverpool|chelsea|real madrid|barcelona|manchester|tottenham|juventus|inter|milan|psg|dortmund|napoli|atletico|senegal|morocco|egypt|nigeria|ghana|cameroon|goal|goals|matchday|manager|coach|transfer|derby|cup of nations|pitch|red card|var)\b/i;
 
-// Premier League-first RSS filter regex (clubs, competition terms, managers; keeps PL transfer news on EU feeds too)
+// Active-league RSS topic filters (Premier League, La Liga, Serie A; plus optional CL/BL1/FL1)
 const PREMIER_LEAGUE_TOPIC_RE =
   /\b(?:premier\s+league|epl|english\s+top[- ]flight|fa\s+cup|carabao\s+cup|efl\s+cup|community\s+shield|arsenal|gunners|aston\s+villa|bournemouth|brentford|brighton|burnley|chelsea|crystal\s+palace|everton|toffees|fulham|hull\s+city|ipswich|leeds\s+united|leicester|liverpool|manchester\s+city|man\s+city|manchester\s+united|man\s+united|man\s+utd|newcastle|nottingham\s+forest|nottm\s+forest|southampton|sunderland|tottenham|spurs|west\s+ham|wolves|wolverhampton|guardiola|arteta|arne\s+slot|amorim|maresca|unai\s+emery|eddie\s+howe|glasner|iraola|marco\s+silva|david\s+moyes|hurzeler|postecoglou|thomas\s+frank|nuno\s+espirito|de\s+zerbi|rosenior)\b/i;
+
+const LA_LIGA_TOPIC_RE =
+  /\b(?:la\s+liga|laliga|copa\s+del\s+rey|supercopa|spanish\s+top[- ]flight|real\s+madrid|barcelona|barca|barça|atletico\s+madrid|atlético\s+madrid|atleti|athletic\s+bilbao|athletic\s+club|real\s+sociedad|real\s+betis|villarreal|sevilla|valencia|girona|celta\s+vigo|osasuna|mallorca|espanyol|getafe|rayo\s+vallecano|las\s+palmas|alaves|alavés|leganes|leganés|valladolid|ancelotti|hansi\s+flick|simeone|xabi\s+alonso|pellegrini|ernesto\s+valverde|lamine\s+yamal|vinicius|vinícius|mbappe|mbappé|bellingham|lewandowski|pedri|griezmann|raphinha|rodrygo|valverde|courtois|ter\s+stegen)\b/i;
+
+const SERIE_A_TOPIC_RE =
+  /\b(?:serie\s+a|scudetto|coppa\s+italia|italian\s+top[- ]flight|inter\s+milan|internazionale|ac\s+milan|juventus|juve|napoli|as\s+roma|roma|lazio|atalanta|fiorentina|bologna|torino|udinese|genoa|cagliari|empoli|parma|como|verona|hellas\s+verona|lecce|monza|venezia|simone\s+inzaghi|antonio\s+conte|thiago\s+motta|gasperini|claudio\s+ranieri|lautaro\s+martinez|lautaro|osimhen|kvaratskhelia|rafael\s+leao|leão|pulisic|lukaku|dybala|vlahovic|vlahović|barella|bastoni|calhanoglu|thuram|lookman|retegui|mctominay)\b/i;
+
+const OTHER_LEAGUE_TOPIC_RE = Object.freeze({
+  CL: /\b(?:champions\s+league|ucl|uefa)\b/i,
+  BL1: /\b(?:bundesliga|bayern|dortmund|leverkusen|leipzig|frankfurt|stuttgart|wolfsburg)\b/i,
+  FL1: /\b(?:ligue\s+1|psg|paris\s+saint[- ]germain|marseille|lyon|monaco|lille|nice|lens)\b/i,
+});
 
 function isPremierLeagueStory(title, snippet, { fplPlayers = [] } = {}) {
   const hay = `${title || ''} ${snippet || ''}`;
   if (PREMIER_LEAGUE_TOPIC_RE.test(hay)) return true;
   if (Array.isArray(fplPlayers) && fplPlayers.length > 0) {
     if (matchPremierLeaguePlayer(title, snippet, fplPlayers)) return true;
+  }
+  return false;
+}
+
+function isActiveLeagueStory(title, snippet, { activeLeagues = DEFAULT_ACTIVE_LEAGUES, fplPlayers = [] } = {}) {
+  const activeCfg = resolveActiveLeagues(activeLeagues);
+  if (activeCfg.codes.length >= 6) return true;
+  const hay = `${title || ''} ${snippet || ''}`;
+  if (activeCfg.set.has('PL') && isPremierLeagueStory(title, snippet, { fplPlayers })) return true;
+  if (activeCfg.set.has('PD') && LA_LIGA_TOPIC_RE.test(hay)) return true;
+  if (activeCfg.set.has('SA') && SERIE_A_TOPIC_RE.test(hay)) return true;
+  for (const code of ['CL', 'BL1', 'FL1']) {
+    if (activeCfg.set.has(code) && OTHER_LEAGUE_TOPIC_RE[code].test(hay)) return true;
   }
   return false;
 }
@@ -2212,8 +2237,10 @@ async function fetchRssFeedItems(
     const xml = await res.text();
     const parsed = parseRssXml(xml, feedMeta, { now });
     const activeCfg = resolveActiveLeagues(activeLeagues);
-    if (activeCfg.isPlOnly) {
-      return parsed.filter((it) => isPremierLeagueStory(it.enTitle, it.enBody || it.enSummary, { fplPlayers }));
+    if (activeCfg.codes.length < 6) {
+      return parsed.filter((it) =>
+        isActiveLeagueStory(it.enTitle, it.enBody || it.enSummary, { activeLeagues: activeCfg.codes, fplPlayers })
+      );
     }
     return parsed;
   } finally {
@@ -3552,20 +3579,28 @@ async function runSportsFeedSync({
     );
   }
 
+  const usePlEditorial = activeCfg.set.has('PL') && activeCfg.codes.length <= 3;
   const rawPlUclStories = buildPlUclFormulaStories({
     sources: plUclRes.sources,
     maxStories: MAX_PL_UCL_FORMULA_STORIES,
     activeLeagues: activeCfg.codes,
     previousTableState: editorialState.prevTableRanks,
-    usePlAngleEngine: activeCfg.isPlOnly,
+    usePlAngleEngine: usePlEditorial,
     now,
   });
 
-  const plUclStories = activeCfg.isPlOnly
+  const multiLeagueBudget =
+    activeCfg.codes.length > 1
+      ? Math.min(8, computeStructuredPlBudget(rssItems.length) + activeCfg.codes.length - 1)
+      : null;
+
+  const plUclStories = usePlEditorial
     ? applyEditorialCooldownAndBudget(rawPlUclStories, {
         editorialState,
         freshRssCount: rssItems.length,
-        budgetOverride: skipRss ? Math.min(6, Math.max(4, rawPlUclStories.length)) : null,
+        budgetOverride: skipRss
+          ? Math.min(8, Math.max(4, rawPlUclStories.length))
+          : multiLeagueBudget,
       })
     : rawPlUclStories;
 
@@ -4015,6 +4050,7 @@ module.exports = {
   selectWireCandidates,
   isFootballStory,
   isPremierLeagueStory,
+  isActiveLeagueStory,
   DEFAULT_ACTIVE_LEAGUES,
   EDITORIAL_STATE_DOC_ID,
   EDITORIAL_STATE_MAX_BYTES,

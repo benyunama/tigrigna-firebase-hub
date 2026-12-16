@@ -1213,6 +1213,7 @@
       if (m.status !== 'IN_PLAY' && m.status !== 'PAUSED') continue;
       pushIfNew({
         id: 'sb-' + (m.id || m.home),
+        comp: m.comp || 'PL',
         home: m.home,
         away: m.away,
         homeScore: typeof m.homeScore === 'number' ? m.homeScore : 0,
@@ -1235,11 +1236,12 @@
       return;
     }
     const ti = S.lang === 'ti';
-    const hdTxt = ti ? '● ቀጥታ ፕሪምየር ሊግ (' + live.length + ')' : '● LIVE PREMIER LEAGUE (' + live.length + ')';
+    const hdTxt = ti ? '● ቀጥታ ጸወታታት (' + live.length + ')' : '● LIVE MATCHES (' + live.length + ')';
     const updTxt = S.liveUpdatedAt ? hhmm(S.liveUpdatedAt) : '';
     const cards = live
       .map((m) => {
         const clk = m.clock === 'HT' ? (ti ? 'ዕረፍቲ' : 'HT') : m.clock || (ti ? 'ቀጥታ' : 'LIVE');
+        const lgTag = m.comp ? '<span class="sb-comp">' + esc(lgBadge(m.comp)) + '</span> ' : '';
         const scorers = Array.isArray(m.scorers) ? m.scorers : [];
         const isOpen = S.openLiveId === m.id;
         const scrsHtml = scorers.length
@@ -1258,7 +1260,7 @@
         return (
           '<div class="live-card" data-liveid="' + esc(m.id) + '">' +
           '<div class="live-card-top">' +
-          '<span class="live-teams">' + esc(trClub(m.home)) + ' <span class="live-sc">' + m.homeScore + ' - ' + m.awayScore + '</span> ' + esc(trClub(m.away)) + '</span>' +
+          '<span class="live-teams">' + lgTag + esc(trClub(m.home)) + ' <span class="live-sc">' + m.homeScore + ' - ' + m.awayScore + '</span> ' + esc(trClub(m.away)) + '</span>' +
           '<span class="live-clk">' + esc(clk) + '</span>' +
           '</div>' +
           scrsHtml +

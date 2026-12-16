@@ -1,15 +1,22 @@
 /**
- * Live Premier League Scoreboard Proxy (ESPN Public Soccer API)
+ * Live Top-3 Leagues Scoreboard Proxy (ESPN Public Soccer API)
  * -----------------------------------------------------------------
- * Zero-key, fault-isolated live match tracker for LEON Football.
- * Returns only currently in-play / halftime Premier League matches
- * with exact live clock and goalscorers. Never throws on upstream failure.
+ * Zero-key, fault-isolated live match tracker for LEON Football covering
+ * Premier League (`PL`), La Liga (`PD`), and Serie A (`SA`) in parallel.
+ * Returns only currently in-play / halftime matches with exact live clock
+ * and goalscorers. Never throws on upstream failure.
  */
+
+export const ESPN_LIVE_LEAGUES = Object.freeze([
+  { comp: 'PL', slug: 'eng.1' },
+  { comp: 'PD', slug: 'esp.1' },
+  { comp: 'SA', slug: 'ita.1' },
+]);
 
 export const ESPN_PL_SCOREBOARD_URL =
   'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard';
 
-export function parseEspnLivePlScoreboard(data, nowIso = new Date().toISOString()) {
+export function parseEspnLivePlScoreboard(data, nowIso = new Date().toISOString(), compCode = 'PL') {
   const events = Array.isArray(data?.events) ? data.events : [];
   const live = [];
 
@@ -68,7 +75,8 @@ export function parseEspnLivePlScoreboard(data, nowIso = new Date().toISOString(
     }
 
     live.push({
-      id: String(ev.id || comp.id || `${home}-${away}`),
+      id: String(ev.id || comp.id || `${compCode}-${home}-${away}`),
+      comp: compCode,
       home,
       away,
       homeScore,
@@ -85,13 +93,13 @@ export function parseEspnLivePlScoreboard(data, nowIso = new Date().toISOString(
   };
 }
 
-export async function fetchLivePlScoreboard(fetchImpl = fetch, timeoutMs = 7000) {
-  const nowIso = new Date().toISOString();
+async function fetchOneLeagueLive(lg, fetchImpl, timeoutMs, nowIso) {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard`;
 
   try {
-    const resp = await fetchImpl(ESPN_PL_SCOREBOARD_URL, {
+    const resp = await fetchImpl(url, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
@@ -99,14 +107,30 @@ export async function fetchLivePlScoreboard(fetchImpl = fetch, timeoutMs = 7000)
       },
       signal: ctrl ? ctrl.signal : undefined,
     });
-    if (!resp || !resp.ok) {
-      return { ok: false, payload: { updatedAt: nowIso, live: [] } };
-    }
+    if (!resp || !resp.ok) return { ok: false, live: [] };
     const data = await resp.json();
-    return { ok: true, payload: parseEspnLivePlScoreboard(data, nowIso) };
+    const parsed = parseEspnLivePlScoreboard(data, nowIso, lg.comp);
+    return { ok: true, live: parsed.live };
   } catch {
-    return { ok: false, payload: { updatedAt: nowIso, live: [] } };
+    return { ok: false, live: [] };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+export async function fetchLivePlScoreboard(fetchImpl = fetch, timeoutMs = 7000) {
+  const nowIso = new Date().toISOString();
+  const settled = await Promise.all(
+    ESPN_LIVE_LEAGUES.map((lg) => fetchOneLeagueLive(lg, fetchImpl, timeoutMs, nowIso))
+  );
+  const anyOk = settled.some((r) => r.ok);
+  const live = settled.flatMap((r) => r.live);
+  return {
+    ok: anyOk,
+    payload: {
+      updatedAt: nowIso,
+      leagues: ESPN_LIVE_LEAGUES.map((l) => l.comp),
+      live,
+    },
+  };
 }

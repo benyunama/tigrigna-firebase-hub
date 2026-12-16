@@ -314,7 +314,6 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
         ? `${v.homeScore}ብ${v.awayScore}`
         : `${v.awayScore}ብ${v.homeScore}`;
     const angle = String(v.angle || 'MARQUEE_RESULT').toUpperCase();
-    const dtStr = v.dateStr ? `ብ${trDateTi(v.dateStr)} ` : '';
     const mesatiOk = isMesatiEligibleMatch({
       home: v.home,
       away: v.away,
@@ -327,146 +326,178 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       const htSc = `${v.htHome}ብ${v.htAway}`;
       hooks = isDraw
         ? [
-            `${h}ን ${a}ን ኣብ ፕሪምየር ሊግ ድሕሪ ${htSc} ቀዳማይ እብረ ${sc} ማዕረ ወጺአን።`,
-            `ኣብ ፕሪምየር ሊግ ድሕሪ ${htSc} ቀዳማይ እብረ ጸወታ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
+            `${h}ን ${a}ን ድሕሪ ${htSc} ቀዳማይ እብረ ${sc} ማዕረ ወጺአን።`,
+            `ድሕሪ ${htSc} ቀዳማይ እብረ ጸወታ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
             `${h}ን ${a}ን ኣብ ካልኣይ እብረ ጸወታ ቀዪረን ድሕሪ ${htSc} ቀዳማይ እብረ ${sc} ማዕረ ተፈላልየን።`,
           ]
         : [
-            `${winner} ኣብ ቀዳማይ እብረ ${htSc} ድሒራ ድሕሪ ምጽናሕ ኣብ ፕሪምየር ሊግ ን${loser} ${sc} ገልቢጣ ስዒራ።`,
-            `ኣብ ፕሪምየር ሊግ ${winner} ውጽኢት ቀዳማይ እብረ ${htSc} ገልቢጣ ኣብ ልዕሊ ${loser} ${sc} ዓወት ኣመዝጊባ።`,
-            `${winner} ካብ ${htSc} ድሕሪት ተመሊሳ ኣብ ፕሪምየር ሊግ ን${loser} ${sc} ረቲዓ።`,
+            `${winner} ኣብ ቀዳማይ እብረ ${htSc} ተመሪሓ ድሕሪ ምውዓል ን${loser} ${sc} ገልቢጣ ስዒራ።`,
+            `${winner} ውጽኢት ቀዳማይ እብረ ${htSc} ገልቢጣ ኣብ ልዕሊ ${loser} ${sc} ዓወት ኣመዝጊባ።`,
+            `${winner} ኣብ ቀዳማይ እብረ ${htSc} ተመሪሓ ድሕሪ ምውዓል ን${loser} ${sc} ረቲዓ።`,
           ];
     } else if (angle === 'LATE_DRAMA' && v.lateGoalMin && v.lateGoalPlayer) {
       const lp = transliterateNameToTi(v.lateGoalPlayer);
       hooks = isDraw
         ? [
-            `${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ብዘመዝገቦ ሸቶ ${h}ን ${a}ን ኣብ ፕሪምየር ሊግ ${sc} ማዕረ ወጺአን።`,
+            `${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ብዘመዝገባ ሸቶ ${h}ን ${a}ን ${sc} ማዕረ ወጺአን።`,
             `ኣብ መወዳእታ ደቓይቕ ${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ሸቶ ብምምዝጋብ ጸወታ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
-            `ድሕሪ ሸቶ ${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ፡ ${h}ን ${a}ን ኣብ ፕሪምየር ሊግ ${sc} ማዕረ ተፈላልየን።`,
+            `ድሕሪ ሸቶ ${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ፡ ${h}ን ${a}ን ${sc} ማዕረ ተፈላልየን።`,
           ]
         : [
-            `${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ብዘመዝገቦ ወሳኒት ሸቶ ${winner} ን${loser} ${sc} ስዒራ።`,
+            `${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ብዘመዝገባ ወሳኒት ሸቶ ${winner} ን${loser} ${sc} ስዒራ።`,
             `ኣብ መወዳእታ ደቓይቕ ${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ሸቶ ብምምዝጋብ ${winner} ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
-            `${winner} ብሸቶ ${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ኣብ ፕሪምየር ሊግ ን${loser} ${sc} ረቲዓ።`,
+            `${winner} ብሸቶ ${lp} ኣብ መበል ${v.lateGoalMin} ደቒቕ ን${loser} ${sc} ረቲዓ።`,
           ];
     } else if (angle === 'TEN_MAN_RESULT') {
       const rcPlayer = transliterateNameToTi(v.redCardPlayer || '');
       const rcTeam = trClubTi(v.redCardTeam || '');
       hooks = isDraw
         ? [
-            `ተጻዋታይ ${rcTeam} ${rcPlayer} ቀይሕ ካርድ ኣብ ዝተዋህበሉ ጸወታ ፕሪምየር ሊግ ${h}ን ${a}ን ${sc} ማዕረ ወጺአን።`,
-            `ኣብ ፕሪምየር ሊግ ${rcPlayer} ብቀይሕ ካርድ ካብ ሜዳ ድሕሪ ምውጻኡ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
+            `ተጻዋታይ ${rcTeam} ${rcPlayer} ቀይሕ ካርድ ኣብ ዝተዋህበሉ ጸወታ ${h}ን ${a}ን ${sc} ማዕረ ወጺአን።`,
+            `${rcPlayer} ብቀይሕ ካርድ ካብ ሜዳ ድሕሪ ምውጻኡ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
             `${rcTeam} ብሰንኪ ቀይሕ ካርድ ${rcPlayer} ብውሑዳን ተጻወትቲ ኣብ ዝዛዘመቶ ጸወታ ${h}ን ${a}ን ${sc} ማዕረ ወጺአን።`,
           ]
         : [
-            `ተጻዋታይ ${rcTeam} ${rcPlayer} ቀይሕ ካርድ ኣብ ዝተዋህበሉ ጸወታ ፕሪምየር ሊግ ${winner} ን${loser} ${sc} ስዒራ።`,
-            `ኣብ ፕሪምየር ሊግ ${rcPlayer} ብቀይሕ ካርድ ድሕሪ ምውጻኡ ${winner} ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
-            `${rcTeam} ብሰንኪ ቀይሕ ካርድ ${rcPlayer} ኣብ ዝተጸልወ ጸወታ ፕሪምየር ሊግ ${winner} ን${loser} ${sc} ረቲዓ።`,
+            `ተጻዋታይ ${rcTeam} ${rcPlayer} ቀይሕ ካርድ ኣብ ዝተዋህበሉ ጸወታ ${winner} ን${loser} ${sc} ስዒራ።`,
+            `${rcPlayer} ብቀይሕ ካርድ ድሕሪ ምውጻኡ ${winner} ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
+            `${rcTeam} ብሰንኪ ቀይሕ ካርድ ${rcPlayer} ኣብ ዝተጸልወ ጸወታ ${winner} ን${loser} ${sc} ረቲዓ።`,
           ];
     } else if (angle === 'SHOCK_UPSET') {
       hooks = [
-        `${winner} ኣብ ፕሪምየር ሊግ ን${loser} ${sc} ብምስዓር ዓቢ ሃንደበታዊ ዓወት ኣመዝጊባ።`,
-        `ኣብ ፕሪምየር ሊግ ${winner} ኣብ ልዕሊ ${loser} ${sc} ዘይተገመተ ዓወት ረኺባ።`,
-        `${winner} ን${loser} ${sc} ብምርታዕ ኣብዚ ሰሙን ፕሪምየር ሊግ ዓቢ ሃንደበት ፈጢራ።`,
+        `${winner} ን${loser} ${sc} ብምስዓር ዓቢ ስንባደ ፈጢራ።`,
+        `${winner} ኣብ ልዕሊ ${loser} ${sc} ዘይተገመተ ዓወት ረኺባ ዓቢ ስንባደ ፈጢራ።`,
+        `${winner} ን${loser} ${sc} ብምርታዕ ኣብዚ ሰሙን ፕሪምየር ሊግ ዓቢ ስንባደ ፈጢራ።`,
       ];
     } else if (angle === 'SMASH_AND_GRAB') {
       hooks = [
-        `${winner} ዝተሓተ ዋንነት ኩዕሶ ሒዛ ኣብ ፕሪምየር ሊግ ን${loser} ${sc} ብውጽኢታዊ ጸወታ ስዒራ።`,
-        `ኣብ ፕሪምየር ሊግ ${winner} ዕድላታ ብግቡእ ተጠቒማ ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
-        `${winner} ኣብ ጸወታ ፕሪምየር ሊግ ብጽኑዕ ምክልኻል ን${loser} ${sc} ረቲዓ ሙሉእ ነጥቢ ሓፊሳ።`,
+        `${winner} ኣብ ሜዳ ዘይነበረት ን${loser} ${sc} ብውጽኢታዊ ጸወታ ስዒራ።`,
+        `${winner} ዕድላታ ብግቡእ ተጠቒማ ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
+        `${winner} ብጽኑዕ ምክልኻል ን${loser} ${sc} ረቲዓ ሙሉእ ነጥቢ ሓፊሳ።`,
       ];
     } else if (angle === 'GOAL_FEST') {
       hooks = [
-        `${winner} ኣብ ፕሪምየር ሊግ ን${loser} ብሰፊሕ ውጽኢት ${sc} ስዒራ።`,
-        `ኣብ ብዙሓት ሸቶታት ዝተመዝገባሉ ጸወታ ፕሪምየር ሊግ ${winner} ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
-        `${winner} ኣብ መስመር መጥቃዕቲ ጸብለል ብምባል ኣብ ፕሪምየር ሊግ ን${loser} ${sc} ረቲዓ።`,
+        `${winner} ን${loser} ብሰፊሕ ውጽኢት ${sc} ስዒራ።`,
+        `ኣብቲ ብብዝሒ ሸቶታት ዝተሰነየ ጸወታ ፕሪምየር ሊግ ${winner} ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
+        `${winner} ኣብ መስመር መጥቃዕቲ ጸብለል ብምባል ን${loser} ${sc} ረቲዓ።`,
       ];
     } else {
-      const adj = mesatiOk ? 'መሳጢ ' : '';
+      const adj = mesatiOk ? 'ተሃራፊ ' : '';
       hooks = isDraw
         ? [
             `${h}ን ${a}ን ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ${sc} ማዕረ ወጺአን።`,
-            `ኣብ ${adj}መጋጠምያ ፕሪምየር ሊግ ${h}ን ${a}ን ${sc} ማዕረ ተፈላልየን።`,
+            `ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ${h}ን ${a}ን ${sc} ማዕረ ተፈላልየን።`,
             `ጸወታ ፕሪምየር ሊግ ኣብ መንጎ ${h}ን ${a}ን ${sc} ማዕረ ተዛዚሙ።`,
           ]
         : [
             `${winner} ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ን${loser} ${sc} ስዒራ።`,
-            `ኣብ ${adj}መጋጠምያ ፕሪምየር ሊግ ${winner} ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
+            `ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ${winner} ኣብ ልዕሊ ${loser} ${sc} ተዓዊታ።`,
             `${winner} ኣብ ፕሪምየር ሊግ ን${loser} ${sc} ብምርታዕ ዓቢ ዓወት ኣመዝጊባ።`,
           ];
     }
 
-    // Block 2: Cross-joined Evidence (Pass accuracy + shots OR Box score OR scorers)
+    // Block 2: Cross-joined Evidence (Pass accuracy OR Goalscorers/Minutes/Flow OR Possession for SMASH_AND_GRAB)
     let evidences;
+    const useScorersFirst =
+      !v.usePassEvidence &&
+      (v.preferScorersOverBox || (angle !== 'SMASH_AND_GRAB' && !v.hasBoxScore)) &&
+      v.primaryScorers?.length > 0;
+
     if (v.usePassEvidence && v.hPasses > 0 && v.aPasses > 0) {
       evidences = [
-        `${dtStr}${h} ${v.hPasses} ቅብብል ኩዕሶ (${v.hPassAcc}%)ን ${v.hShots} ፈተነታትን ከተካይድ ከላ፡ ${a} ብወገና ${v.aPasses} ቅብብል ኩዕሶ (${v.aPassAcc}%)ን ${v.aShots} ፈተነታትን ኣመዝጊባ።`,
-        `${dtStr}ኣብቲ ጸወታ ${h} ${v.hPasses} ቅብብል ኩዕሶ ብ${v.hPassAcc}% ንጽህናን ${v.hShots} ፈተነታትን ከተመዝግብ ከላ፡ ${a} ${v.aPasses} ቅብብል ኩዕሶ (${v.aPassAcc}%)ን ${v.aShots} ፈተነታትን ገይራ።`,
-        `${dtStr}${h} ብ${v.hPassAcc}% ንጽህና ${v.hPasses} ቅብብል ኩዕሶን ${v.hShots} ፈተነታትን ከተርኢ ከላ፡ ${a} ድማ ${v.aPasses} ቅብብል ኩዕሶ (${v.aPassAcc}%)ን ${v.aShots} ፈተነታትን ኣካይዳ።`,
+        `ኣብዚ ጸወታ ${h} ${v.hPasses} ቅብብል ኩዕሶ ብ${v.hPassAcc}% ውጽኢታውነትን ${v.hShots} ፈተነታትን ከተካይድ ከላ፡ ${a} ብወገና ${v.aPasses} ቅብብል ኩዕሶ ብ${v.aPassAcc}% ውጽኢታውነትን ${v.aShots} ፈተነታትን ኣመዝጊባ።`,
+        `ኣብቲ ጸወታ ${h} ${v.hPasses} ቅብብል ኩዕሶ ብ${v.hPassAcc}% ውጽኢታውነትን ${v.hShots} ፈተነታትን ከተመዝግብ ከላ፡ ${a} ${v.aPasses} ቅብብል ኩዕሶ ብ${v.aPassAcc}% ውጽኢታውነትን ${v.aShots} ፈተነታትን ገይራ።`,
+        `ኣብዚ ጸወታ ${h} ${v.hPasses} ቅብብል ኩዕሶ ብ${v.hPassAcc}% ውጽኢታውነት ከተርኢ ከላ (${v.hShots} ፈተነታት)፡ ${a} ድማ ${v.aPasses} ቅብብል ኩዕሶ ብ${v.aPassAcc}% ውጽኢታውነትን ${v.aShots} ፈተነታትን ኣካይዳ።`,
       ];
-    } else if (v.hasBoxScore) {
-      evidences = [
-        `${dtStr}${h} ${v.hPoss}% ዋንነት ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.hShots} ፈተነታት ገይራ ካብኦም ${v.hOn} ናብ ሸቶ ቀኒዖም፣ ${a} ብወገና ${v.aPoss}% ዋንነት ኩዕሶ ብምሓዝ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
-        `${dtStr}ኣብቲ ጸወታ ${h} ${v.hPoss}% ዋንነት ኩዕሶ ተቆጻጺራ ${v.hShots} ፈተነታት (${v.hOn} ናብ ሸቶ) ከተካይድ ከላ፡ ${a} ብወገና ${v.aPoss}% ዋንነት ኩዕሶ ብምሓዝ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
-        `${dtStr}${h} ${v.hPoss}% ዋንነት ኩዕሶ ክትቆጻጸር እንከላ ካብ ${v.hShots} ፈተነታት ${v.hOn} ናብ ሸቶ ኣቕኒዓ፣ ${a} ብወገና ${v.aPoss}% ዋንነት ኩዕሶ ብምሓዝ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
-      ];
-    } else if (v.primaryScorers?.length > 0) {
+    } else if (useScorersFirst) {
       const scTeam = trClubTi(v.primaryScorerTeam || v.winner || v.home);
       const scStr = formatScorersListTi(v.primaryScorers);
+      const firstPlayerTi = transliterateNameToTi(v.primaryScorers[0]?.name || '');
       const plural = v.primaryScorers.length > 1;
+      const isBrace = v.primaryScorers.length === 1 && v.primaryScorers[0].count === 2 && !isDraw;
       const singleMulti = v.primaryScorers.length === 1 && v.primaryScorers[0].count > 1;
-      evidences = plural
-        ? [
-            `${dtStr}${scStr} ን${scTeam} ሸቶታት ኣመዝጊቦም።`,
-            `${dtStr}ን${scTeam} ሸቶታት ዘመዝገቡ ${scStr} እዮም።`,
-            `${dtStr}ኣብቲ ጸወታ ${scStr} ን${scTeam} ሸቶታት ኣመዝጊቦም።`,
-          ]
-        : singleMulti
-          ? [
-              `${dtStr}${scStr} ን${scTeam} ኣመዝጊቡ ኣሎ።`,
-              `${dtStr}ኣብቲ ጸወታ ${scStr} ን${scTeam} ኣመዝጊቡ ኣሎ።`,
-              `${dtStr}ን${scTeam} ${scStr} ብምምዝጋብ ብሉጽ ብቕዓት ኣርእዩ ኣሎ።`,
-            ]
-          : [
-              `${dtStr}${scStr} ን${scTeam} ሸቶ ኣመዝጊቡ ኣሎ።`,
-              `${dtStr}ኣብቲ ጸወታ ${scStr} ን${scTeam} ወሳኒት ሸቶ ኣመዝጊቡ ኣሎ።`,
-              `${dtStr}ን${scTeam} እታ ሸቶ ${scStr} ኣመዝጊቡ ኣሎ።`,
-            ];
+      const isSingleWinGoal = v.isOneNilSingleGoal || (!isDraw && Number(v.homeScore) + Number(v.awayScore) === 1 && v.primaryScorers.length === 1);
+      const minClause = v.primaryGoalMin > 0 ? ` ኣብ መበል ${v.primaryGoalMin} ደቒቕ` : '';
+
+      if (plural) {
+        evidences = [
+          `ኣብዚ ጸወታ ${scStr} ን${scTeam} ሸቶታት ኣመዝጊቦም።`,
+          `ኣብቲ ጸወታ ን${scTeam} ሸቶታት ዘመዝገቡ ${scStr} እዮም።`,
+          `ኣብዚ ጸወታ ${scStr} ን${scTeam} ሸቶታት ብምምዝጋብ ዓወት ኣረጋጊጾም።`,
+        ];
+      } else if (isBrace) {
+        evidences = [
+          `ኣብዚ ጸወታ ${firstPlayerTi} 2 ሸቶታት ኣመዝጊቡ ን${scTeam} ናብ ዓወት መሪሕዋ ኣሎ።`,
+          `ኣብቲ ጸወታ ${firstPlayerTi} 2 ሸቶታት ኣመዝጊቡ ን${scTeam} ናብ ዓወት መሪሕዋ ኣሎ።`,
+          `${firstPlayerTi} ኣብዚ ጸወታ 2 ሸቶታት ኣመዝጊቡ ን${scTeam} ናብ ዓወት መሪሕዋ ኣሎ።`,
+        ];
+      } else if (singleMulti) {
+        evidences = [
+          `ኣብዚ ጸወታ ${scStr} ን${scTeam} ኣመዝጊቡ ኣሎ።`,
+          `ኣብቲ ጸወታ ${scStr} ን${scTeam} ኣመዝጊቡ ኣሎ።`,
+          `ን${scTeam} ${scStr} ብምምዝጋብ ብሉጽ ብቕዓት ኣርእዩ ኣሎ።`,
+        ];
+      } else if (isSingleWinGoal) {
+        evidences = [
+          `ኣብዚ ጸወታ ${firstPlayerTi}${minClause} መዐወቲት ሸቶ ን${scTeam} ኣመዝጊቡ።`,
+          `ኣብቲ ጸወታ ${firstPlayerTi}${minClause} መዐወቲት ሸቶ ን${scTeam} ኣመዝጊቡ።`,
+          `${firstPlayerTi} ኣብዚ ጸወታ${minClause} መዐወቲት ሸቶ ን${scTeam} ኣመዝጊቡ።`,
+        ];
+      } else {
+        evidences = [
+          `ኣብዚ ጸወታ ${firstPlayerTi}${minClause} ን${scTeam} ሸቶ ኣመዝጊቡ።`,
+          `ኣብቲ ጸወታ ${firstPlayerTi}${minClause} ን${scTeam} ወሳኒት ሸቶ ኣመዝጊቡ።`,
+          `ኣብዚ ጸወታ ን${scTeam} እታ ሸቶ ${firstPlayerTi}${minClause} ኣመዝጊቡ።`,
+        ];
+      }
+    } else if (v.hasBoxScore) {
+      evidences = [
+        `ኣብዚ ጸወታ ${h} ${v.hPoss}% ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.hShots} ፈተነታት ገይራ ካብኦም ${v.hOn} ናብ ሸቶ ቀኒዖም፣ ${a} ብወገና ${v.aPoss}% ኩዕሶ ብምሓዝ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
+        `ኣብቲ ጸወታ ${h} ${v.hPoss}% ኩዕሶ ተቆጻጺራ ${v.hShots} ፈተነታት (${v.hOn} ናብ ሸቶ) ከተካይድ ከላ፡ ${a} ብወገና ${v.aPoss}% ኩዕሶ ብምሓዝ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
+        `ኣብዚ ጸወታ ${h} ${v.hPoss}% ኩዕሶ ክትቆጻጸር እንከላ ካብ ${v.hShots} ፈተነታት ${v.hOn} ናብ ሸቶ ኣቕኒዓ፣ ${a} ብወገና ${v.aPoss}% ኩዕሶ ብምሓዝ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
+      ];
     } else {
       evidences = [
-        `${dtStr}ኣብቲ ጸወታ ፕሪምየር ሊግ ክልቲአን ጋንታታት ብርቱዕ ንሕንሕ ኣካይደን።`,
-        `${dtStr}ኣብ መንጎ ${h}ን ${a}ን ዝተኻየደ ጸወታ ፕሪምየር ሊግ ብጽዑቕ ምውድዳር ተዛዚሙ።`,
-        `${dtStr}ክልቲአን ጋንታታት ኣብ ጸወታ ፕሪምየር ሊግ ሓያል ቃልሲ ኣርእየን።`,
+        `ኣብዚ ጸወታ ክልቲአን ጋንታታት ብርቱዕ ንሕንሕ ኣካይደን።`,
+        `ኣብ መንጎ ${h}ን ${a}ን ዝተኻየደ ጸወታ ብጽዑቕ ምውድዳር ተዛዚሙ።`,
+        `ክልቲአን ጋንታታት ኣብቲ ጸወታ ሓያል ቃልሲ ኣርእየን።`,
       ];
     }
 
-    // Block 3: Consequence / Updated PL Table Rank
+    // Block 3: Selective Consequence (Standings ONLY for Title/Top-4/Relegation/Upset; ZERO raw ClubElo numbers)
     let consequences;
     if (v.winnerPos > 0 && v.winnerPts > 0) {
-      const wRank = trRankPhraseTi(v.winnerPos, { withAb: true });
-      const lRank = v.loserPos > 0 ? trRankPhraseTi(v.loserPos, { withAb: true }) : '';
+      const wRankAb = trRankPhraseTi(v.winnerPos, { withAb: true });
+      const lRankAb = v.loserPos > 0 ? trRankPhraseTi(v.loserPos, { withAb: true }) : '';
+      const wRankBare = trRankPhraseTi(v.winnerPos, { withAb: false });
+      const lRankBare = v.loserPos > 0 ? trRankPhraseTi(v.loserPos, { withAb: false }) : '';
       consequences = v.loserPos > 0 && v.loserPts >= 0
         ? [
-            `ድሕሪ እዚ ውጽኢት ${winner} ብ${v.winnerPts} ነጥቢ ${wRank} ክትርከብ ከላ፡ ${loser} ብ${v.loserPts} ነጥቢ ${lRank} ትርከብ ኣላ።`,
-            `በዚ ዓወት ${winner} ${v.winnerPts} ነጥቢ ብምእካብ ${wRank} ሒዛ ኣላ፣ ${loser} ድማ ብ${v.loserPts} ነጥቢ ${lRank} ኣላ።`,
-            `${winner} ነጥባ ናብ ${v.winnerPts} ብምዕባይ ${wRank} ክትሕዝ ከላ፡ ${loser} ብ${v.loserPts} ነጥቢ ${lRank} ተሪፋ ኣላ።`,
+            `ድሕሪ እዚ ውጽኢት ${winner} ብ${v.winnerPts} ነጥቢ ${wRankAb} ክትቅመጥ ከላ፡ ${loser} ብ${v.loserPts} ነጥቢ ${lRankAb} ተቐሚጣ ኣላ።`,
+            `በዚ ዓወት ${winner} ${v.winnerPts} ነጥቢ ብምእካብ ${wRankBare} ሒዛ ኣላ፣ ${loser} ድማ ብ${v.loserPts} ነጥቢ ${lRankAb} ተቐሚጣ ኣላ።`,
+            `${winner} ነጥባ ናብ ${v.winnerPts} ብምዕባይ ${wRankBare} ክትሕዝ ከላ፡ ${loser} ብ${v.loserPts} ነጥቢ ${lRankAb} ተቐሚጣ ኣላ።`,
           ]
         : [
-            `ድሕሪ እዚ ውጽኢት ${winner} ብ${v.winnerPts} ነጥቢ ${wRank} ሒዛ ኣላ።`,
-            `በዚ ዓወት ${winner} ነጥባ ናብ ${v.winnerPts} ብምዕባይ ${wRank} ትርከብ ኣላ።`,
-            `${winner} ኣብ ሰሌዳ ፕሪምየር ሊግ ብ${v.winnerPts} ነጥቢ ${wRank} ኣላ።`,
+            `ድሕሪ እዚ ውጽኢት ${winner} ብ${v.winnerPts} ነጥቢ ${wRankBare} ሒዛ ኣላ።`,
+            `በዚ ዓወት ${winner} ነጥባ ናብ ${v.winnerPts} ብምዕባይ ${wRankAb} ተቐሚጣ ኣላ።`,
+            `${winner} ኣብ ሰሌዳ ፕሪምየር ሊግ ብ${v.winnerPts} ነጥቢ ${wRankAb} ተቐሚጣ ኣላ።`,
           ];
-    } else if (v.eloGap > 0) {
+    } else if (angle === 'SHOCK_UPSET') {
       consequences = [
-        `ቅድሚ እቲ ጸወታ ${loser} ${v.lElo} ደረጃ ሓይሊ ኢሎ ክህልዋ ከሎ ${winner} ብ${v.eloGap} ነጥቢ ዝተሓተ ${v.wElo} ነይሩዋ።`,
-        `${winner} ብ${v.eloGap} ነጥቢ ዝተሓተ ${v.wElo} ደረጃ ሓይሊ ኢሎ ሒዛ ን${v.lElo} ደረጃ ሓይሊ ዝነበራ ${loser} ስዒራ።`,
-        `ኣብ ደረጃ ሓይሊ ኢሎ ${loser} ${v.lElo} ክትህልዋ ከላ ${winner} ብ${v.eloGap} ነጥቢ ድሒራ ${v.wElo} ሒዛ ዓወት ሓፊሳ።`,
+        `${winner} ኣብዚ ሰሙን ፕሪምየር ሊግ ኣብ ልዕሊ ${loser} ዓቢ ስንባደ ዝፈጠረ ውጽኢት ኣመዝጊባ ኣላ።`,
+        `እዚ ዘይተገመተ ዓወት ን${winner} ዓቢ ሞራል ክህባ ከሎ፡ ን${loser} ድማ ከቢድ ክሳራ ኮይኑ ኣሎ።`,
+        `${winner} ኣንጻር ኩሉ ግምታት ን${loser} ብምርታዕ ሙሉእ 3 ነጥቢ ሓፊሳ ኣላ።`,
+      ];
+    } else if (v.hasBoxScore && useScorersFirst) {
+      consequences = [
+        `ኣብቲ ጸወታ ${h} ${v.hShots} ፈተነታት (${v.hOn} ናብ ሸቶ) ከተካይድ ከላ፡ ${a} ${v.aShots} ፈተነታት (${v.aOn} ናብ ሸቶ) ኣመዝጊባ።`,
+        `${h} ካብ ${v.hShots} ፈተነታት ${v.hOn} ናብ ሸቶ ከተቕንዕ ከላ፡ ${a} ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
+        `ብጠቕላላ ${h} ${v.hShots} ፈተነታት (${v.hOn} ናብ ሸቶ)፣ ${a} ድማ ${v.aShots} ፈተነታት (${v.aOn} ናብ ሸቶ) ኣካይደን።`,
       ];
     } else {
       consequences = [
-        `እዚ ውጽኢት ኣብ ሰሌዳ ፕሪምየር ሊግ ዓቢ ጽልዋ ኣሕዲሩ ኣሎ።`,
         `ክልቲአን ጋንታታት ድሕሪ እዚ ጸወታ ናብ ዝቕጽል ሰሙን ፕሪምየር ሊግ ከተኩራ እየን።`,
-        `ኣብ ቅድድም ፕሪምየር ሊግ እዚ ውጽኢት ወሳኒ ምዕባለ ኮይኑ ኣሎ።`,
+        `ድሕሪ እዚ ጸወታ ክልቲአን ጋንታታት ንዝመጽእ መጋጠምያ ፕሪምየር ሊግ ክዳለዋ እየን።`,
+        `እዚ ውጽኢት ንዝቕጽል ሰሙን ፕሪምየር ሊግ ኣገዳሲ ምዕባለ ኮይኑ ኣሎ።`,
       ];
     }
 
@@ -476,42 +507,51 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
   if (nlg.template === 'PL_FIXTURE_PREVIEW') {
     const h = trClubTi(v.home);
     const a = trClubTi(v.away);
-    const dtLead = v.dateStr ? `እዚ ${trDateTi(v.dateStr)} ዝካየድ ጸወታ፡ ` : 'ኣብዚ መጋጠምያ፡ ';
-    const mesatiOk = isMesatiEligibleMatch({
+    const koClause = v.kickoffTime ? ` ሰዓት ${v.kickoffTime}` : '';
+    const dtLead = v.dateStr ? `እዚ ${trDateTi(v.dateStr)}${koClause} ዝካየድ ጸወታ፡ ` : 'ኣብዚ ጸወታ፡ ';
+    const isRival = Boolean(v.isRivalry) || isMesatiEligibleMatch({ home: v.home, away: v.away, homePos: 99, awayPos: 99 });
+    const mesatiOk = isRival || isMesatiEligibleMatch({
       home: v.home,
       away: v.away,
       homePos: v.homePos,
       awayPos: v.awayPos,
     });
     const winTag = String(v.window || 'T_24_TO_18');
-    const adj = mesatiOk ? 'መሳጢ ' : '';
+    const adj = mesatiOk ? 'ተሃራፊ ' : '';
 
     const hooks =
       v.tierReason === 'RELEGATION_SIX_POINTER'
         ? [
-            `${h}ን ${a}ን ኣብ ወሳኒ ጸወታ ድሕነት ምውራድ ፕሪምየር ሊግ ክራኸባ እየን።`,
+            `${h}ን ${a}ን ኣብ ወሳኒ ጸወታ ደረጃ ምውራድ ካብ ፕሪምየር ሊግ ክራኸባ እየን።`,
             `ኣብ ታሕተዋይ ክፋል ሰሌዳ ፕሪምየር ሊግ ${h} ን${a} ክትቅበል እያ።`,
-            `${h} ኣብ ፕሪምየር ሊግ ንምውራድ ንምክልኻል ምስ ${a} ክትጋጠም እያ።`,
+            `${h} ኣብ ቃልሲ ደረጃ ምውራድ ካብ ፕሪምየር ሊግ ምስ ${a} ክትጋጠም እያ።`,
           ]
-        : [
-            `${h} ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ምስ ${a} ክትጋጠም እያ።`,
-            `ኣብ ${adj}መጋጠምያ ፕሪምየር ሊግ ${h} ን${a} ክትቅበል እያ።`,
-            `${h}ን ${a}ን ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ክራኸባ እየን።`,
-          ];
+        : isRival
+          ? [
+              `${h} ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ምስ መተሃላልኽታ ${a} ክትጋጠም እያ።`,
+              `ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ${h} ንመተሃላልኽታ ${a} ክትቅበል እያ።`,
+              `${h}ን መተሃላልኽታ ${a}ን ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ክራኸባ እየን።`,
+            ]
+          : [
+              `${h} ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ምስ ${a} ክትጋጠም እያ።`,
+              `ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ${h} ን${a} ክትቅበል እያ።`,
+              `${h}ን ${a}ን ኣብ ${adj}ጸወታ ፕሪምየር ሊግ ክራኸባ እየን።`,
+            ];
 
-    const hRank = trRankPhraseTi(v.homePos, { withAb: true });
-    const aRank = trRankPhraseTi(v.awayPos, { withAb: true });
+    const hRankAb = trRankPhraseTi(v.homePos, { withAb: true });
+    const aRankAb = trRankPhraseTi(v.awayPos, { withAb: true });
+    const hRankBare = trRankPhraseTi(v.homePos, { withAb: false });
     const secondFollow = Number(v.homePos) === 1 && Number(v.awayPos) === 2;
     const evidences = secondFollow
       ? [
-          `${dtLead}${h} ብ${v.homePts} ነጥቢ ${hRank} ክትርከብ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ 2ይቲ ኮይና ትስዕባ ኣላ።`,
-          `${dtLead}${h} ${v.homePts} ነጥቢ ክትእክብ ከላ (${hRank})፡ ${a} ብ${v.awayPts} ነጥቢ 2ይቲ ኮይና ትስዕባ ኣላ።`,
-          `${dtLead}ቅድሚ እዚ ጸወታ ${h} ብ${v.homePts} ነጥቢ ${hRank} ክትሕዝ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ 2ይቲ ኮይና ትስዕባ ኣላ።`,
+          `${dtLead}${h} ብ${v.homePts} ነጥቢ ${hRankAb} ክትቅመጥ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ 2ይቲ ኮይና ትስዕባ ኣላ።`,
+          `${dtLead}${h} ${v.homePts} ነጥቢ ብምእካብ ${hRankBare} ክትሕዝ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ 2ይቲ ኮይና ትስዕባ ኣላ።`,
+          `${dtLead}ቅድሚ እዚ ጸወታ ${h} ብ${v.homePts} ነጥቢ ${hRankBare} ክትሕዝ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ 2ይቲ ኮይና ትስዕባ ኣላ።`,
         ]
       : [
-          `${dtLead}${h} ብ${v.homePts} ነጥቢ ${hRank} ክትርከብ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ ${aRank} ትርከብ ኣላ።`,
-          `${dtLead}${h} ${v.homePts} ነጥቢ ኣኪባ ${hRank} ክትሕዝ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ ${aRank} ኣላ።`,
-          `${dtLead}ቅድሚ እዚ መጋጠምያ ${h} ብ${v.homePts} ነጥቢ ${hRank} ክትርከብ ከላ፡ ${a} ድማ ብ${v.awayPts} ነጥቢ ${aRank} ኣላ።`,
+          `${dtLead}${h} ብ${v.homePts} ነጥቢ ${hRankAb} ክትቅመጥ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ ${aRankAb} ተቐሚጣ ኣላ።`,
+          `${dtLead}${h} ${v.homePts} ነጥቢ ኣኪባ ${hRankBare} ክትሕዝ ከላ፡ ${a} ብ${v.awayPts} ነጥቢ ${aRankAb} ተቐሚጣ ኣላ።`,
+          `${dtLead}ቅድሚ እዚ ጸወታ ${h} ብ${v.homePts} ነጥቢ ${hRankAb} ክትቅመጥ ከላ፡ ${a} ድማ ብ${v.awayPts} ነጥቢ ${aRankAb} ተቐሚጣ ኣላ።`,
         ];
 
     let consequences;
@@ -535,15 +575,29 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       const as = transliterateNameToTi(v.awayScorer);
       consequences = [
         `ተጻዋታይ ${h} ${hs} ${v.homeScorerGoals} ሸቶታት ከመዝግብ ከሎ፡ ተጻዋታይ ${a} ${as} ${v.awayScorerGoals} ሸቶታት ኣመዝጊቡ ኣሎ።`,
-        `ኣብ መስመር መጥቃዕቲ ${hs} (${v.homeScorerGoals} ሸቶታት)ን ${as} (${v.awayScorerGoals} ሸቶታት)ን ቀንዲ ትኹረት እዚ ጸወታ እዮም።`,
+        `ኣብ መስመር መጥቃዕቲ ${v.homeScorerGoals} ሸቶታት ዘመዝገበ ${hs}ን ${v.awayScorerGoals} ሸቶታት ዘመዝገበ ${as}ን ቀንዲ ትኹረት እዚ ጸወታ እዮም።`,
         `${hs} ን${h} ${v.homeScorerGoals} ሸቶታት ኣመዝጊቡ ኣሎ፣ ${as} ድማ ን${a} ${v.awayScorerGoals} ሸቶታት ኣመዝጊቡ ኣሎ።`,
       ];
     } else if (v.formWins !== null && v.formPlayed >= 2) {
-      consequences = [
-        `${h} ካብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${v.formWins} ዓወት ኣመዝጊባ።`,
-        `ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${h} ${v.formWins} ዓወት ሓፊሳ ናብዚ ጸወታ ትኣቱ ኣላ።`,
-        `${h} ኣብ ቀረባ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${v.formWins} ዓወት ብምምዝጋብ ጽቡቕ ብቕዓት ኣርእያ ኣላ።`,
-      ];
+      if (v.formWins >= 3) {
+        consequences = [
+          `${h} ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${v.formWins} ዓወት ኣመዝጊባ።`,
+          `ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${h} ${v.formWins} ዓወት ሓፊሳ ናብዚ ጸወታ ትኣቱ ኣላ።`,
+          `${h} ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${v.formWins} ዓወት ብምምዝጋብ ጽቡቕ ብቕዓት ኣርእያ ኣላ።`,
+        ];
+      } else if (v.formWins <= 1) {
+        consequences = [
+          `${h} ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${v.formWins} ዓወት ጥራይ ኣመዝጊባ ኣብ ጸገም ትርከብ።`,
+          `ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${h} ${v.formWins} ዓወት ጥራይ ብምምዝጋብ ዓወት ትደሊ ኣላ።`,
+          `${h} ካብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${v.formWins} ዓወት ጥራይ ሓፊሳ ኣላ።`,
+        ];
+      } else {
+        consequences = [
+          `${h} ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${v.formWins} ዓወት ኣመዝጊባ ኣላ።`,
+          `ኣብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${h} ${v.formWins} ዓወት ሓፊሳ ናብዚ ጸወታ ትኣቱ ኣላ።`,
+          `ካብ ዝሓለፉ ${v.formPlayed} ጸወታታት ፕሪምየር ሊግ ${h} ${v.formWins} ዓወት ኣመዝጊባ ኣላ።`,
+        ];
+      }
     } else {
       consequences = [
         `${h} ካብ ${v.homePlayed} ጸወታታት ${v.homeGd} ፍልልይ ሸቶ ሒዛ ኣላ።`,
@@ -561,34 +615,90 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
     const trigger = String(v.trigger || 'TITLE_GAP_THRESHOLD');
 
     let hooks;
-    if (trigger === 'NEW_LEADER') {
+    let evidences;
+    let consequences;
+
+    if (trigger === 'TOP4_CHANGE' && v.focusTeam) {
+      const ft = trClubTi(v.focusTeam);
+      const fRankAb = trRankPhraseTi(v.focusPos, { withAb: true });
+      const fRankBare = trRankPhraseTi(v.focusPos, { withAb: false });
       hooks = [
-        `${t1} ን${t2} ቀዲማ ሓዳስ መራሒት ሰሌዳ ፕሪምየር ሊግ ኮይና ኣላ።`,
-        `ኣብ ሰሌዳ ፕሪምየር ሊግ ${t1} ን${t2} ቀዲማ መሪሕነት ጨቢጣ ኣላ።`,
-        `${t1} ኣብ ቅድድም ዋንጫ ፕሪምየር ሊግ ን${t2} ቀዲማ ናብ ቀዳማይ ደረጃ ደዪባ ኣላ።`,
+        `${ft} ብ${v.focusPts} ነጥቢ ${fRankBare} ብምሓዝ ናብ ላዕለዎት 4 ፕሪምየር ሊግ ኣትያ ኣላ።`,
+        `ኣብ ቅድድም ላዕለዎት 4 ፕሪምየር ሊግ ${ft} ብ${v.focusPts} ነጥቢ ${fRankBare} ሒዛ ኣላ።`,
+        `${ft} ኣብ ሰሌዳ ፕሪምየር ሊግ ብ${v.focusPts} ነጥቢ ${fRankAb} ብምድያብ ዕድል ሻምፕዮንስ ሊግ ኣሐዪላ ኣላ።`,
       ];
+      if (v.c4Team && v.c5Team) {
+        const c4 = trClubTi(v.c4Team);
+        const c5 = trClubTi(v.c5Team);
+        evidences = v.c5Gap === 0
+          ? [
+              `ድሕሪ ${v.c4Played} ጸወታታት 4ይቲ ${c4} ${v.c4Pts} ነጥቢ ክትእክብ ከላ፡ 5ይቲ ${c5} ብማዕረ ${v.c5Pts} ነጥቢ ትስዕባ ኣላ።`,
+              `ኣብ ቅድድም ላዕለዎት 4፡ ${c4} ካብ ${v.c4Played} ጸወታታት ${v.c4Pts} ነጥቢ ክትሕዝ ከላ፡ ${c5} ብማዕረ ${v.c5Pts} ነጥቢ ኣብ 5ይ ደረጃ ተቐሚጣ ኣላ።`,
+              `ድሕሪ ${v.c4Played} ጸወታታት ኣብ መንጎ 4ይቲ ${c4} (${v.c4Pts} ነጥቢ)ን 5ይቲ ${c5} (${v.c5Pts} ነጥቢ)ን ብርቱዕ ንሕንሕ ኣሎ።`,
+            ]
+          : [
+              `ድሕሪ ${v.c4Played} ጸወታታት ${c4} ብ${v.c4Pts} ነጥቢ 4ይ ደረጃ ክትሕዝ ከላ፡ ${c5} ብ${v.c5Gap} ነጥቢ ድሒራ ብ${v.c5Pts} ነጥቢ ኣብ 5ይ ደረጃ ተቐሚጣ ኣላ።`,
+              `ኣብ ቅድድም ላዕለዎት 4፡ ${c4} ካብ ${v.c4Played} ጸወታታት ${v.c4Pts} ነጥቢ ክትእክብ ከላ፡ ${c5} ብ${v.c5Pts} ነጥቢ (${v.c5Gap} ነጥቢ ድሒራ) ኣብ 5ይ ደረጃ ተቐሚጣ ኣላ።`,
+              `${c4} ድሕሪ ${v.c4Played} ጸወታታት ብ${v.c4Pts} ነጥቢ ኣብ 4ይ ደረጃ ክትቅመጥ ከላ፡ ${c5} ብ${v.c5Gap} ነጥቢ ድሒራ ብ${v.c5Pts} ነጥቢ ትስዕባ ኣላ።`,
+            ];
+        consequences = [
+          `${c4} ኣብ ቅድድም ሻምፕዮንስ ሊግ ${v.c4Gd} ፍልልይ ሸቶ ሒዛ ኣላ።`,
+          `ኣብ ፍልልይ ሸቶ ድማ ${c4} ${v.c4Gd} ብምሓዝ ዕድላ ኣሐዪላ ኣላ።`,
+          `${c4} ክሳብ ሕጂ ${v.c4Gd} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
+        ];
+      }
     } else if (trigger === 'RELEGATION_CHANGE' && v.focusTeam) {
       const ft = trClubTi(v.focusTeam);
-      const fRank = trRankPhraseTi(v.focusPos, { withAb: true });
+      const fRankAb = trRankPhraseTi(v.focusPos, { withAb: true });
       hooks = [
-        `${ft} ኣብ ሰሌዳ ፕሪምየር ሊግ ብ${v.focusPts} ነጥቢ ${fRank} ብምውራድ ናብ ዞባ ሓደጋ ምውራድ ኣትያ ኣላ።`,
-        `ኣብ ቃልሲ ድሕነት ፕሪምየር ሊግ ${ft} ብ${v.focusPts} ነጥቢ ${fRank} ትርከብ ኣላ።`,
-        `${ft} ድሕሪ ናይ ቀረባ ውጽኢታት ፕሪምየር ሊግ ብ${v.focusPts} ነጥቢ ${fRank} ወሪዳ ኣላ።`,
+        `${ft} ኣብ ሰሌዳ ፕሪምየር ሊግ ብ${v.focusPts} ነጥቢ ${fRankAb} ብምውራድ ናብ ዞባ ሓደጋ ምውራድ ኣትያ ኣላ።`,
+        `ኣብ ቃልሲ ደረጃ ምውራድ ካብ ፕሪምየር ሊግ ${ft} ብ${v.focusPts} ነጥቢ ${fRankAb} ተቐሚጣ ኣላ።`,
+        `${ft} ድሕሪ ናይ ቀረባ ውጽኢታት ፕሪምየር ሊግ ብ${v.focusPts} ነጥቢ ${fRankAb} ወሪዳ ኣላ።`,
       ];
-    } else if (trigger === 'TOP4_CHANGE' && v.focusTeam) {
-      const ft = trClubTi(v.focusTeam);
-      const fRank = trRankPhraseTi(v.focusPos, { withAb: true });
-      hooks = [
-        `${ft} ብ${v.focusPts} ነጥቢ ${fRank} ብምሓዝ ናብ ላዕለዎት 4 ፕሪምየር ሊግ ኣትያ ኣላ።`,
-        `ኣብ ቅድድም ላዕለዎት 4 ፕሪምየር ሊግ ${ft} ብ${v.focusPts} ነጥቢ ${fRank} ሒዛ ኣላ።`,
-        `${ft} ኣብ ሰሌዳ ፕሪምየር ሊግ ብ${v.focusPts} ነጥቢ ${fRank} ብምድያብ ዕድል ሻምፕዮንስ ሊግ ኣሐዪላ ኣላ።`,
-      ];
+      if (v.r17Team && v.r18Team) {
+        const r17 = trClubTi(v.r17Team);
+        const r18 = trClubTi(v.r18Team);
+        evidences = v.rGap === 0
+          ? [
+              `ድሕሪ ${v.r17Played} ጸወታታት ${r17} ብ${v.r17Pts} ነጥቢ ኣብ መበል 17 ደረጃ ክትቅመጥ ከላ፡ ${r18} ብማዕረ ${v.r18Pts} ነጥቢ ኣብ መበል 18 ደረጃ ተቐሚጣ ኣላ።`,
+              `ኣብ ቃልሲ ደረጃ ምውራድ ${r17} (${v.r17Pts} ነጥቢ ካብ ${v.r17Played} ጸወታታት)ን ${r18} (${v.r18Pts} ነጥቢ)ን ማዕረ ኮይነን ኣለዋ።`,
+              `ድሕሪ ${v.r17Played} ጸወታታት ${r17} መበል 17 ደረጃ ብ${v.r17Pts} ነጥቢ ክትሕዝ ከላ፡ ${r18} ብማዕረ ${v.r18Pts} ነጥቢ ኣብ መበል 18 ደረጃ ተቐሚጣ ኣላ።`,
+            ]
+          : [
+              `ድሕሪ ${v.r17Played} ጸወታታት ${r17} ብ${v.r17Pts} ነጥቢ ኣብ መበል 17 ደረጃ ክትቅመጥ ከላ፡ ${r18} ብ${v.rGap} ነጥቢ ድሒራ ብ${v.r18Pts} ነጥቢ ኣብ መበል 18 ደረጃ ተቐሚጣ ኣላ።`,
+              `ኣብ ታሕተዋይ ክፋል ሰሌዳ ${r17} ካብ ${v.r17Played} ጸወታታት ${v.r17Pts} ነጥቢ ክትእክብ ከላ፡ ${r18} ብ${v.r18Pts} ነጥቢ (${v.rGap} ነጥቢ ድሒራ) ኣብ መበል 18 ደረጃ ተቐሚጣ ኣላ።`,
+              `${r17} ብ${v.r17Pts} ነጥቢ መበል 17 ደረጃ ክትሕዝ ከላ (${v.r17Played} ጸወታታት)፡ ${r18} ብ${v.rGap} ነጥቢ ድሒራ ብ${v.r18Pts} ነጥቢ ኣብ ዞባ ምውራድ ትርከብ።`,
+            ];
+        consequences = [
+          `${r18} ክሳብ ሕጂ ${v.r18Gd} ፍልልይ ሸቶ ሒዛ ካብ ምውራድ ንምድሓን ትቃለስ ኣላ።`,
+          `ኣብ ፍልልይ ሸቶ ድማ ${r18} ${v.r18Gd} ሒዛ ኣላ።`,
+          `${r18} ብ${v.r18Gd} ፍልልይ ሸቶ ኣብ ቃልሲ ድሕነት ፕሪምየር ሊግ ትርከብ ኣላ።`,
+        ];
+      }
     } else if (trigger === 'STREAK_MILESTONE' && v.streakKind === 'WIN_STREAK' && v.focusTeam) {
       const ft = trClubTi(v.focusTeam);
+      const fRankAb = trRankPhraseTi(v.focusPos, { withAb: true });
+      const fRankBare = trRankPhraseTi(v.focusPos, { withAb: false });
       hooks = [
         `${ft} ኣብ ፕሪምየር ሊግ ${v.streakCount} ተኸታተልቲ ዓወታት ብምምዝጋብ ሓያል ብቕዓት ኣርእያ ኣላ።`,
         `ኣብ ፕሪምየር ሊግ ${ft} ብ${v.streakCount} ተኸታተልቲ ዓወታት ደረጃኣ ኣሐዪላ ኣላ።`,
         `${ft} ኣብ ዝሓለፉ ${v.streakCount} ጸወታታት ፕሪምየር ሊግ ሙሉእ ነጥቢ ሓፊሳ ኣላ።`,
+      ];
+      evidences = [
+        `ድሕሪ ${v.focusPlayed || v.played1} ጸወታታት ${ft} ብ${v.focusPts} ነጥቢ ${fRankAb} ተቐሚጣ ኣላ።`,
+        `${ft} ካብ ${v.focusPlayed || v.played1} ጸወታታት ${v.focusPts} ነጥቢ ብምእካብ ${fRankBare} ሒዛ ኣላ።`,
+        `በዚ ጽቡቕ ጉዕዞ ${ft} ድሕሪ ${v.focusPlayed || v.played1} ጸወታታት ብ${v.focusPts} ነጥቢ ${fRankAb} ተቐሚጣ ኣላ።`,
+      ];
+      consequences = [
+        `${ft} ክሳብ ሕጂ ${v.focusGd || v.gd1} ፍልልይ ሸቶ ሒዛ ኣላ።`,
+        `ኣብ ፍልልይ ሸቶ ድማ ${ft} ${v.focusGd || v.gd1} ብምምዝጋብ ሓያል መጥቃዕቲ ኣርእያ ኣላ።`,
+        `${ft} ኣብዚ ጉዕዞ ${v.focusGd || v.gd1} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
+      ];
+    } else if (trigger === 'NEW_LEADER') {
+      hooks = [
+        `${t1} ን${t2} ቀዲማ ሓዳስ መራሒት ሰሌዳ ፕሪምየር ሊግ ኮይና ኣላ።`,
+        `ኣብ ሰሌዳ ፕሪምየር ሊግ ${t1} ን${t2} ቀዲማ መሪሕነት ጨቢጣ ኣላ።`,
+        `${t1} ኣብ ቅድድም ዋንጫ ፕሪምየር ሊግ ን${t2} ቀዲማ ናብ ቀዳማይ ደረጃ ደዪባ ኣላ።`,
       ];
     } else {
       hooks = [
@@ -598,36 +708,40 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       ];
     }
 
-    const evidences =
-      v.gap === 0
-        ? [
-            `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-            `ኣብ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-            `${t1} ካብ ${v.played1} ጸወታታት ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብማዕረ ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-          ]
-        : [
-            `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-            `ኣብ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢ (${v.gap} ነጥቢ ድሒራ) ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-            `${t1} ካብ ${v.played1} ጸወታታት ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ርሒቓ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-          ];
+    if (!evidences) {
+      evidences =
+        v.gap === 0
+          ? [
+              `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+              `ኣብ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+              `${t1} ካብ ${v.played1} ጸወታታት ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብማዕረ ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+            ]
+          : [
+              `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+              `ኣብ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢ (${v.gap} ነጥቢ ድሒራ) ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+              `${t1} ካብ ${v.played1} ጸወታታት ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ርሒቓ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+            ];
+    }
 
-    const consequences = v.hasHome && v.homeL === 0 && v.homeW >= 3
-      ? [
-          `${t1} ኣብ ሜዳኣ ናይ ዘይተሳዓርነት ጉዕዞ ብምዕቃብ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
-          `ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ብምሓዝ ${t1} ናይ ዘይተሳዓርነት ጉዕዞ ዓቂባ ኣላ።`,
-          `${t1} ኣብ ሜዳኣ ክሳብ ሕጂ ከይተሳዕረት ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
-        ]
-      : v.hasHome
+    if (!consequences) {
+      consequences = v.hasHome && v.homeL === 0 && v.homeW >= 3
         ? [
-            `${t1} ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
-            `ኣብ ናይ ሜዳኣ ጸወታታት ${t1} ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
-            `ክሳብ ሕጂ ${t1} ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣመዝጊባ ኣላ።`,
+            `${t1} ኣብ ሜዳኣ ናይ ዘይተሳዓርነት ጉዕዞ ብምዕቃብ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
+            `ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ብምሓዝ ${t1} ናይ ዘይተሳዓርነት ጉዕዞ ዓቂባ ኣላ።`,
+            `${t1} ኣብ ሜዳኣ ክሳብ ሕጂ ከይተሳዕረት ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
           ]
-        : [
-            `${t1} ${v.gd1} ፍልልይ ሸቶ ሒዛ ኣላ።`,
-            `ኣብ ፍልልይ ሸቶ ድማ ${t1} ${v.gd1} ሒዛ ኣላ።`,
-            `${t1} ክሳብ ሕጂ ${v.gd1} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
-          ];
+        : v.hasHome
+          ? [
+              `${t1} ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
+              `ኣብ ናይ ሜዳኣ ጸወታታት ${t1} ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`,
+              `ክሳብ ሕጂ ${t1} ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣመዝጊባ ኣላ።`,
+            ]
+          : [
+              `${t1} ${v.gd1} ፍልልይ ሸቶ ሒዛ ኣላ።`,
+              `ኣብ ፍልልይ ሸቶ ድማ ${t1} ${v.gd1} ሒዛ ኣላ።`,
+              `${t1} ክሳብ ሕጂ ${v.gd1} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
+            ];
+    }
 
     return composeThreeBlocks(seed, `PL_TABLE_DELTA:${trigger}`, hooks, evidences, consequences, { avoidSkeletonId });
   }
@@ -810,12 +924,12 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       // Inverted Pyramid: jump straight from result hook to match control & shot stats (no headline copy-paste)
       const statLines = pickVariant(`${seed}:stats`, [
         [
-          `${dtLead}${h} ${v.hPoss}% ዋንነት ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.hShots} ፈተነታት ገይራ ካብኦም ${v.hOn} ናብ ሸቶ ቀኒዖም።`,
-          `${a} ብወገና ${v.aPoss}% ዋንነት ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.aShots} ፈተነታት ገይራ ካብኦም ${v.aOn} ናብ ሸቶ ቀኒዖም።`,
+          `${dtLead}${h} ${v.hPoss}% ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.hShots} ፈተነታት ገይራ ካብኦም ${v.hOn} ናብ ሸቶ ቀኒዖም።`,
+          `${a} ብወገና ${v.aPoss}% ኩዕሶ ክትቆጻጸር እንከላ፡ ${v.aShots} ፈተነታት ገይራ ካብኦም ${v.aOn} ናብ ሸቶ ቀኒዖም።`,
         ],
         [
-          `${dtLead}${h} ${v.hPoss}% ዋንነት ኩዕሶ ተቆጻጺራ ${v.hShots} ፈተነታት ኣካይዳ፣ ${v.hOn} ድማ ናብ ሸቶ ቀኒዖም።`,
-          `${a} ድማ ${v.aPoss}% ዋንነት ኩዕሶ ተቆጻጺራ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
+          `${dtLead}${h} ${v.hPoss}% ኩዕሶ ተቆጻጺራ ${v.hShots} ፈተነታት ኣካይዳ፣ ${v.hOn} ድማ ናብ ሸቶ ቀኒዖም።`,
+          `${a} ድማ ${v.aPoss}% ኩዕሶ ተቆጻጺራ ካብ ${v.aShots} ፈተነታት ${v.aOn} ናብ ሸቶ ኣቕኒዓ።`,
         ],
       ]);
       rendered = `${lead} ${statLines[0]} ${statLines[1]}`;

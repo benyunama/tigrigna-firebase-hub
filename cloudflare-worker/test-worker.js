@@ -301,12 +301,38 @@ async function main() {
   assert.equal(fastCron.ok, true);
   assert.equal(fastCron.workflowFile, 'sync-sports-fast.yml');
 
-  // 11. GET /live-pl returns live & halftime PL matches with scorers + 60s cache + soft-fail
+  // 11. GET /live-pl returns live & halftime matches across PL, La Liga (PD), and Serie A (SA) + 60s cache + soft-fail
   const liveRes = await worker.fetch(
     new Request('https://leon-ai-gateway.workers.dev/live-pl'),
     {
       __fetchImpl: async (u) => {
-        assert.ok(String(u).includes('eng.1/scoreboard'));
+        const urlStr = String(u);
+        if (urlStr.includes('esp.1/scoreboard')) {
+          return new Response(
+            JSON.stringify({
+              events: [
+                {
+                  id: '801',
+                  competitions: [
+                    {
+                      status: { displayClock: "72'", type: { state: 'in', name: 'STATUS_IN_PROGRESS', shortDetail: "72'" } },
+                      competitors: [
+                        { homeAway: 'home', score: '1', team: { id: '86', shortDisplayName: 'Real Madrid' } },
+                        { homeAway: 'away', score: '1', team: { id: '83', shortDisplayName: 'Barcelona' } },
+                      ],
+                      details: [],
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (urlStr.includes('ita.1/scoreboard')) {
+          return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        assert.ok(urlStr.includes('eng.1/scoreboard'));
         return new Response(
           JSON.stringify({
             events: [
@@ -384,7 +410,9 @@ async function main() {
   assert.equal(liveRes.headers.get('Cache-Control'), 'public, max-age=60');
   const liveJson = await liveRes.json();
   assert.ok(liveJson.updatedAt);
-  assert.equal(liveJson.live.length, 2);
+  assert.deepEqual(liveJson.leagues, ['PL', 'PD', 'SA']);
+  assert.equal(liveJson.live.length, 3);
+  assert.equal(liveJson.live[0].comp, 'PL');
   assert.equal(liveJson.live[0].home, 'Arsenal');
   assert.equal(liveJson.live[0].awayScore, 1);
   assert.equal(liveJson.live[0].clock, "63'");
@@ -396,6 +424,8 @@ async function main() {
   assert.equal(liveJson.live[0].scorers[1].team, 'a');
   assert.equal(liveJson.live[1].clock, 'HT');
   assert.equal(liveJson.live[1].state, 'PAUSED');
+  assert.equal(liveJson.live[2].comp, 'PD');
+  assert.equal(liveJson.live[2].home, 'Real Madrid');
 
   // Soft-fail on upstream error returns HTTP 200 with live: []
   const liveErrRes = await worker.fetch(

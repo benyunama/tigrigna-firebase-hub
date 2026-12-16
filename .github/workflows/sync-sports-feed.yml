@@ -22,9 +22,9 @@ on:
         default: false
         type: boolean
       active_leagues:
-        description: 'Active league scope (default PL; set ALL for Big-5 + UCL)'
+        description: 'Active league scope (default PL,PD,SA — Premier League, La Liga, Serie A; set ALL for Big-5 + UCL)'
         required: false
-        default: 'PL'
+        default: 'PL,PD,SA'
         type: string
 
 concurrency:
@@ -62,5 +62,5 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
-          ACTIVE_LEAGUES: ${{ inputs.active_leagues || vars.ACTIVE_LEAGUES || 'PL' }}
+          ACTIVE_LEAGUES: ${{ inputs.active_leagues || vars.ACTIVE_LEAGUES || 'PL,PD,SA' }}
         run: node scripts/sync-sports-cli.js --max=${{ inputs.max_articles || '25' }} ${{ inputs.purge_existing && '--purge-existing' || '' }}

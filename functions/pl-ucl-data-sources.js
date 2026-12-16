@@ -40,11 +40,11 @@ const COMP_META_BY_CODE = Object.freeze(
 );
 
 const COVERED_COMP_CODES = Object.freeze(BIG5_AND_UCL_LEAGUES.map((lg) => lg.code));
-const DEFAULT_ACTIVE_LEAGUES = 'PL';
+const DEFAULT_ACTIVE_LEAGUES = 'PL,PD,SA';
 
 /**
- * Parses `ACTIVE_LEAGUES` (env string, CSV string, or array; defaults to `'PL'`).
- * Supports `'PL'`, `'PL,CL'`, `'ALL'` / `'BIG5'` so Big-5/UCL can be re-enabled cleanly anytime.
+ * Parses `ACTIVE_LEAGUES` (env string, CSV string, or array; defaults to `'PL,PD,SA'` — Premier League, La Liga, Serie A).
+ * Supports `'PL'`, `'PL,PD,SA'`, `'PL,CL'`, `'ALL'` / `'BIG5'` so any league subset can be configured cleanly.
  */
 function resolveActiveLeagues(rawOrEnv = DEFAULT_ACTIVE_LEAGUES) {
   let raw = rawOrEnv;
@@ -68,7 +68,7 @@ function resolveActiveLeagues(rawOrEnv = DEFAULT_ACTIVE_LEAGUES) {
   }
 
   const valid = [...new Set(tokens.filter((c) => Boolean(COMP_META_BY_CODE[c])))];
-  const codes = valid.length > 0 ? valid : ['PL'];
+  const codes = valid.length > 0 ? valid : ['PL', 'PD', 'SA'];
   return {
     raw: codes.join(','),
     codes,
@@ -1290,7 +1290,9 @@ async function fetchEspnPlUcl({
     ? Number(maxSummariesPerComp)
     : activeCfg.isPlOnly
       ? 15
-      : 4;
+      : activeCfg.codes.length <= 3
+        ? 8
+        : 4;
   const leagues = BIG5_AND_UCL_LEAGUES.filter((lg) => activeCfg.set.has(lg.code)).map((lg) => ({
     slug: lg.espnSlug,
     comp: lg.code,

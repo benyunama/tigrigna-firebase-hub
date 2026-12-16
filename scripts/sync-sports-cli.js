@@ -301,7 +301,7 @@ async function main() {
     const stories = buildPlUclFormulaStories({
       sources: res.sources,
       activeLeagues: activeCfg.codes,
-      usePlAngleEngine: activeCfg.isPlOnly,
+      usePlAngleEngine: activeCfg.set.has('PL'),
     });
     console.log(`\n=== GENERATED STORIES (${stories.length}, activeLeagues=${activeCfg.raw}) ===`);
     stories.forEach((st, idx) => {

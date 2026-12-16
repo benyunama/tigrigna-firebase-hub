@@ -91,6 +91,7 @@ const AMHARIC_ONLY_MARKERS = Object.freeze([
   'እስከ',
   'ከሆነ',
   'ብቻ',
+  'ትኽክለኛነት',
 ]);
 
 const AMHARIC_MARKER_PATTERNS = Object.freeze(
@@ -645,9 +646,14 @@ function normalizeTigrignaCanonical(rawText) {
   out = out.replace(ORDINAL_OVER_10_RE, 'ኣብ መበል $1 ደረጃ');
   if (out !== beforeOrd10) repairs.push('ordinal_over_10_normalized');
 
-  // 5e. Feminine club appointment verb (`ሰምያ`), no country + league together, and wonderkid translation
+  // 5e. Feminine club appointment verb (`ሰምያ`), feminine goal verb (`ብዘመዝገባ`), Amharic `ትኽክለኛነት`, standings `ኣብ` pairing, no country + league together, and wonderkid translation
   const beforeClubGram = out;
   out = out.replace(CLUB_FEMININE_SEMYA_RE, '$1 ሰምያ');
+  out = out.replace(/ብዘመዝገቦ\s+((?:ወሳኒት\s+|መዐወቲት\s+)?ሸቶ)/g, 'ብዘመዝገባ $1');
+  out = out.replace(/ትኽክለኛነት/g, 'ውጽኢታውነት');
+  out = out.replace(/ዋንነት\s+ኩዕሶ\s+(ክትቆጻጸር|ተቆጻጺራ)/g, 'ኩዕሶ $1');
+  out = out.replace(/ኣብ\s+((?:መበል\s+\d+|\d+ይ)\s+ደረጃ)\s+(ሒዛ|ክትሕዝ)/g, '$1 $2');
+  out = out.replace(/ደረጃ\s+ተሪፋ\s+ኣላ/g, 'ደረጃ ተቐሚጣ ኣላ');
   out = out.replace(LEAGUE_PLUS_NATIONALITY_RE, '$1 $2');
   out = out.replace(NATIONALITY_PLUS_LEAGUE_RE, '$1 $2');
   out = out.replace(/\bw[ou]nderkids?\b/gi, 'ተኣምራታዊ በዓል ተውህቦ');

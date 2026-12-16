@@ -177,6 +177,9 @@ function buildPlFixturePreviewCandidates({
     if (!hRow || !aRow) continue;
 
     const dateStr = formatHumanDate(fx.utcDate);
+    const rawKo = String(fx.utcDate || '').slice(11, 16);
+    const kickoffTime = /^\d{2}:\d{2}$/.test(rawKo) && rawKo !== '00:00' ? rawKo : '';
+    const isRivalry = isMesatiEligibleMatch({ home: fx.home, away: fx.away, homePos: 99, awayPos: 99 });
     const hTop = scorerByClub[homeKey] || null;
     const aTop = scorerByClub[awayKey] || null;
     const hForm = formByKey[`PL:${homeKey}`] || null;
@@ -186,7 +189,7 @@ function buildPlFixturePreviewCandidates({
         : null;
 
     const lines = [
-      `${fx.home} faces ${fx.away} in the Premier League${dateStr ? ` on ${dateStr}` : ''}.`,
+      `${fx.home} faces ${fx.away} in the Premier League${dateStr ? ` on ${dateStr}${kickoffTime ? ` at ${kickoffTime}` : ''}` : ''}.`,
       `${fx.home} are ${ordinalEn(hRow.position)} with ${hRow.points} points and ${fx.away} are ${ordinalEn(aRow.position)} with ${aRow.points}.`,
     ];
 
@@ -233,6 +236,8 @@ function buildPlFixturePreviewCandidates({
           home: fx.home,
           away: fx.away,
           dateStr,
+          kickoffTime,
+          isRivalry,
           homePos: hRow.position,
           homePts: hRow.points,
           awayPos: aRow.position,
@@ -447,10 +452,31 @@ function buildPlResultAngleCandidates({
         : Math.round(box.away.possessionPct)
       : 0;
 
-    const primaryScorers = !isDraw && !homeWon
+    const events = Array.isArray(espnMatch?.events) && espnMatch.events.length > 0
+      ? espnMatch.events
+      : Array.isArray(m.events)
+        ? m.events
+        : [];
+    const goalEvents = events.filter((e) => e && e.kind === 'G' && e.player && typeof e.min === 'number');
+    const winSide = homeWon ? 'h' : 'a';
+    const winnerGoalEvents = isDraw ? goalEvents : goalEvents.filter((e) => e.team === winSide);
+    const primaryGoalEvents = winnerGoalEvents.length > 0 ? winnerGoalEvents : goalEvents;
+
+    let primaryScorers = !isDraw && !homeWon
       ? fplFixture?.goals?.away || []
       : fplFixture?.goals?.home || fplFixture?.goals?.away || [];
     const primaryScorerTeam = !isDraw && !homeWon ? m.away : m.home;
+    if (primaryScorers.length === 0 && primaryGoalEvents.length > 0) {
+      const byName = new Map();
+      for (const ge of primaryGoalEvents) {
+        const prev = byName.get(ge.player) || { name: ge.player, count: 0, mins: [], pen: false };
+        prev.count += 1;
+        prev.mins.push(ge.min);
+        if (ge.pen) prev.pen = true;
+        byName.set(ge.player, prev);
+      }
+      primaryScorers = [...byName.values()];
+    }
 
     const scoreStr = isDraw
       ? `${m.homeScore}-${m.awayScore}`
@@ -490,37 +516,65 @@ function buildPlResultAngleCandidates({
     const hPassAcc = typeof box?.home?.passPct === 'number' ? box.home.passPct : null;
     const aPassAcc = typeof box?.away?.passPct === 'number' ? box.away.passPct : null;
     const hasPassStats = hPasses !== null && aPasses !== null && hPassAcc !== null && aPassAcc !== null;
-    const enDateLead = dateStr ? `On ${dateStr}, ` : '';
+    const usePassEvidence = Boolean(hasBoxScore && hasPassStats && verdict.angle === 'LATE_DRAMA');
+    const isOneNilSingleGoal = !isDraw && m.homeScore + m.awayScore === 1 && primaryScorers.length === 1;
+    // Prioritize Goalscorers & Match Flow over boilerplate possession (keep possession for SMASH_AND_GRAB or when no scorers exist)
+    const preferScorersOverBox =
+      !usePassEvidence &&
+      verdict.angle !== 'SMASH_AND_GRAB' &&
+      (primaryScorers.length > 0 || primaryGoalEvents.length > 0);
 
-    if (hasBoxScore && hasPassStats && verdict.angle === 'LATE_DRAMA') {
+    if (usePassEvidence) {
       lines.push(
-        `${enDateLead}${m.home} completed ${hPasses} passes (${hPassAcc}%) with ${box.home.totalShots} shots while ${m.away} had ${aPasses} passes (${aPassAcc}%) and ${box.away.totalShots} shots.`
+        `${m.home} completed ${hPasses} passes at ${hPassAcc}% accuracy with ${box.home.totalShots} shots while ${m.away} had ${aPasses} passes at ${aPassAcc}% and ${box.away.totalShots} shots.`
       );
+    } else if (preferScorersOverBox) {
+      const top = primaryScorers[0];
+      const topMin = top?.mins?.[0] || primaryGoalEvents[0]?.min || 0;
+      if (isOneNilSingleGoal && top) {
+        lines.push(
+          topMin > 0
+            ? `${top.name} scored the winning goal for ${primaryScorerTeam} in minute ${topMin}.`
+            : `${top.name} scored the winning goal for ${primaryScorerTeam}.`
+        );
+      } else if (primaryScorers.length > 1) {
+        lines.push(`${primaryScorers[0].name} and ${primaryScorers[1].name} scored for ${primaryScorerTeam}.`);
+      } else if (top && top.count > 1) {
+        lines.push(`${top.name} scored ${top.count} goals to lead ${primaryScorerTeam} to victory.`);
+      } else if (top) {
+        lines.push(
+          topMin > 0
+            ? `${top.name} scored for ${primaryScorerTeam} in minute ${topMin}.`
+            : `${top.name} scored for ${primaryScorerTeam}.`
+        );
+      }
     } else if (hasBoxScore) {
       lines.push(
-        `${enDateLead}${m.home} had ${hPoss}% possession with ${box.home.totalShots} shots (${box.home.shotsOnTarget} on target) while ${m.away} had ${aPoss}% and ${box.away.totalShots} (${box.away.shotsOnTarget} on target).`
-      );
-    } else if (primaryScorers.length > 0) {
-      const top = primaryScorers[0];
-      lines.push(
-        primaryScorers.length > 1
-          ? `${enDateLead}${primaryScorers[0].name} and ${primaryScorers[1].name} scored for ${primaryScorerTeam}.`
-          : top.count > 1
-            ? `${enDateLead}${top.name} scored ${top.count} goals for ${primaryScorerTeam}.`
-            : `${enDateLead}${top.name} scored for ${primaryScorerTeam}.`
+        `${m.home} controlled ${hPoss}% possession with ${box.home.totalShots} shots (${box.home.shotsOnTarget} on target) while ${m.away} had ${aPoss}% and ${box.away.totalShots} (${box.away.shotsOnTarget} on target).`
       );
     } else {
-      lines.push(`${enDateLead}both Premier League clubs competed intensely.`);
+      lines.push(`Both Premier League clubs competed intensely throughout the match.`);
     }
 
-    if (wRow && lRow) {
+    // Selective standings reminders: ONLY include standings when a club is in Title (<=2), Top-4/5 (<=5), Relegation (>=17), or SHOCK_UPSET
+    const showStandings = Boolean(
+      wRow &&
+        lRow &&
+        (wRow.position <= 5 || lRow.position <= 5 || wRow.position >= 17 || lRow.position >= 17 || verdict.angle === 'SHOCK_UPSET')
+    );
+
+    if (showStandings) {
       lines.push(
-        `${winner} move to ${ordinalEn(wRow.position)} with ${wRow.points} points while ${loser} are ${ordinalEn(lRow.position)} with ${lRow.points}.`
+        `${winner} sit ${ordinalEn(wRow.position)} with ${wRow.points} points while ${loser} are ${ordinalEn(lRow.position)} with ${lRow.points}.`
       );
-    } else if (verdict.eloGap > 0) {
-      lines.push(`${loser} entered with ${verdict.lElo} Elo, ${verdict.eloGap} above ${winner} (${verdict.wElo}).`);
+    } else if (verdict.angle === 'SHOCK_UPSET') {
+      lines.push(`${winner} claimed a major Premier League upset over ${loser}.`);
+    } else if (hasBoxScore && preferScorersOverBox) {
+      lines.push(
+        `${m.home} finished with ${box.home.totalShots} shots (${box.home.shotsOnTarget} on target) compared to ${box.away.totalShots} (${box.away.shotsOnTarget} on target) for ${m.away}.`
+      );
     } else {
-      lines.push(`The result reshapes the Premier League table.`);
+      lines.push(`Both clubs now turn focus to the next Premier League round.`);
     }
 
     const deltaHash = computeDeltaHash('PL_RESULT_ANGLE', [
@@ -581,7 +635,10 @@ function buildPlResultAngleCandidates({
           lateGoalIsEqualizer: Boolean(verdict.lateGoalIsEqualizer),
           dateStr,
           hasBoxScore,
-          usePassEvidence: Boolean(hasBoxScore && hasPassStats && verdict.angle === 'LATE_DRAMA'),
+          usePassEvidence,
+          preferScorersOverBox,
+          isOneNilSingleGoal,
+          showStandings,
           hPasses: hPasses || 0,
           aPasses: aPasses || 0,
           hPassAcc: hPassAcc || 0,
@@ -594,15 +651,13 @@ function buildPlResultAngleCandidates({
           aOn: box?.away?.shotsOnTarget || 0,
           primaryScorers,
           primaryScorerTeam,
+          primaryGoalMin: primaryScorers[0]?.mins?.[0] || primaryGoalEvents[0]?.min || 0,
           homePos: hRow?.position || 0,
           awayPos: aRow?.position || 0,
-          winnerPos: wRow?.position || 0,
-          winnerPts: wRow?.points || 0,
-          loserPos: lRow?.position || 0,
-          loserPts: lRow?.points || 0,
-          eloGap: verdict.eloGap || 0,
-          wElo: verdict.wElo || 0,
-          lElo: verdict.lElo || 0,
+          winnerPos: showStandings ? wRow?.position || 0 : 0,
+          winnerPts: showStandings ? wRow?.points || 0 : 0,
+          loserPos: showStandings ? lRow?.position || 0 : 0,
+          loserPts: showStandings ? lRow?.points || 0 : 0,
         },
       },
     });
@@ -727,29 +782,51 @@ function buildPlTableDeltaCandidate({ standings, previousState = null, now = new
 
   const p1 = standings.total[0];
   const p2 = standings.total[1];
+  const p4 = standings.total[3] || null;
+  const p5 = standings.total[4] || null;
+  const p17 = standings.total[16] || null;
+  const p18 = standings.total[17] || null;
   const gap = (Number(p1.points) || 0) - (Number(p2.points) || 0);
   const p1Key = p1.teamKey || normalizePlClubKey(p1.team);
   const homeRow = (standings.home || []).find((r) => (r.teamKey || normalizePlClubKey(r.team)) === p1Key) || null;
   const focus = delta.focusRow || null;
 
-  const lines = [
-    `${p1.team} lead the Premier League with ${p1.points} points after ${p1.playedGames} matches.`,
-    gap === 0
-      ? `${p2.team} follow in second on ${p2.points} points with ${formatSignedInt(p2.goalDifference)} goal difference.`
-      : `${p2.team} follow in second with ${p2.points} points, ${gap} ${gap === 1 ? 'point' : 'points'} behind.`,
-  ];
-  if (delta.trigger === 'TOP4_CHANGE' && focus) {
-    lines[0] = `${focus.team} moved into the Premier League top 4 in ${ordinalEn(focus.position)} with ${focus.points} points.`;
-  } else if (delta.trigger === 'RELEGATION_CHANGE' && focus) {
-    lines[0] = `${focus.team} dropped to ${ordinalEn(focus.position)} in the relegation zone with ${focus.points} points.`;
+  let lines;
+  let lead;
+  if (delta.trigger === 'TOP4_CHANGE' && focus && p4 && p5) {
+    const gap45 = (Number(p4.points) || 0) - (Number(p5.points) || 0);
+    lead = `${focus.team} enter Premier League top four`;
+    lines = [
+      `${focus.team} moved into the Premier League top 4 in ${ordinalEn(focus.position)} with ${focus.points} points.`,
+      `Fourth-placed ${p4.team} have ${p4.points} points after ${p4.playedGames} matches while fifth-placed ${p5.team} sit ${gap45} ${gap45 === 1 ? 'point' : 'points'} behind on ${p5.points}.`,
+      `${p4.team} hold a ${formatSignedInt(p4.goalDifference)} goal difference in the Champions League qualification race.`,
+    ];
+  } else if (delta.trigger === 'RELEGATION_CHANGE' && focus && p17 && p18) {
+    const gapRel = (Number(p17.points) || 0) - (Number(p18.points) || 0);
+    lead = `${focus.team} drop into Premier League relegation zone`;
+    lines = [
+      `${focus.team} dropped to ${ordinalEn(focus.position)} in the relegation zone with ${focus.points} points.`,
+      `Seventeenth-placed ${p17.team} have ${p17.points} points after ${p17.playedGames} matches while eighteenth-placed ${p18.team} trail by ${gapRel} ${gapRel === 1 ? 'point' : 'points'} on ${p18.points}.`,
+      `${p18.team} currently carry a ${formatSignedInt(p18.goalDifference)} goal difference in the fight to avoid relegation.`,
+    ];
   } else if (delta.trigger === 'STREAK_MILESTONE' && delta.streakKind === 'WIN_STREAK' && focus) {
-    lines[0] = `${focus.team} reached ${delta.streakCount} consecutive Premier League wins.`;
-  }
-
-  if (homeRow && homeRow.playedGames > 0) {
-    lines.push(`At home, ${p1.team} have ${homeRow.won} wins, ${homeRow.draw} draws, and ${homeRow.lost} losses.`);
+    lead = `${focus.team} extend Premier League winning run`;
+    lines = [
+      `${focus.team} reached ${delta.streakCount} consecutive Premier League wins.`,
+      `${focus.team} sit ${ordinalEn(focus.position)} with ${focus.points} points from ${focus.playedGames} matches.`,
+      `${focus.team} hold a ${formatSignedInt(focus.goalDifference)} goal difference during this run.`,
+    ];
   } else {
-    lines.push(`${p1.team} hold a goal difference of ${formatSignedInt(p1.goalDifference)}.`);
+    lead = `${p1.team} lead Premier League ahead of ${p2.team}`;
+    lines = [
+      `${p1.team} lead the Premier League with ${p1.points} points after ${p1.playedGames} matches.`,
+      gap === 0
+        ? `${p2.team} follow in second on ${p2.points} points with ${formatSignedInt(p2.goalDifference)} goal difference.`
+        : `${p2.team} follow in second with ${p2.points} points, ${gap} ${gap === 1 ? 'point' : 'points'} behind.`,
+      homeRow && homeRow.playedGames > 0
+        ? `At home, ${p1.team} have ${homeRow.won} wins, ${homeRow.draw} draws, and ${homeRow.lost} losses.`
+        : `${p1.team} hold a goal difference of ${formatSignedInt(p1.goalDifference)}.`,
+    ];
   }
 
   const deltaHash = computeDeltaHash('PL_TABLE_DELTA', [
@@ -772,7 +849,7 @@ function buildPlTableDeltaCandidate({ standings, previousState = null, now = new
     articleId: `leon_data_${deltaHash}`,
     editorialPriority: delta.editorialPriority,
     publishedAt: now,
-    lead: `${p1.team} lead Premier League ahead of ${p2.team}`,
+    lead,
     lines,
     nlg: {
       template: 'PL_TABLE_DELTA',
@@ -795,6 +872,22 @@ function buildPlTableDeltaCandidate({ standings, previousState = null, now = new
         focusTeam: focus?.team || '',
         focusPos: focus?.position || 0,
         focusPts: focus?.points || 0,
+        focusPlayed: focus?.playedGames || p1.playedGames || 0,
+        focusGd: focus ? formatSignedInt(focus.goalDifference) : '',
+        c4Team: p4?.team || '',
+        c4Pts: p4?.points || 0,
+        c4Played: p4?.playedGames || 0,
+        c4Gd: p4 ? formatSignedInt(p4.goalDifference) : '',
+        c5Team: p5?.team || '',
+        c5Pts: p5?.points || 0,
+        c5Gap: p4 && p5 ? Math.max(0, (Number(p4.points) || 0) - (Number(p5.points) || 0)) : 0,
+        r17Team: p17?.team || '',
+        r17Pts: p17?.points || 0,
+        r17Played: p17?.playedGames || 0,
+        r18Team: p18?.team || '',
+        r18Pts: p18?.points || 0,
+        r18Gd: p18 ? formatSignedInt(p18.goalDifference) : '',
+        rGap: p17 && p18 ? Math.max(0, (Number(p17.points) || 0) - (Number(p18.points) || 0)) : 0,
       },
     },
   };

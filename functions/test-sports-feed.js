@@ -90,6 +90,7 @@ const {
   decodeXmlEntities,
   isFootballStory,
   isPremierLeagueStory,
+  isActiveLeagueStory,
   DEFAULT_ACTIVE_LEAGUES,
   EDITORIAL_STATE_DOC_ID,
   EDITORIAL_STATE_MAX_BYTES,
@@ -1606,7 +1607,7 @@ async function main() {
   assert.equal(formatFullPlayerName('Jan Paul', 'van Hecke', 'Van Hecke'), 'Jan Paul van Hecke');
   assert.equal(formatFullPlayerName('João Pedro', 'Junqueira de Jesus', 'João Pedro'), 'João Pedro');
   const boxTi = allDeterministic.find((s) => s.formula === 'ESPN_BOX_SCORE').tiBody;
-  assert.ok(boxTi.includes('ዋንነት ኩዕሶ') && boxTi.includes('ፈተነታት') && !boxTi.includes('ፍተነታት') && boxTi.includes('ናብ ሸቶ') && boxTi.includes('ኣብ ዝተኻየደ እዚ ጸወታ') && /\dብ\d/.test(boxTi));
+  assert.ok(boxTi.includes('ኩዕሶ') && !boxTi.includes('ዋንነት ኩዕሶ ክትቆጻጸር') && !boxTi.includes('ዋንነት ኩዕሶ ተቆጻጺራ') && boxTi.includes('ፈተነታት') && !boxTi.includes('ፍተነታት') && boxTi.includes('ናብ ሸቶ') && boxTi.includes('ኣብ ዝተኻየደ እዚ ጸወታ') && /\dብ\d/.test(boxTi));
   const xgTi = allDeterministic.find((s) => s.formula === 'UNDERSTAT_XG_GAP').tiBody;
   assert.ok(
     xgTi.includes('ብስታቲስቲክስ ክትረኽቦ ዝግብኣ ነጥቢ') &&
@@ -2409,23 +2410,36 @@ async function main() {
   console.log('ALL Broadcast NLG, Normalizer & Quality-Gate Refinements PASSED (16/16).');
 
   // 16. Premier League-First Focus, RSS Player Enricher, Story Angle Engine & 3-Block Compositional Synthesis
-  // 16a. ACTIVE_LEAGUES defaults to 'PL', filters RSS & structured stories to PL, keeps Big-5 re-enableable via 'ALL'
-  assert.equal(DEFAULT_ACTIVE_LEAGUES, 'PL');
-  assert.deepEqual(resolveActiveLeagues({}).codes, ['PL']);
-  assert.equal(resolveActiveLeagues({}).isPlOnly, true);
+  // 16a. ACTIVE_LEAGUES defaults to 'PL,PD,SA' (Premier League, La Liga, Serie A), keeps PL-only & ALL configurable
+  assert.equal(DEFAULT_ACTIVE_LEAGUES, 'PL,PD,SA');
+  assert.deepEqual(resolveActiveLeagues({}).codes, ['PL', 'PD', 'SA']);
+  assert.equal(resolveActiveLeagues({}).isPlOnly, false);
+  assert.equal(resolveActiveLeagues('PL').isPlOnly, true);
   assert.equal(resolveActiveLeagues('ALL').codes.length, 6);
   assert.equal(resolveActiveLeagues('PL,CL').isPlOnly, false);
 
-  const plOnlyFromBig5 = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, now: testNow });
-  assert.equal(plOnlyFromBig5.length, 0, 'Default ACTIVE_LEAGUES=PL must filter out pure La Liga/Serie A/Bundesliga structured cards');
+  const plOnlyFromBig5 = buildPlUclFormulaStories({ sources: big5Sources, activeLeagues: 'PL', maxStories: 20, now: testNow });
+  assert.equal(plOnlyFromBig5.length, 0, 'Explicit ACTIVE_LEAGUES=PL must filter out pure La Liga/Serie A/Bundesliga structured cards');
 
-  const plOnlyFromMixed = buildPlUclFormulaStories({ sources: syntheticSources, maxStories: 20, now: testNow });
-  assert.ok(plOnlyFromMixed.length > 0 && plOnlyFromMixed.every((s) => s.tag.endsWith('·PL')), 'Default ACTIVE_LEAGUES=PL must emit ONLY ·PL tags');
+  const focus3FromBig5 = buildPlUclFormulaStories({ sources: big5Sources, maxStories: 20, now: testNow });
+  assert.ok(
+    focus3FromBig5.length > 0 && focus3FromBig5.every((s) => /(?:·PL|·LIGA|·SERA)$/.test(s.tag)),
+    `Default ACTIVE_LEAGUES=PL,PD,SA must emit ONLY PL/LIGA/SERA tags, got: ${focus3FromBig5.map((s) => s.tag).join(',')}`
+  );
+
+  const plOnlyFromMixed = buildPlUclFormulaStories({ sources: syntheticSources, activeLeagues: 'PL', maxStories: 20, now: testNow });
+  assert.ok(plOnlyFromMixed.length > 0 && plOnlyFromMixed.every((s) => s.tag.endsWith('·PL')), 'Explicit ACTIVE_LEAGUES=PL must emit ONLY ·PL tags');
 
   assert.equal(isPremierLeagueStory('Arsenal eye summer midfielder deal', 'Mikel Arteta wants midfield reinforcement.'), true);
   assert.equal(isPremierLeagueStory('PSG chase Lille forward', 'Arsenal are also monitoring the Ligue 1 striker ahead of January.'), true, 'PL club transfer mention on EU feed must pass');
   assert.equal(isPremierLeagueStory('Official: Malaga name new manager', 'Spanish club Malaga appointed a new coach ahead of Sunday match.'), false, 'Pure non-PL story must be skipped in PL mode');
   assert.equal(isPremierLeagueStory('Kwasniok settles Koln payment', 'Bundesliga side Koln agreed terms with coach Lukas Kwasniok.'), false);
+
+  // 3-league RSS focus filter (`PL,PD,SA`): accepts PL, La Liga, Serie A; skips pure Bundesliga / Ligue 1
+  assert.equal(isActiveLeagueStory('Real Madrid extend Lamine Yamal rival deal', 'La Liga title race heats up.'), true);
+  assert.equal(isActiveLeagueStory('Inter Milan top Serie A table', 'Lautaro Martinez scores winner for Inter.'), true);
+  assert.equal(isActiveLeagueStory('Kwasniok settles Koln payment', 'Bundesliga side Koln agreed terms with coach Lukas Kwasniok.'), false);
+  assert.equal(isActiveLeagueStory('Lille defeat Nice in Ligue 1', 'French side Lille won 2-0 on Sunday.'), false);
 
   // 16b. `$0 GPU` RSS Player Context Enricher (unambiguous matching, false-match safety, no duplicates, anti-repeat rotation)
   const mockRoster = [
@@ -2666,8 +2680,9 @@ async function main() {
     },
     'smash_polish_seed'
   );
-  assert.ok(smashResultTi.includes('ዋንነት ኩዕሶ ብምሓዝ ካብ 21 ፈተነታት 8 ናብ ሸቶ ኣቕኒዓ።'), `Expected polished SMASH_AND_GRAB possession: ${smashResultTi}`);
-  assert.ok(smashResultTi.includes('21 ነጥቢ') && smashResultTi.includes('ኣብ መበል 12 ደረጃ'), `Expected concrete rank/points consequence: ${smashResultTi}`);
+  assert.ok(smashResultTi.includes('ኩዕሶ ብምሓዝ ካብ 21 ፈተነታት 8 ናብ ሸቶ ኣቕኒዓ።'), `Expected polished SMASH_AND_GRAB possession: ${smashResultTi}`);
+  assert.equal(smashResultTi.includes('ዋንነት ኩዕሶ'), false, 'No redundant ዋንነት on possession');
+  assert.ok(smashResultTi.includes('21 ነጥቢ') && smashResultTi.includes('መበል 12 ደረጃ'), `Expected concrete rank/points consequence: ${smashResultTi}`);
   assert.equal(smashResultTi.includes('ዓቢ ጽልዋ ኣሕዲሩ ኣሎ'), false);
 
   // 17d. Dynamic RSS-gap budget, non-adjacent interleaving & persistent editorial_state cooldown (< 4 KB)
@@ -2801,6 +2816,72 @@ async function main() {
   assert.equal(checkDialectPurity(lateRendered[0].tiBody).clean, true);
 
   console.log('ALL PL-First Focus, Polishes, Cooldown/Budget, Rich ESPN Timelines & LATE_DRAMA tests PASSED (17/17).');
+
+  // 18. Native Eritrean Tigrigna Editorial Polish (Sections A, B & C)
+  // A1/A3/A4: Feminine goal verb, Amharic `ትኽክለኛነት` bleed guard, pass accuracy `ብ<acc>% ውጽኢታውነት`, `ኣብ` pairing
+  assert.equal(checkDialectPurity('532 ቅብብል ኩዕሶ ብ87% ትኽክለኛነት ኣመዝጊባ።').clean, false, 'Amharic ትኽክለኛነት must trigger dialect purity guard');
+  assert.equal(
+    normalizeTigrignaCanonical('ቡካዮ ሳካ ብዘመዝገቦ ወሳኒት ሸቶ ኣርሰናል ኣብ 1ይ ደረጃ ሒዛ ኣላ፣ ሲቲ ኣብ 2ይ ደረጃ ተሪፋ ኣላ።').text,
+    'ቡካዮ ሳካ ብዘመዝገባ ወሳኒት ሸቶ ኣርሰናል 1ይ ደረጃ ሒዛ ኣላ፣ ሲቲ ኣብ 2ይ ደረጃ ተቐሚጣ ኣላ።'
+  );
+  assert.ok(lateRendered[0].tiBody.includes('ብ87% ውጽኢታውነት'), `Expected clean pass accuracy phrasing: ${lateRendered[0].tiBody}`);
+  assert.equal(lateRendered[0].tiBody.includes('ብ15 ታሕሳስ 2026'), false, 'Match report Sentence 2 must NOT start with date');
+
+  // A5/A6: Exact idioms (comeback, shock upset with zero Elo digits, goal fest, 1-0 winning goal)
+  const comebackTi = renderDeterministicTigrigna({
+    template: 'PL_RESULT_ANGLE',
+    vars: { angle: 'COMEBACK', home: 'Chelsea', away: 'Newcastle', winner: 'Chelsea', loser: 'Newcastle', homeScore: 3, awayScore: 2, htHome: 0, htAway: 2 },
+  }, 'seed_cb_0');
+  assert.ok(comebackTi.includes('ተመሪሓ ድሕሪ ምውዓል') || comebackTi.includes('ገልቢጣ'), `Unexpected comeback wording: ${comebackTi}`);
+  const upsetTi = renderDeterministicTigrigna({
+    template: 'PL_RESULT_ANGLE',
+    vars: { angle: 'SHOCK_UPSET', home: 'Wolves', away: 'Arsenal', winner: 'Wolves', loser: 'Arsenal', homeScore: 2, awayScore: 1, primaryScorers: [{ name: 'Matheus Cunha', count: 2 }], primaryScorerTeam: 'Wolves' },
+  }, 'seed_up_0');
+  assert.ok(upsetTi.includes('ዓቢ ስንባደ ፈጢራ'), `Expected ዓቢ ስንባደ ፈጢራ: ${upsetTi}`);
+  assert.ok(upsetTi.includes('2 ሸቶታት ኣመዝጊቡ ንዎልቭስ ናብ ዓወት መሪሕዋ ኣሎ።'), `Expected brace idiom: ${upsetTi}`);
+  assert.equal(upsetTi.includes('ኢሎ'), false, 'SHOCK_UPSET must never print raw ClubElo ratings');
+
+  const oneNilTi = renderDeterministicTigrigna({
+    template: 'PL_RESULT_ANGLE',
+    vars: { angle: 'TEN_MAN_RESULT', home: 'Liverpool', away: 'Everton', winner: 'Liverpool', loser: 'Everton', homeScore: 1, awayScore: 0, redCardPlayer: 'Ibrahima Konate', redCardTeam: 'Liverpool', primaryScorers: [{ name: 'Mohamed Salah', count: 1 }], primaryScorerTeam: 'Liverpool', isOneNilSingleGoal: true },
+  }, 'seed_10_0');
+  assert.ok(oneNilTi.includes('መዐወቲት ሸቶ ንሊቨርፑል ኣመዝጊቡ።'), `Expected 1-0 winning goal idiom: ${oneNilTi}`);
+
+  // B7-B10: Preview kickoff time, rivals `መተሃላልኽታ`, `ተሃራፊ`, `ደረጃ ምውራድ ካብ ፕሪምየር ሊግ`, form gate, no paren+ን glue
+  const rivalPrevTi = renderDeterministicTigrigna({
+    template: 'PL_FIXTURE_PREVIEW',
+    vars: { window: 'T_24_TO_18', tierReason: 'DERBY_RIVALRY', isRivalry: true, home: 'Arsenal', away: 'Tottenham', dateStr: '19 December 2026', kickoffTime: '15:00', homePos: 1, homePts: 37, awayPos: 6, awayPts: 27, homeScorer: 'Bukayo Saka', homeScorerGoals: 11, awayScorer: 'Dominic Solanke', awayScorerGoals: 8 },
+  }, 'seed_riv_1');
+  assert.ok(rivalPrevTi.includes('መተሃላልኽታ ቶተንሃም') && rivalPrevTi.includes('ሰዓት 15:00') && rivalPrevTi.includes('ተሃራፊ ጸወታ'), `Expected rival preview polishes: ${rivalPrevTi}`);
+  assert.equal(/\)\s*ን/.test(rivalPrevTi), false, `Must never glue ን onto closing parenthesis: ${rivalPrevTi}`);
+
+  const badFormPrevTi = renderDeterministicTigrigna({
+    template: 'PL_FIXTURE_PREVIEW',
+    vars: { window: 'T_24_TO_18', tierReason: 'RELEGATION_SIX_POINTER', home: 'Everton', away: 'Wolves', dateStr: '20 December 2026', kickoffTime: '14:00', homePos: 17, homePts: 13, awayPos: 18, awayPts: 12, formWins: 1, formPlayed: 5 },
+  }, 'seed_rel_0');
+  assert.equal(badFormPrevTi.includes('ጽቡቕ ብቕዓት'), false, `1 win in 5 must NEVER say ጽቡቕ ብቕዓት: ${badFormPrevTi}`);
+  assert.ok(badFormPrevTi.includes('ኣብ ዝሓለፉ 5 ጸወታታት') || badFormPrevTi.includes('ካብ ዝሓለፉ 5 ጸወታታት'));
+
+  // C11: On-topic TOP4_CHANGE (4th vs 5th), RELEGATION_CHANGE (17th vs 18th), STREAK_MILESTONE (streaking club own rank/pts)
+  const top4CardTi = renderDeterministicTigrigna({
+    template: 'PL_TABLE_DELTA',
+    vars: { trigger: 'TOP4_CHANGE', team1: 'Arsenal', team2: 'Liverpool', points1: 37, points2: 34, played1: 16, gap: 3, focusTeam: 'Chelsea', focusPos: 4, focusPts: 31, c4Team: 'Chelsea', c4Pts: 31, c4Played: 16, c4Gd: '+11', c5Team: 'Aston Villa', c5Pts: 29, c5Gap: 2 },
+  }, 'seed_t4_0');
+  assert.ok(top4CardTi.includes('ቸልሲ') && top4CardTi.includes('ኣስቶን ቪላ') && !top4CardTi.includes('ኣርሰናል'), `TOP4_CHANGE must compare 4th vs 5th, not Arsenal/Liverpool: ${top4CardTi}`);
+
+  const relCardTi = renderDeterministicTigrigna({
+    template: 'PL_TABLE_DELTA',
+    vars: { trigger: 'RELEGATION_CHANGE', team1: 'Arsenal', team2: 'Liverpool', points1: 37, points2: 34, played1: 16, gap: 3, focusTeam: 'West Ham', focusPos: 18, focusPts: 11, r17Team: 'Everton', r17Pts: 13, r17Played: 16, r18Team: 'West Ham', r18Pts: 11, r18Gd: '-15', rGap: 2 },
+  }, 'seed_rel_c0');
+  assert.ok(relCardTi.includes('ኤቨርተን') && relCardTi.includes('ዌስት ሃም') && !relCardTi.includes('ኣርሰናል'), `RELEGATION_CHANGE must compare 17th vs 18th: ${relCardTi}`);
+
+  const streakCardTi = renderDeterministicTigrigna({
+    template: 'PL_TABLE_DELTA',
+    vars: { trigger: 'STREAK_MILESTONE', streakKind: 'WIN_STREAK', streakCount: 5, team1: 'Arsenal', team2: 'Liverpool', points1: 37, points2: 34, played1: 16, gap: 3, focusTeam: 'Aston Villa', focusPos: 3, focusPts: 33, focusPlayed: 16, focusGd: '+14' },
+  }, 'seed_stk_0');
+  assert.ok(streakCardTi.includes('ኣስቶን ቪላ') && streakCardTi.includes('33 ነጥቢ') && !streakCardTi.includes('ኣርሰናል'), `STREAK_MILESTONE must stay on streaking club: ${streakCardTi}`);
+
+  console.log('ALL Native Eritrean Tigrigna Editorial Polish (Sections A-C) & 3-League Focus (PL,PD,SA) tests PASSED (18/18).');
 }
 
 main().catch((err) => {
