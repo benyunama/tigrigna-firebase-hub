@@ -1299,6 +1299,7 @@ async function fetchEspnPlUcl({
     name: lg.code === 'CL' ? 'UEFA Champions League' : lg.name,
   }));
   const matches = [];
+  const halftimeMatches = [];
   const teamIds = {};
   const warnings = [];
 
@@ -1316,6 +1317,46 @@ async function fetchEspnPlUcl({
           }
           const sbJson = await sbRes.json();
           const events = Array.isArray(sbJson?.events) ? sbJson.events : [];
+
+          // Extract Halftime (PAUSED/HT) matches directly from the scoreboard payload ($0 extra API calls)
+          for (const ev of events) {
+            const stType = ev?.status?.type || {};
+            const stName = String(stType.name || '').toUpperCase();
+            const stShort = String(stType.shortDetail || '').toUpperCase();
+            if (stName !== 'STATUS_HALFTIME' && stShort !== 'HT') continue;
+            const compObj = Array.isArray(ev?.competitions) ? ev.competitions[0] : null;
+            const competitors = Array.isArray(compObj?.competitors) ? compObj.competitors : [];
+            const homeC = competitors.find((c) => c?.homeAway === 'home') || competitors[0];
+            const awayC = competitors.find((c) => c?.homeAway === 'away') || competitors[1];
+            if (!homeC || !awayC) continue;
+            const homeName = cleanDisplayClubName(homeC?.team?.displayName || homeC?.team?.shortDisplayName || '');
+            const awayName = cleanDisplayClubName(awayC?.team?.displayName || awayC?.team?.shortDisplayName || '');
+            const homeScore = Number.parseInt(homeC?.score, 10);
+            const awayScore = Number.parseInt(awayC?.score, 10);
+            if (!homeName || !awayName || Number.isNaN(homeScore) || Number.isNaN(awayScore)) continue;
+            const homeKey = normalizeClubKey(homeName);
+            const awayKey = normalizeClubKey(awayName);
+            const htEvents = extractEspnMatchEvents(
+              { header: { competitions: [compObj] } },
+              { homeId: homeC?.team?.id, homeKey, awayId: awayC?.team?.id, awayKey }
+            );
+            halftimeMatches.push({
+              id: String(ev.id),
+              comp: lg.comp,
+              compName: lg.name,
+              status: 'PAUSED',
+              phase: 'HT',
+              utcDate: String(ev.date || now.toISOString()),
+              home: homeName,
+              away: awayName,
+              homeKey,
+              awayKey,
+              homeScore,
+              awayScore,
+              events: htEvents,
+            });
+          }
+
           const completed = events
             .filter((e) => String(e?.status?.type?.state || '').toLowerCase() === 'post')
             .sort((a, b) => new Date(b?.date || 0).getTime() - new Date(a?.date || 0).getTime())
@@ -1404,10 +1445,10 @@ async function fetchEspnPlUcl({
 
     matches.sort((a, b) => new Date(b.utcDate).getTime() - new Date(a.utcDate).getTime());
     return {
-      ok: matches.length > 0,
+      ok: matches.length > 0 || halftimeMatches.length > 0,
       source: 'espn-soccer',
       records: matches.length,
-      data: { matches, teamIds },
+      data: { matches, halftimeMatches, teamIds },
       warning: warnings.length > 0 ? warnings.join('; ') : null,
     };
   } catch (err) {

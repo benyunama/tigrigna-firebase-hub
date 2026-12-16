@@ -1045,13 +1045,15 @@ function getOutletPriority(tagOrSrc) {
   if (Object.prototype.hasOwnProperty.call(OUTLET_PRIORITY, up)) return OUTLET_PRIORITY[up];
   const low = raw.toLowerCase();
   if (low.includes('bbc')) return 100;
-  if (low.includes('espn')) return 100;
-  if (low.includes('football italia')) return 100;
-  if (low.includes('bulinews')) return 100;
-  if (low.includes('get french football') || low.includes('gffn')) return 100;
-  if (low.includes('guardian')) return 85;
-  if (low.includes('sky sports')) return 85;
-  if (low.includes('uefa')) return 85;
+  if (low.includes('athletic')) return 96;
+  if (low.includes('guardian')) return 92;
+  if (low.includes('sky sports') || low.includes('skysports')) return 88;
+  if (low.includes('espn')) return 84;
+  if (low.includes('marca')) return 80;
+  if (low.includes('football italia') || low.includes('fita')) return 76;
+  if (low.includes('uefa')) return 74;
+  if (low.includes('bulinews')) return 66;
+  if (low.includes('get french football') || low.includes('gffn')) return 66;
   return 50;
 }
 

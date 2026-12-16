@@ -27,6 +27,34 @@ const BIG6_PL_CLUB_KEYS = new Set([
   'tottenham',
 ]);
 
+const DEFAULT_FAVORITE_CLUBS = Object.freeze([
+  'Arsenal',
+  'Liverpool',
+  'Manchester City',
+  'Manchester United',
+  'Chelsea',
+  'Real Madrid',
+  'Barcelona',
+]);
+
+function resolveFavoriteClubs(rawOrEnv) {
+  let raw = '';
+  if (Array.isArray(rawOrEnv)) {
+    raw = rawOrEnv.join(',');
+  } else if (typeof rawOrEnv === 'string') {
+    raw = rawOrEnv;
+  } else if (rawOrEnv && typeof rawOrEnv === 'object') {
+    raw = String(rawOrEnv.FAVORITE_CLUBS || '');
+  }
+  const list = raw
+    .split(/[,;|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const effective = list.length > 0 ? list : [...DEFAULT_FAVORITE_CLUBS];
+  const keys = new Set(effective.map((c) => normalizePlClubKey(c)).filter(Boolean));
+  return { list: effective, keys };
+}
+
 const MONTH_NAMES_EN = Object.freeze([
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -1290,8 +1318,177 @@ function buildPlEditorialStories({
   return renderAndDeduplicateSkeletons(allCandidates, { maxStories });
 }
 
+/**
+ * Emits crisp `$0 GPU` Half-Time (`PAUSED`/`HT`) and Full-Time (`FINISHED`/`FT`)
+ * goal-minute score cards for configurable `FAVORITE_CLUBS` across PL, La Liga,
+ * Serie A, and Champions League (`editorialPriority: 95`, deduplicated once per
+ * `matchId:HT` and `matchId:FT`).
+ */
+function buildFavoriteClubMatchAlerts({
+  sources = {},
+  env = process.env,
+  favoriteClubs,
+  activeLeagues = ['PL', 'PD', 'SA', 'CL'],
+  maxAgeHours = 6,
+  now = new Date(),
+} = {}) {
+  const fav = resolveFavoriteClubs(favoriteClubs !== undefined ? favoriteClubs : env);
+  const allowedComps = new Set(
+    (Array.isArray(activeLeagues) ? activeLeagues : ['PL', 'PD', 'SA', 'CL']).map((c) => String(c || '').toUpperCase())
+  );
+  const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
+  const maxAgeMs = Math.max(1, Number(maxAgeHours) || 6) * 3600 * 1000;
+
+  const isFavMatch = (m) => {
+    if (!m || !m.home || !m.away) return false;
+    const comp = String(m.comp || 'PL').toUpperCase();
+    if (!allowedComps.has(comp)) return false;
+    const hKey = normalizePlClubKey(m.homeKey || m.home);
+    const aKey = normalizePlClubKey(m.awayKey || m.away);
+    return fav.keys.has(hKey) || fav.keys.has(aKey);
+  };
+
+  const extractGoalScorers = (m) => {
+    const rawEvents = Array.isArray(m?.events) && m.events.length > 0
+      ? m.events
+      : Array.isArray(m?.detail?.events)
+        ? m.detail.events
+        : [];
+    const fromEvents = rawEvents
+      .filter((e) => !e.kind || String(e.kind).toUpperCase() === 'G')
+      .map((e) => ({
+        min: Number(e.min) || 0,
+        player: String(e.player || '').trim(),
+        pen: Boolean(e.pen || e.penalty),
+        og: Boolean(e.og || e.ownGoal),
+      }))
+      .filter((e) => e.player);
+    if (fromEvents.length > 0) return fromEvents.sort((a, b) => a.min - b.min);
+
+    const rawGoals = Array.isArray(m?.goals) ? m.goals : [];
+    return rawGoals
+      .map((g) => ({
+        min: Number(g?.minute) || 0,
+        player: String(g?.scorer?.name || g?.player || '').trim(),
+        pen: String(g?.type || '').toUpperCase() === 'PENALTY',
+        og: String(g?.type || '').toUpperCase() === 'OWN',
+      }))
+      .filter((g) => g.player)
+      .sort((a, b) => a.min - b.min);
+  };
+
+  const compNameFor = (code, fallback) => {
+    if (fallback) return fallback;
+    const map = { PL: 'Premier League', PD: 'La Liga', SA: 'Serie A', CL: 'UEFA Champions League' };
+    return map[String(code || '').toUpperCase()] || 'Football';
+  };
+
+  const compTagFor = (code) => {
+    const c = String(code || 'PL').toUpperCase();
+    if (c === 'PD') return 'LIGA';
+    if (c === 'SA') return 'SERA';
+    if (c === 'CL') return 'UCL';
+    return c;
+  };
+
+  const candidates = [];
+  const seenKeys = new Set();
+
+  const pushAlert = (m, phase) => {
+    if (!isFavMatch(m)) return;
+    const hs = typeof m.homeScore === 'number' ? m.homeScore : Number(m?.score?.fullTime?.home);
+    const as = typeof m.awayScore === 'number' ? m.awayScore : Number(m?.score?.fullTime?.away);
+    if (!Number.isFinite(hs) || !Number.isFinite(as)) return;
+
+    const matchMs = Date.parse(m.utcDate || '') || nowMs;
+    if (phase === 'FT' && nowMs - matchMs > maxAgeMs) return;
+
+    const comp = String(m.comp || 'PL').toUpperCase();
+    const hKey = normalizePlClubKey(m.homeKey || m.home);
+    const aKey = normalizePlClubKey(m.awayKey || m.away);
+    const dayStr = String(m.utcDate || now.toISOString()).slice(0, 10);
+    const dedupMatchId = String(m.id || `${comp}_${dayStr}_${hKey}_${aKey}`).replace(/[^A-Za-z0-9_-]/g, '_');
+    const canonicalPairKey = `${phase}:${comp}:${dayStr}:${hKey}:${aKey}`;
+    if (seenKeys.has(canonicalPairKey)) return;
+    seenKeys.add(canonicalPairKey);
+
+    const scorers = extractGoalScorers(m);
+    const scorersEn = scorers
+      .map((s) => `${s.min ? `${s.min}' ` : ''}${s.player}${s.pen ? ' (P)' : s.og ? ' (OG)' : ''}`)
+      .join(' · ');
+
+    const compName = compNameFor(comp, m.compName);
+    const enBody =
+      phase === 'HT'
+        ? `${compName} HT: ${m.home} ${hs}-${as} ${m.away}.${scorersEn ? ` Goals: ${scorersEn}.` : ''}`
+        : `${compName} FT: ${m.home} ${hs}-${as} ${m.away}.${scorersEn ? ` Goals: ${scorersEn}.` : ''}`;
+
+    const formula = phase === 'HT' ? 'FAV_CLUB_HT' : 'FAV_CLUB_FT';
+    const deltaHash = computeDeltaHash(formula, [dedupMatchId, phase]);
+    const articleId = `fav_${phase.toLowerCase()}_${dedupMatchId}`;
+    const nlg = {
+      template: formula,
+      vars: {
+        comp,
+        compName,
+        home: m.home,
+        away: m.away,
+        homeScore: hs,
+        awayScore: as,
+        scorers,
+      },
+    };
+    const rendered = renderDeterministicTigrignaWithMeta(nlg, `${formula}:${dedupMatchId}`);
+    if (!rendered || !rendered.text) return;
+
+    candidates.push({
+      articleId,
+      type: 'MATCH',
+      sourceType: 'leon-data',
+      formula,
+      angle: `FAV_CLUB_${phase}`,
+      tag: `${phase}·${compTagFor(comp)}`,
+      storyTag: phase,
+      storyBadgeTi: phase === 'HT' ? '[ዕረፍቲ]' : '[ውጽኢት]',
+      src: `${compName} ${phase}`,
+      url: '',
+      publishedAt: now,
+      enTitle: `${phase}: ${m.home} ${hs}-${as} ${m.away}`,
+      enBody,
+      enSummary: enBody,
+      tiBody: rendered.text,
+      tiSummary: rendered.text,
+      nlgMode: 'deterministic_template',
+      strictFormula: true,
+      editorialPriority: 95,
+      deltaHash,
+      skeletonId: rendered.skeletonId || `${formula}:v0`,
+    });
+  };
+
+  // 1. Half-Time (PAUSED / HT) matches from ESPN & football-data.org
+  const htPool = [
+    ...(Array.isArray(sources?.espn?.data?.halftimeMatches) ? sources.espn.data.halftimeMatches : []),
+    ...(Array.isArray(sources?.footballData?.data?.upcomingMatches) ? sources.footballData.data.upcomingMatches : []).filter(
+      (m) => String(m?.status || '').toUpperCase() === 'PAUSED'
+    ),
+  ];
+  for (const m of htPool) pushAlert(m, 'HT');
+
+  // 2. Recent Full-Time (FINISHED / FT) matches — prefer ESPN first because it carries goal-minute timelines
+  const ftPool = [
+    ...(Array.isArray(sources?.espn?.data?.matches) ? sources.espn.data.matches : []),
+    ...(Array.isArray(sources?.footballData?.data?.finishedMatches) ? sources.footballData.data.finishedMatches : []),
+  ];
+  for (const m of ftPool) pushAlert(m, 'FT');
+
+  return candidates;
+}
+
 module.exports = {
   BIG6_PL_CLUB_KEYS,
+  DEFAULT_FAVORITE_CLUBS,
+  resolveFavoriteClubs,
   normalizePlClubKey,
   computeDeltaHash,
   classifyPlFixtureWindow,
@@ -1304,4 +1501,5 @@ module.exports = {
   buildPlFiveAngleStatCandidates,
   renderAndDeduplicateSkeletons,
   buildPlEditorialStories,
+  buildFavoriteClubMatchAlerts,
 };

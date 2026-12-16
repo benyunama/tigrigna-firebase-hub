@@ -32,11 +32,23 @@ const DEFAULT_DEAD_MAN_STALE_HOURS = 8;
 const DEFAULT_ALERT_COOLDOWN_HOURS = 4;
 const DEFAULT_TELEGRAM_POST_DELAY_MS = 1200;
 const BURST_TELEGRAM_POST_DELAY_MS = 3100;
-const DEFAULT_TELEGRAM_TIMEOUT_MS = 12000;
+const DEFAULT_TELEGRAM_TIMEOUT_MS = 15000;
+const DEFAULT_TELEGRAM_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
-const LEON_FOOTBALL_WEB_URL = 'https://leonfootball.web.app';
+const LEON_FOOTBALL_WEB_URL = 'https://leonfootball.web.app/';
 const TELEGRAM_STATE_COLLECTION = 'internal';
 const TELEGRAM_STATE_DOC_ID = 'telegram_state';
+
+const TELEGRAM_STORY_BADGE_TI = Object.freeze({
+  OFFICIAL: '[ወግዓዊ]',
+  BREAKING: '[ውዑይ]',
+  CONTRACT: '[ውዕል]',
+  RUMOR: '[ወረ]',
+  INJURY: '[መጉዳእቲ]',
+  HT: '[ዕረፍቲ]',
+  FT: '[ውጽኢት]',
+  RESULT: '[ውጽኢት]',
+});
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -190,26 +202,62 @@ function isSafeHttpUrl(rawUrl) {
   }
 }
 
+function resolveTelegramStoryBadge(article) {
+  const explicitBadge = String(article?.storyBadgeTi || '').trim();
+  if (explicitBadge) {
+    return explicitBadge === '[ህጹጽ]' ? '[ውዑይ]' : explicitBadge;
+  }
+  const stTag = String(article?.storyTag || '').trim().toUpperCase();
+  if (stTag && TELEGRAM_STORY_BADGE_TI[stTag]) {
+    return TELEGRAM_STORY_BADGE_TI[stTag];
+  }
+  const formula = String(article?.formula || '').trim().toUpperCase();
+  if (formula === 'FAV_CLUB_HT') return TELEGRAM_STORY_BADGE_TI.HT;
+  if (
+    formula === 'FAV_CLUB_FT' ||
+    formula === 'PL_RESULT_ANGLE' ||
+    formula === 'ESPN_BOX_SCORE' ||
+    formula === 'FPL_MATCH_SCORERS'
+  ) {
+    return TELEGRAM_STORY_BADGE_TI.FT;
+  }
+  return '';
+}
+
 /**
- * Formats an article into a clean, minimal-bandwidth HTML Telegram channel message.
+ * Formats an article into a clean, minimal-bandwidth HTML Telegram channel message:
+ *   - Single clickable source link at the top next to the story badge (no duplicate bottom source)
+ *   - Tigrigna headline (if distinct) + body
+ *   - Ends with ONLY `<a href="https://leonfootball.web.app/">LEON FOOTBALL</a>`
  */
 function formatTelegramPostHtml(article) {
   const tag = String(article?.tag || (article?.type === 'MATCH' ? 'MATCH' : 'NEWS')).trim().toUpperCase();
+  const tiTitleRaw = String(article?.tiTitle || '').replace(/\s+/g, ' ').trim();
   const bodyRaw = String(article?.tiBody || article?.tiSummary || '').replace(/\s+/g, ' ').trim();
   const maxBodyChars = 3400;
   const body = bodyRaw.length > maxBodyChars ? `${bodyRaw.slice(0, maxBodyChars - 1).trim()}…` : bodyRaw;
 
-  const lines = [`<b>[${escapeTelegramHtml(tag)}]</b>`, escapeTelegramHtml(body)];
-
-  const footerParts = [`<a href="${LEON_FOOTBALL_WEB_URL}">LEON FOOTBALL</a>`];
   const isNews = String(article?.type || 'NEWS').toUpperCase() === 'NEWS';
-  const srcName = String(article?.src || '').trim();
   const url = String(article?.url || '').trim();
-  if (isNews && isSafeHttpUrl(url)) {
-    footerParts.push(`<a href="${escapeTelegramHtml(url)}">${escapeTelegramHtml(srcName || 'Source')}</a>`);
+  const hasClickableSrc = isNews && isSafeHttpUrl(url);
+  const storyBadge = resolveTelegramStoryBadge(article);
+
+  let headerLine = '';
+  if (hasClickableSrc) {
+    const srcLink = `<a href="${escapeTelegramHtml(url)}">[${escapeTelegramHtml(tag)}]</a>`;
+    headerLine = storyBadge ? `<b>${escapeTelegramHtml(storyBadge)}</b> · ${srcLink}` : srcLink;
+  } else if (storyBadge) {
+    headerLine = `<b>${escapeTelegramHtml(storyBadge)}</b>`;
+  } else {
+    headerLine = `<b>[${escapeTelegramHtml(tag)}]</b>`;
   }
 
-  lines.push('', footerParts.join(' · '));
+  const lines = [headerLine];
+  if (tiTitleRaw && !body.startsWith(tiTitleRaw)) {
+    lines.push(`<b>${escapeTelegramHtml(tiTitleRaw)}</b>`);
+  }
+  lines.push(escapeTelegramHtml(body));
+  lines.push('', `<a href="${LEON_FOOTBALL_WEB_URL}">LEON FOOTBALL</a>`);
   return lines.join('\n');
 }
 
@@ -350,7 +398,8 @@ function selectTelegramCandidates(
 
 /**
  * Low-level Telegram Bot API `sendMessage` wrapper.
- * Never exposes `botToken` in returned errors or logs.
+ * Retries up to 3 attempts with exponential backoff (1500ms -> 4000ms) on network/HTTP 0/5xx blips
+ * and respects Telegram 429 `retry_after`. Never exposes `botToken` in returned errors or logs.
  */
 async function sendTelegramMessage({
   botToken,
@@ -359,13 +408,14 @@ async function sendTelegramMessage({
   parseMode = 'HTML',
   disableWebPagePreview = true,
   timeoutMs = DEFAULT_TELEGRAM_TIMEOUT_MS,
+  retryDelaysMs = DEFAULT_TELEGRAM_RETRY_DELAYS_MS,
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
 } = {}) {
   const token = stripSurroundingQuotes(botToken);
   const target = normalizeTelegramChatId(chatId);
   if (!token || !target || !text) {
-    return { ok: false, status: 0, errorCode: 0, description: 'missing_bot_token_or_chat_id' };
+    return { ok: false, status: 0, errorCode: 0, description: 'missing_bot_token_or_chat_id', attempts: 0 };
   }
 
   const url = `${TELEGRAM_API_BASE}/bot${token}/sendMessage`;
@@ -375,8 +425,10 @@ async function sendTelegramMessage({
     parse_mode: parseMode,
     disable_web_page_preview: disableWebPagePreview,
   });
+  const delays = Array.isArray(retryDelaysMs) && retryDelaysMs.length >= 2 ? retryDelaysMs : DEFAULT_TELEGRAM_RETRY_DELAYS_MS;
+  const maxAttempts = 3;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -400,12 +452,18 @@ async function sendTelegramMessage({
           status: resp.status,
           messageId: payload?.result?.message_id ?? null,
           description: '',
+          attempts: attempt + 1,
         };
       }
 
       const retryAfter = Number(payload?.parameters?.retry_after || 0);
-      if (attempt < 2 && resp.status === 429 && retryAfter > 0 && retryAfter <= 65) {
+      if (attempt < maxAttempts - 1 && resp.status === 429 && retryAfter > 0 && retryAfter <= 65) {
         await sleepImpl((retryAfter + 1) * 1000);
+        continue;
+      }
+
+      if (attempt < maxAttempts - 1 && resp.status >= 500 && resp.status < 600) {
+        await sleepImpl(Number(delays[attempt]) || 1500);
         continue;
       }
 
@@ -415,8 +473,13 @@ async function sendTelegramMessage({
         status: resp.status,
         errorCode: Number(payload?.error_code || resp.status) || resp.status,
         description: desc,
+        attempts: attempt + 1,
       };
     } catch (err) {
+      if (attempt < maxAttempts - 1) {
+        await sleepImpl(Number(delays[attempt]) || 1500);
+        continue;
+      }
       const rawMsg = err?.name === 'AbortError' ? `timeout (${timeoutMs}ms)` : err?.message || String(err);
       const safeMsg = String(rawMsg).replace(token, '[REDACTED]');
       return {
@@ -424,13 +487,14 @@ async function sendTelegramMessage({
         status: 0,
         errorCode: 0,
         description: safeMsg,
+        attempts: attempt + 1,
       };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  return { ok: false, status: 429, errorCode: 429, description: 'rate_limited_after_retry' };
+  return { ok: false, status: 429, errorCode: 429, description: 'rate_limited_after_retry', attempts: maxAttempts };
 }
 
 async function fetchRecentFirestoreArticles(db, { limit = 60, logger = console } = {}) {
@@ -842,12 +906,15 @@ module.exports = {
   DEFAULT_ALERT_COOLDOWN_HOURS,
   DEFAULT_TELEGRAM_POST_DELAY_MS,
   DEFAULT_TELEGRAM_TIMEOUT_MS,
+  DEFAULT_TELEGRAM_RETRY_DELAYS_MS,
+  TELEGRAM_STORY_BADGE_TI,
   LEON_FOOTBALL_WEB_URL,
   stripSurroundingQuotes,
   normalizeTelegramChatId,
   describeChatIdForLog,
   resolveTelegramConfig,
   escapeTelegramHtml,
+  resolveTelegramStoryBadge,
   formatTelegramPostHtml,
   evaluateTelegramCandidate,
   selectTelegramCandidates,

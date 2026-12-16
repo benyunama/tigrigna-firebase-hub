@@ -7,6 +7,7 @@ const {
   formatTelegramPostHtml,
   evaluateTelegramCandidate,
   selectTelegramCandidates,
+  sendTelegramMessage,
   publishArticlesToTelegram,
   checkAndNotifyDeadManSwitch,
 } = require('./telegram-publisher');
@@ -183,29 +184,42 @@ async function runTests() {
   );
   console.log('PASS [2/6] Critic safety gates, skip counters, 2:1 prioritization, and chronological batch ordering');
 
-  // 3. HTML formatting & escaping
+  // 3. HTML formatting & escaping — single clickable source at top + ONLY LEON FOOTBALL at bottom
   const newsHtml = formatTelegramPostHtml({
     type: 'NEWS',
-    tag: 'BBC',
-    src: 'BBC <Sport> & Co',
-    url: 'https://bbc.co.uk/sport/football/1',
+    tag: 'MAIL',
+    storyTag: 'RUMOR',
+    storyBadgeTi: '[ወረ]',
+    src: 'Mail Online',
+    url: 'https://dailymail.co.uk/sport/football/1',
     tiBody: 'ኣርሰናል <2ብ1> ተዓዊታ።',
   });
-  assert.ok(newsHtml.includes('<b>[BBC]</b>'));
+  assert.ok(newsHtml.startsWith('<b>[ወረ]</b> · <a href="https://dailymail.co.uk/sport/football/1">[MAIL]</a>'));
   assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ተዓዊታ።'));
-  assert.ok(newsHtml.includes('https://leonfootball.web.app'));
-  assert.ok(newsHtml.includes('BBC &lt;Sport&gt; &amp; Co'));
+  assert.ok(newsHtml.endsWith('<a href="https://leonfootball.web.app/">LEON FOOTBALL</a>'));
+  assert.equal((newsHtml.match(/dailymail\.co\.uk/g) || []).length, 1, 'Source link must appear ONLY once at the top');
+
+  const breakingHtml = formatTelegramPostHtml({
+    type: 'NEWS',
+    tag: 'BBC',
+    storyTag: 'BREAKING',
+    url: 'https://bbc.co.uk/sport/football/2',
+    tiBody: validTi,
+  });
+  assert.ok(breakingHtml.startsWith('<b>[ውዑይ]</b> · <a href="https://bbc.co.uk/sport/football/2">[BBC]</a>'));
 
   const matchHtml = formatTelegramPostHtml({
     type: 'MATCH',
-    tag: 'MATCH·PL',
-    src: 'Premier League',
+    formula: 'FAV_CLUB_FT',
+    tag: 'FT·PL',
+    src: 'Premier League FT',
     url: 'https://should-not-appear.example',
     tiBody: validTi,
   });
-  assert.ok(matchHtml.includes('<b>[MATCH·PL]</b>'));
+  assert.ok(matchHtml.startsWith('<b>[ውጽኢት]</b>'));
+  assert.ok(matchHtml.endsWith('<a href="https://leonfootball.web.app/">LEON FOOTBALL</a>'));
   assert.ok(!matchHtml.includes('should-not-appear.example'));
-  console.log('PASS [3/6] Telegram HTML formatting, XSS/entity escaping, and zero-link MATCH policy');
+  console.log('PASS [3/6] Telegram single-source top link, [ውዑይ]/[ወረ]/[ውጽኢት] badges, HTML escaping & clean footer');
 
   // 4. Missing secrets graceful skip with clear reason
   const skippedNoEnv = await publishArticlesToTelegram({ db: createMockFirestore(), env: {}, now, logger: noopLogger });
@@ -385,7 +399,46 @@ async function runTests() {
   );
   assert.equal(highPriStruct.pass, true);
   console.log('PASS [7/7] Telegram editorialPriority >= 80 gate keeps low-priority cards web-only while passing breaking PL cards');
-  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (7/7 + future fixture check).');
+
+  // 8. Automatic retry logic (3 attempts, 1500ms -> 4000ms exponential backoff on HTTP 0 / network / 5xx blips)
+  const retrySleeps = [];
+  let netAttempts = 0;
+  const flakyNetFetch = async () => {
+    netAttempts++;
+    if (netAttempts === 1) throw new Error('fetch failed');
+    if (netAttempts === 2) {
+      return {
+        ok: false,
+        status: 502,
+        async json() {
+          return { ok: false, description: 'Bad Gateway' };
+        },
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { ok: true, result: { message_id: 909 } };
+      },
+    };
+  };
+  const retryOk = await sendTelegramMessage({
+    botToken: '999999:SECRET_TOKEN_XYZ',
+    chatId: '-1001234567890',
+    text: validTi,
+    fetchImpl: flakyNetFetch,
+    sleepImpl: async (ms) => {
+      retrySleeps.push(ms);
+    },
+  });
+  assert.equal(retryOk.ok, true);
+  assert.equal(retryOk.messageId, 909);
+  assert.equal(retryOk.attempts, 3);
+  assert.deepEqual(retrySleeps, [1500, 4000], 'Expected exact 1500ms -> 4000ms exponential backoff delays');
+
+  console.log('PASS [8/8] Telegram 3-attempt exponential backoff (1500ms -> 4000ms) on network/5xx blips');
+  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (8/8 + future fixture check).');
 }
 
 runTests().catch((err) => {

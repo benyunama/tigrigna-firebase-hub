@@ -27,6 +27,7 @@ const {
   resolveActiveLeagues,
   loadConfiguredFeeds,
   fetchRssFeedItems,
+  fetchEspnSoccerNews,
   fetchRecentArticlesForDedup,
   dedupeNewsItemsWithinWindow,
   runSportsFeedSync,
@@ -78,16 +79,19 @@ function parseArgs(argv) {
 async function countNetNewOrPendingRss(db, { TimestampClass = null, activeLeagues = DEFAULT_ACTIVE_LEAGUES, logger = console } = {}) {
   const feeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
   const fetched = [];
-  await Promise.all(
-    feeds.map(async (f) => {
+  await Promise.all([
+    ...feeds.map(async (f) => {
       try {
         const items = await fetchRssFeedItems(f, { activeLeagues });
         fetched.push(...items);
       } catch (err) {
         if (logger?.warn) logger.warn('RSS preflight fetch warning', { feed: f.id, error: err?.message || String(err) });
       }
-    })
-  );
+    }),
+    fetchEspnSoccerNews({ activeLeagues, logger }).then((espnItems) => {
+      fetched.push(...espnItems);
+    }),
+  ]);
   const uniq = new Map();
   for (const it of fetched) {
     if (it && it.articleId && !uniq.has(it.articleId)) uniq.set(it.articleId, it);

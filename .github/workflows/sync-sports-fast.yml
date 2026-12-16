@@ -43,4 +43,5 @@ jobs:
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
           ACTIVE_LEAGUES: ${{ vars.ACTIVE_LEAGUES || 'PL,PD,SA,CL' }}
+          FAVORITE_CLUBS: ${{ vars.FAVORITE_CLUBS || '' }}
         run: node scripts/sync-sports-cli.js --fast-only

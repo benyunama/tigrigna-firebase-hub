@@ -247,7 +247,16 @@
     ['Matchday (MD)', 'መዓልቲ ጸወታ', 'Scheduled round of fixtures across a league or Champions League stage.'],
   ];
 
-  const TIER1_TAGS = new Set(['BBC', 'GDN', 'SKY', 'ESPN', 'F24', 'UEFA', 'REUT', 'AP', 'ATH']);
+  const TIER1_TAGS = new Set(['BBC', 'ATH', 'GDN', 'SKY', 'ESPN', 'MARCA', 'FITA', 'F24', 'UEFA', 'REUT', 'AP']);
+  const STORY_BADGE_LABELS = {
+    OFFICIAL: ['[ወግዓዊ]', '[OFFICIAL]', 'off'],
+    BREAKING: ['[ውዑይ]', '[BREAKING]', 'brk'],
+    CONTRACT: ['[ውዕል]', '[CONTRACT]', 'ctr'],
+    RUMOR: ['[ወረ]', '[RUMOR]', 'rum'],
+    INJURY: ['[መጉዳእቲ]', '[INJURY]', 'inj'],
+    HT: ['[ዕረፍቲ]', '[HT]', 'brk'],
+    FT: ['[ውጽኢት]', '[FT]', 'off'],
+  };
 
   function sourceTooltip(it) {
     if (it.sourceType === 'leon-data' || it.type === 'MATCH') {
@@ -575,12 +584,14 @@
     if (type === 'MATCH') return 'MATCH';
     const s = String(src || '').toLowerCase();
     if (s.includes('bbc')) return 'BBC';
+    if (s.includes('athletic')) return 'ATH';
     if (s.includes('guardian')) return 'GDN';
     if (s.includes('sky')) return 'SKY';
     if (s.includes('uefa')) return 'UEFA';
     if (s.includes('espn')) return 'ESPN';
+    if (s.includes('marca')) return 'MARCA';
     if (s.includes('france 24')) return 'F24';
-    if (s.includes('italia')) return 'ITA';
+    if (s.includes('italia')) return 'FITA';
     if (s.includes('transfermarkt')) return 'TMKT';
     return 'NEWS';
   }
@@ -630,6 +641,23 @@
         }
       : null;
 
+    const relVals = f.relatedSources && f.relatedSources.arrayValue && Array.isArray(f.relatedSources.arrayValue.values)
+      ? f.relatedSources.arrayValue.values
+      : [];
+    const relatedSources = relVals
+      .map((entry) => {
+        const rm = entry && entry.mapValue && entry.mapValue.fields;
+        if (!rm) return null;
+        const rTag = String(fv(rm, 'tag') || '').trim().toUpperCase();
+        const rUrl = safeAttrUrl(fv(rm, 'url'), false);
+        return rTag && rUrl ? { tag: rTag, url: rUrl } : null;
+      })
+      .filter(Boolean);
+
+    const rawStoryBadgeTi = String(fv(f, 'storyBadgeTi') || '').trim();
+    const storyTag = String(fv(f, 'storyTag') || '').trim().toUpperCase();
+    const storyBadgeTi = rawStoryBadgeTi === '[ህጹጽ]' ? '[ውዑይ]' : rawStoryBadgeTi;
+
     return {
       id: (doc.name || '').split('/').pop() || Math.random().toString(36).slice(2),
       type,
@@ -641,6 +669,9 @@
       enTitle,
       tiBody,
       enBody,
+      storyTag,
+      storyBadgeTi,
+      relatedSources,
       humanEdited: fbool(f, 'humanEdited'),
       modelTag: String(fv(f, 'modelTag') || ''),
       matchStats: matchStats && matchStats.hp !== null && matchStats.ap !== null ? matchStats : null,
@@ -1572,6 +1603,23 @@
             ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(tip) + '">' + esc(badge) + '</a>'
             : '<span class="tg' + (isFormula ? ' match' : '') + '" title="' + esc(tip) + '">' + esc(badge) + '</span>';
 
+        const bDef = it.storyTag && STORY_BADGE_LABELS[it.storyTag];
+        const bText = bDef ? (useEn ? bDef[1] : bDef[0]) : !useEn && it.storyBadgeTi ? it.storyBadgeTi : '';
+        const bCls = bDef ? ' ' + bDef[2] : '';
+        const storyBadgeHtml = bText ? '<span class="st-bdg' + bCls + '">' + esc(bText) + '</span>' : '';
+
+        const relHtml =
+          !isFormula && Array.isArray(it.relatedSources) && it.relatedSources.length > 0
+            ? '<span class="rel-srcs">+' +
+              it.relatedSources
+                .map(
+                  (r) =>
+                    '<a href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">[' + esc(r.tag) + ']</a>'
+                )
+                .join('') +
+              '</span>'
+            : '';
+
         const adminCtrls = adminOn
           ? (S.savedFlashId === it.id ? '<span class="adm-flash">SAVED ✓</span>' : '') +
             (it.humanEdited ? '<span class="adm-badge">[EDITED]</span>' : '') +
@@ -1588,12 +1636,13 @@
           tagEl +
           '</div>' +
           '<div class="blk">' +
-          '<p class="body">' + formatBodyHtml(text, true, useEn) + '</p>' +
+          '<p class="body">' + storyBadgeHtml + formatBodyHtml(text, true, useEn) + '</p>' +
           (it.matchStats ? renderStatBar(it.matchStats, useEn) : '') +
           '<div class="act">' +
           '<button class="shr" type="button" data-shr="' + esc(it.id) + '">[SHARE]</button>' +
           (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
           '<span>' + esc(shortDayMon(it.publishedAt)) + '</span>' +
+          relHtml +
           adminCtrls +
           '</div>' +
           (adminOn && S.editId === it.id ? renderInlineEditor(it) : '') +

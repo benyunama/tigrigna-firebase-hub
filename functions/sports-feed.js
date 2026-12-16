@@ -56,7 +56,10 @@ const {
   enrichRssArticleWithPlayerContext,
 } = require('./player-enricher');
 const {
+  DEFAULT_FAVORITE_CLUBS,
+  resolveFavoriteClubs,
   buildPlEditorialStories,
+  buildFavoriteClubMatchAlerts,
   snapshotPlTableState,
 } = require('./story-angle-engine');
 const {
@@ -98,8 +101,23 @@ const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
 const MAX_NEWS_PER_SOURCE_PER_RUN = 3;
 const MAX_FORMULA_STORIES_PER_RUN = 7;
 const MAX_RSS_AGE_HOURS = 72;
-const DEDUP_WINDOW_HOURS = 6;
-const DEDUP_JACCARD_THRESHOLD = 0.7;
+const DEDUP_WINDOW_HOURS = 12;
+const DEDUP_JACCARD_THRESHOLD = 0.45;
+const STORY_BADGE_MAP = Object.freeze({
+  OFFICIAL: '[ወግዓዊ]',
+  BREAKING: '[ውዑይ]',
+  CONTRACT: '[ውዕል]',
+  RUMOR: '[ወረ]',
+  INJURY: '[መጉዳእቲ]',
+  HT: '[ዕረፍቲ]',
+  FT: '[ውጽኢት]',
+});
+const ESPN_NEWS_ENDPOINTS = Object.freeze({
+  PL: { slug: 'eng.1', label: 'Premier League' },
+  PD: { slug: 'esp.1', label: 'La Liga' },
+  SA: { slug: 'ita.1', label: 'Serie A' },
+  CL: { slug: 'uefa.champions', label: 'UEFA Champions League' },
+});
 const MAX_SNIPPET_CHARS = 450;
 const MAX_BRIEF_CHARS = 400;
 const RSS_FETCH_TIMEOUT_MS = 8000;
@@ -2209,6 +2227,7 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
     const leadCheck = needsInlineLead(enTitle, summarized.enBody);
     const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
     const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
+    const badgeInfo = classifyStoryBadge(summarized.headline || enTitle, fullEnBody, { type: 'NEWS' });
 
     items.push({
       articleId,
@@ -2222,6 +2241,7 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       enBody: fullEnBody,
       enSummary: fullEnBody,
       summaryLines: summarized.lines,
+      ...(badgeInfo.storyTag ? { storyTag: badgeInfo.storyTag, storyBadgeTi: badgeInfo.storyBadgeTi } : {}),
     });
   }
 
@@ -2258,10 +2278,138 @@ async function fetchRssFeedItems(
   }
 }
 
+function classifyStoryBadge(enTitle = '', enBody = '', { type = 'NEWS', formula = '' } = {}) {
+  const fUp = String(formula || '').trim().toUpperCase();
+  if (fUp === 'FAV_CLUB_HT') return { storyTag: 'HT', storyBadgeTi: STORY_BADGE_MAP.HT };
+  if (fUp === 'FAV_CLUB_FT') return { storyTag: 'FT', storyBadgeTi: STORY_BADGE_MAP.FT };
+  if (String(type || 'NEWS').toUpperCase() === 'MATCH') {
+    return { storyTag: '', storyBadgeTi: '' };
+  }
+
+  const text = `${String(enTitle || '')} ${String(enBody || '')}`.trim();
+  if (!text) return { storyTag: '', storyBadgeTi: '' };
+
+  if (/\b(?:official|officially|confirmed|announces?|announced|appointed|appoints|unveiled|club\s+statement)\b/i.test(text)) {
+    return { storyTag: 'OFFICIAL', storyBadgeTi: STORY_BADGE_MAP.OFFICIAL };
+  }
+  if (/\b(?:breaking|sacked|fired|dismissed|resigns?|steps?\s+down|points?\s+deduction|charged\s+by|stripped\s+of|banned\s+for|suspended\s+for)\b/i.test(text)) {
+    return { storyTag: 'BREAKING', storyBadgeTi: STORY_BADGE_MAP.BREAKING };
+  }
+  if (/\b(?:injur(?:y|ed|ies)|ruled\s+out|hamstring|acl|knee\s+injury|ankle\s+injury|calf\s+injury|groin|thigh|surgery|sidelined|fitness\s+doubt|fracture|ligament)\b/i.test(text)) {
+    return { storyTag: 'INJURY', storyBadgeTi: STORY_BADGE_MAP.INJURY };
+  }
+  if (/\b(?:contract|extension|extends?|extended|new\s+deal|signs?\s+(?:a\s+)?new|signs?\s+for|agrees?\s+(?:a\s+)?deal|permanent\s+deal|release\s+clause|buyout\s+clause)\b/i.test(text)) {
+    return { storyTag: 'CONTRACT', storyBadgeTi: STORY_BADGE_MAP.CONTRACT };
+  }
+  if (/\b(?:rumou?rs?|linked\s+with|eyeing|eyes\s+move|target(?:s|ing)?|interest(?:ed)?\s+in|monitor(?:s|ing)?|weigh(?:s|ing)?\s+up|plot(?:s|ting)?|set\s+to\s+bid|transfer\s+race|rival(?:s)?\s+for|want(?:s)?\s+to\s+sign|talks\s+over)\b/i.test(text)) {
+    return { storyTag: 'RUMOR', storyBadgeTi: STORY_BADGE_MAP.RUMOR };
+  }
+  return { storyTag: '', storyBadgeTi: '' };
+}
+
+/**
+ * Fault-isolated ESPN Public Soccer JSON News adapter (`eng.1`, `esp.1`, `ita.1`, `uefa.champions`)
+ * feeding clean headlines/descriptions into the same candidate pool (`[ESPN]`).
+ */
+async function fetchEspnSoccerNews({
+  activeLeagues = DEFAULT_ACTIVE_LEAGUES,
+  fetchImpl = fetch,
+  timeoutMs = RSS_FETCH_TIMEOUT_MS,
+  now = new Date(),
+  maxAgeHours = MAX_RSS_AGE_HOURS,
+  fplPlayers = [],
+  logger = console,
+} = {}) {
+  const activeCfg = resolveActiveLeagues(activeLeagues);
+  const codes = Object.keys(ESPN_NEWS_ENDPOINTS).filter((c) => activeCfg.set.has(c));
+  if (codes.length === 0) return [];
+
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  const maxAgeMs = Math.max(1, Number(maxAgeHours) || MAX_RSS_AGE_HOURS) * 3600 * 1000;
+  const seenIds = new Set();
+  const out = [];
+
+  await Promise.all(
+    codes.map(async (code) => {
+      const ep = ESPN_NEWS_ENDPOINTS[code];
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${ep.slug}/news?limit=15`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetchImpl(url, {
+          method: 'GET',
+          headers: {
+            'User-Agent': 'LEON-Football/2.1 (+https://leonfootball.web.app)',
+            Accept: 'application/json',
+          },
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        const articles = Array.isArray(json?.articles) ? json.articles : [];
+        for (const a of articles) {
+          const rawTitle = String(a?.headline || '').trim();
+          const rawDesc = String(a?.description || '').trim();
+          const rawUrl = String(a?.links?.web?.href || a?.links?.mobile?.href || '').trim();
+          const pub = parsePubDate(a?.published || a?.lastModified);
+          const cleanUrl = canonicalizeUrl(rawUrl);
+          if (!rawTitle || !cleanUrl || !pub) continue;
+          if (nowMs - pub.getTime() > maxAgeMs) continue;
+
+          const enTitle = scrubRssSnippetBylines(stripHtmlToSnippet(rawTitle, 220)).replace(/\.$/, '').trim();
+          const enSnippet = scrubRssSnippetBylines(stripHtmlToSnippet(rawDesc, MAX_SNIPPET_CHARS));
+          const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
+          if (editorialCheck.reject) continue;
+
+          const cleanSnippet = cleanTruncatedExcerpt(enSnippet).text || enSnippet;
+          const articleId = buildArticleId(cleanUrl);
+          if (seenIds.has(articleId)) continue;
+          seenIds.add(articleId);
+
+          const summarized = summarizeEnglishForTranslation(enTitle, cleanSnippet, { maxSentences: 3 });
+          const leadCheck = needsInlineLead(enTitle, summarized.enBody);
+          const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
+          const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
+
+          if (activeCfg.codes.length < 6 && !isActiveLeagueStory(enTitle, fullEnBody, { activeLeagues: activeCfg.codes, fplPlayers })) {
+            continue;
+          }
+
+          const badgeInfo = classifyStoryBadge(summarized.headline || enTitle, fullEnBody, { type: 'NEWS' });
+          out.push({
+            articleId,
+            type: 'NEWS',
+            tag: 'ESPN',
+            src: 'ESPN Soccer',
+            url: cleanUrl,
+            publishedAt: pub,
+            enTitle: summarized.headline || enTitle,
+            inlineLead,
+            enBody: fullEnBody,
+            enSummary: fullEnBody,
+            summaryLines: summarized.lines,
+            ...(badgeInfo.storyTag ? { storyTag: badgeInfo.storyTag, storyBadgeTi: badgeInfo.storyBadgeTi } : {}),
+          });
+        }
+      } catch (err) {
+        if (logger?.warn) {
+          logger.warn('ESPN JSON news fetch warning', { comp: code, error: err?.message || String(err) });
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+
+  return out;
+}
+
 const RSS_TAG_LEAGUE_BUCKET = Object.freeze({
+  MARCA: 'LIGA',
   ASEN: 'LIGA',
   GFNS: 'LIGA',
   ESP: 'LIGA',
+  FITA: 'SERA',
   ITA: 'SERA',
   BULI: 'BL1',
   GFNG: 'BL1',
@@ -2373,7 +2521,16 @@ function dedupeNewsItemsWithinWindow(
     }
     const dupBatch = kept.find((ex) => isStoryDuplicateWithinWindow(cand, ex, { windowHours, jaccardThreshold }).dup);
     if (dupBatch) {
-      dropped.push({ item: cand, reason: 'batch_6h_dup', matchedId: dupBatch.articleId || '' });
+      const relUrl = normalizeAttributionUrl(cand.url, false);
+      const relTag = String(cand.tag || '').trim().toUpperCase();
+      if (relTag && relUrl && relTag !== String(dupBatch.tag || '').trim().toUpperCase()) {
+        if (!Array.isArray(dupBatch.relatedSources)) dupBatch.relatedSources = [];
+        const existsAlready = dupBatch.relatedSources.some((r) => r.tag === relTag || r.url === relUrl);
+        if (!existsAlready && dupBatch.relatedSources.length < 4) {
+          dupBatch.relatedSources.push({ tag: relTag, url: relUrl });
+        }
+      }
+      dropped.push({ item: cand, reason: 'batch_12h_cluster', matchedId: dupBatch.articleId || '' });
       continue;
     }
     kept.push(cand);
@@ -3599,12 +3756,12 @@ async function runSportsFeedSync({
   // Load persistent editorial_state cooldown & delta tracker (`apps/sports/scoreboard/editorial_state`)
   const editorialState = await loadEditorialState(db);
 
-  // 3. OPML / Football RSS wire (fetched before budgeting structured PL cards so RSS-gap budget adapts dynamically)
+  // 3. OPML / Football RSS wire + ESPN Public JSON News (fetched before budgeting structured PL cards)
   let newsFetched = 0;
   const rssItems = [];
   if (!skipRss) {
-    await Promise.all(
-      activeFeeds.map(async (feedMeta) => {
+    await Promise.all([
+      ...activeFeeds.map(async (feedMeta) => {
         try {
           const items = await fetchRssFeedItems(feedMeta, {
             fetchImpl,
@@ -3620,8 +3777,30 @@ async function runSportsFeedSync({
             logger.warn('RSS feed fetch warning', { feed: feedMeta.id, error: err?.message || String(err) });
           }
         }
-      })
-    );
+      }),
+      fetchEspnSoccerNews({
+        activeLeagues: activeCfg.codes,
+        fetchImpl,
+        now,
+        fplPlayers: fplPlayersForEnrichment,
+        logger,
+      }).then((espnNews) => {
+        newsFetched += espnNews.length;
+        rssItems.push(...espnNews);
+      }),
+    ]);
+  }
+
+  // 3b. Favorite-Clubs Half-Time (HT) & Full-Time (FT) Goal-Minute Score Cards ($0 GPU, editorialPriority: 95)
+  const favMatchAlerts = buildFavoriteClubMatchAlerts({
+    sources: plUclRes.sources,
+    env,
+    activeLeagues: activeCfg.codes,
+    now,
+  });
+  if (favMatchAlerts.length > 0) {
+    allFetched.push(...favMatchAlerts);
+    matchFetched += favMatchAlerts.length;
   }
 
   const usePlEditorial = activeCfg.set.has('PL') && activeCfg.codes.length <= 4;
@@ -3736,6 +3915,11 @@ async function runSportsFeedSync({
       ...(item.deltaHash ? { deltaHash: item.deltaHash } : {}),
       ...(typeof item.editorialPriority === 'number' ? { editorialPriority: item.editorialPriority } : {}),
       ...(item.matchStats ? { matchStats: item.matchStats } : {}),
+      ...(item.storyTag ? { storyTag: item.storyTag } : {}),
+      ...(item.storyBadgeTi ? { storyBadgeTi: item.storyBadgeTi } : {}),
+      ...(Array.isArray(item.relatedSources) && item.relatedSources.length > 0
+        ? { relatedSources: item.relatedSources.slice(0, 4) }
+        : {}),
       tag: item.tag,
       src: item.src,
       publishedAt: publishedTs,
@@ -3988,6 +4172,9 @@ function serializeArticleDoc(id, data) {
     enSummary: enBody,
     url: sourceType === 'leon-data' || type === 'MATCH' ? '' : normalizeAttributionUrl(data.url || data.sourceUrl || '', false),
     ...(data.matchStats ? { matchStats: data.matchStats } : {}),
+    ...(data.storyTag ? { storyTag: data.storyTag } : {}),
+    ...(data.storyBadgeTi ? { storyBadgeTi: data.storyBadgeTi } : {}),
+    ...(Array.isArray(data.relatedSources) && data.relatedSources.length > 0 ? { relatedSources: data.relatedSources } : {}),
     translationStatus: data.translationStatus || 'pending',
     modelTag: data.modelTag || '',
     criticRepairs: Array.isArray(data.criticRepairs) ? data.criticRepairs : [],
@@ -4095,6 +4282,13 @@ module.exports = {
   ENTITIES_TI,
   DEDUP_WINDOW_HOURS,
   DEDUP_JACCARD_THRESHOLD,
+  STORY_BADGE_MAP,
+  ESPN_NEWS_ENDPOINTS,
+  classifyStoryBadge,
+  fetchEspnSoccerNews,
+  DEFAULT_FAVORITE_CLUBS,
+  resolveFavoriteClubs,
+  buildFavoriteClubMatchAlerts,
   shieldEntitiesForTranslation,
   restoreShieldedEntities,
   checkMatchHallucinationGuard,

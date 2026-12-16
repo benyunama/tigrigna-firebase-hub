@@ -1212,6 +1212,48 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       break;
     }
 
+    case 'FAV_CLUB_HT':
+    case 'FAV_CLUB_FT': {
+      const h = trClubTi(v.home);
+      const a = trClubTi(v.away);
+      const comp = trCompTi(v.compName || v.comp || 'Football');
+      const hs = Number(v.homeScore);
+      const as = Number(v.awayScore);
+      const scorers = Array.isArray(v.scorers) ? v.scorers : [];
+      const scorerChunks = scorers
+        .map((s) => {
+          const min = Number(s?.min);
+          const rawName = String(s?.player || '').trim();
+          if (!rawName) return '';
+          const parts = rawName.split(/\s+/).filter(Boolean);
+          const shortName = parts.length >= 2 && parts[0].length <= 2 ? parts.slice(1).join(' ') : parts[parts.length - 1] || rawName;
+          const tiName = transliterateNameToTi(shortName);
+          const suffix = s?.pen ? ' (P)' : s?.og ? ' (OG)' : '';
+          return Number.isFinite(min) && min > 0 ? `${min}' ${tiName}${suffix}` : `${tiName}${suffix}`;
+        })
+        .filter(Boolean)
+        .slice(0, 8);
+      const scorersLine = scorerChunks.length > 0 ? ` ሸቶታት፡ ${scorerChunks.join(' · ')}።` : '';
+
+      if (nlg.template === 'FAV_CLUB_HT') {
+        const noGoals = scorerChunks.length === 0 && hs === 0 && as === 0
+          ? ' ክልቲአን ጋንታታት ኣብ ቀዳማይ እብረ ሸቶ ከየመዝገባ ናብ ዕረፍቲ ኣትየን።'
+          : scorersLine;
+        rendered = `${comp} (ዕረፍቲ)፡ ${h} ${hs}ብ${as} ${a}።${noGoals}`;
+      } else {
+        let head = '';
+        if (hs > as) {
+          head = `${comp} (ውጽኢት)፡ ${h} ን${a} ${hs}ብ${as} ስዒራታ።`;
+        } else if (as > hs) {
+          head = `${comp} (ውጽኢት)፡ ${a} ኣብ ሜዳ ${h} ${as}ብ${hs} ተዓዊታ።`;
+        } else {
+          head = `${comp} (ውጽኢት)፡ ${h}ን ${a}ን ${hs}ብ${as} ማዕረ ወጺአን።`;
+        }
+        rendered = `${head}${scorersLine}`;
+      }
+      break;
+    }
+
     default:
       return null;
   }

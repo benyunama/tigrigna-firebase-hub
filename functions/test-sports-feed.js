@@ -236,10 +236,10 @@ async function main() {
   assert.equal(parsedOpml[1].tag, 'GDN');
 
   const loadedFeeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
-  assert.equal(loadedFeeds.length, 25, `Expected 25 curated Big-5 European football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
+  assert.equal(loadedFeeds.length, 29, `Expected 29 curated European football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
   const loadedTags = new Set(loadedFeeds.map((f) => f.tag));
-  for (const expectedTag of ['BBC', 'GDN', 'ESPN', 'SKY', 'UEFA', '101G', 'F365', '442', 'ITA', 'TMKT', 'STD', 'ASEN', 'GFNS', 'BULI', 'GFNG', 'DWFB', 'GFFN', 'F24']) {
-    assert.ok(loadedTags.has(expectedTag), `Missing expected Big-5 European football tag ${expectedTag}`);
+  for (const expectedTag of ['BBC', 'ATH', 'GDN', 'ESPN', 'SKY', 'MARCA', 'FITA', 'UEFA', '101G', 'F365', '442', 'TMKT', 'STD', 'ASEN', 'GFNS', 'BULI', 'GFNG', 'DWFB', 'GFFN', 'F24']) {
+    assert.ok(loadedTags.has(expectedTag), `Missing expected European football tag ${expectedTag}`);
   }
   for (const removedTag of ['SLENS', 'WSC', 'BPF', 'WSOC', 'FOOTY', 'FFS', 'WST', 'SETPC', 'SPIEL']) {
     assert.equal(loadedTags.has(removedTag), false, `Pruned feed ${removedTag} must NOT remain in config/feeds.opml`);
@@ -2052,9 +2052,12 @@ async function main() {
   const sig2 = extractEntitySignature('Man Utd step up pursuit of striker Victor Osimhen');
   assert.equal(hasMatchingEntityPair(sig1, sig2), true, 'Man Utd + Osimhen and Manchester United + Osimhen must share entity pair');
   assert.equal(getOutletPriority('BBC'), 100);
-  assert.equal(getOutletPriority('ITA'), 100);
-  assert.equal(getOutletPriority('BULI'), 100);
-  assert.equal(getOutletPriority('GFFN'), 100);
+  assert.equal(getOutletPriority('ATH'), 96);
+  assert.equal(getOutletPriority('GDN'), 92);
+  assert.equal(getOutletPriority('SKY'), 88);
+  assert.equal(getOutletPriority('ESPN'), 84);
+  assert.equal(getOutletPriority('MARCA'), 80);
+  assert.equal(getOutletPriority('FITA'), 76);
   assert.equal(getOutletPriority('STD'), 50);
 
   const dedupBatch = dedupeNewsItemsWithinWindow(
@@ -2084,7 +2087,7 @@ async function main() {
         src: 'ESPN Soccer',
         enTitle: 'Manchester United open fresh Victor Osimhen talks',
         enBody: 'Manchester United held talks for Victor Osimhen.',
-        publishedAt: new Date('2026-12-14T20:00:00Z'), // > 6h after bbc1 -> allowed!
+        publishedAt: new Date('2026-12-15T01:00:00Z'), // > 12h after bbc1 -> allowed!
       },
     ],
     []
@@ -2498,16 +2501,15 @@ async function main() {
     enTitle: 'Cole Palmer signs new Chelsea commercial deal',
     enBody: 'Cole Palmer spoke to Chelsea media ahead of Saturday action.',
     tiBody: 'ኮል ፓልመር ቅድሚ ጸወታ ቀዳም ምስ ማዕከን ዜና ቸልሲ ኣብ ዝገበሮ ቃለመሕትት ሓሳቡ ገሊጹ።',
-    players: mockRoster,
+    players: [{ id: 10, fn: 'Cole Palmer', n: 'Palmer', t: 'CHE', p: 'MID', g: 13, a: 4, xg: 9.2, m: 1390, st: 16, yc: 4 }],
     recentFactTypes: rotTracker,
     now: new Date('2026-12-16T12:00:00Z'),
   });
   assert.equal(rssEnr1.enriched, true);
-  assert.equal(rssEnr2.enriched, true);
+  assert.equal(rssEnr2.enriched, false, 'Routine player without yc >= 4 or |g - xG| >= 3.0 should stay punchy (no boilerplate)');
   assert.equal(rssEnr3.enriched, true);
-  assert.notEqual(rssEnr1.factType, rssEnr2.factType, 'Consecutive RSS enrichments must NOT repeat the same factType');
-  assert.notEqual(rssEnr2.factType, rssEnr3.factType, 'Consecutive RSS enrichments must NOT repeat the same factType');
-  for (const enr of [rssEnr1, rssEnr2, rssEnr3]) {
+  assert.notEqual(rssEnr1.factType, rssEnr3.factType, 'Consecutive RSS enrichments must NOT repeat the same factType');
+  for (const enr of [rssEnr1, rssEnr3]) {
     assert.equal(checkDialectPurity(enr.addedTi).clean, true);
     assert.ok(enr.addedTi.endsWith('።'));
     assert.equal(checkScoreGuard(enr.addedEn, enr.addedTi).needsRetry, false);
@@ -2517,7 +2519,7 @@ async function main() {
     enTitle: 'Bukayo Saka avoids fifth yellow card',
     enBody: 'Bukayo Saka is one yellow card away from a Premier League suspension.',
     tiBody: 'ቡካዮ ሳካ ካብ ሓምሻይ ብጫ ካርድ ተጠንቂቑ ኣሎ።',
-    players: mockRoster,
+    players: [{ id: 7, fn: 'Bukayo Saka', n: 'Saka', t: 'ARS', p: 'MID', g: 11, a: 6, xg: 7.4, m: 1320, st: 15, yc: 4 }],
     recentFactTypes: [],
     now: new Date('2026-12-16T12:00:00Z'),
   });
@@ -2912,18 +2914,28 @@ async function main() {
   }, 'seed_inj_h');
   assert.ok(injHeadlineTi.startsWith('ሓበሬታ ብዛዕባ ምስላፍ ቡካዮ ሳካ።') && injHeadlineTi.includes('ተኸታተልቲ ፋንታሲ'), `Expected club-free injury headline & FPL followers: ${injHeadlineTi}`);
 
-  const enrWorkload = enrichRssArticleWithPlayerContext({
+  // WORKLOAD (dry starts/minutes) is now disabled; only yc >= 4 or extreme |g - xG| >= 3.0 enriches
+  const enrWorkloadOff = enrichRssArticleWithPlayerContext({
     enTitle: 'Cole Palmer trains with Chelsea',
     enBody: 'Cole Palmer completed training with Chelsea ahead of the weekend.',
     tiBody: 'ኮል ፓልመር ምስ ቸልሲ ልምምድ ኣካይዱ።',
-    players: [{ id: 10, fn: 'Cole Palmer', n: 'Palmer', t: 'CHE', p: 'MID', g: 0, a: 0, xg: 0, m: 1390, st: 16, yc: 1 }],
+    players: [{ id: 10, fn: 'Cole Palmer', n: 'Palmer', t: 'CHE', p: 'MID', g: 2, a: 1, xg: 2.1, m: 1390, st: 16, yc: 1 }],
     recentFactTypes: [],
     now: plNow,
   });
-  assert.equal(enrWorkload.factType, 'WORKLOAD');
-  assert.ok(enrWorkload.addedTi.includes('ምስ ቀዳሞት 11 ብምስላፍ'), `Expected ምስ ቀዳሞት 11 in WORKLOAD enricher: ${enrWorkload.addedTi}`);
-  assert.ok(/(?:ማልያ .* ወድዩ|ኣብ ሜዳ) 1390 ደቓይቕ ተጻዊቱ ኣሎ።/.test(enrWorkload.addedTi), `Expected non-redundant minutes phrasing: ${enrWorkload.addedTi}`);
-  assert.equal(checkScoreGuard(enrWorkload.addedEn, enrWorkload.addedTi).needsRetry, false, `Digit parity on WORKLOAD enricher:\nEN: ${enrWorkload.addedEn}\nTI: ${enrWorkload.addedTi}`);
+  assert.equal(enrWorkloadOff.enriched, false, 'Dry WORKLOAD (starts/minutes) enrichment must stay disabled');
+
+  const enrExtremeXg = enrichRssArticleWithPlayerContext({
+    enTitle: 'Cole Palmer trains with Chelsea',
+    enBody: 'Cole Palmer completed training with Chelsea ahead of the weekend.',
+    tiBody: 'ኮል ፓልመር ምስ ቸልሲ ልምምድ ኣካይዱ።',
+    players: [{ id: 10, fn: 'Cole Palmer', n: 'Palmer', t: 'CHE', p: 'MID', g: 12, a: 3, xg: 8.4, m: 1390, st: 16, yc: 1 }],
+    recentFactTypes: [],
+    now: plNow,
+  });
+  assert.equal(enrExtremeXg.enriched, true);
+  assert.equal(enrExtremeXg.factType, 'OUTPUT_XG');
+  assert.equal(checkScoreGuard(enrExtremeXg.addedEn, enrExtremeXg.addedTi).needsRetry, false);
 
   // 19. Live 39-Item Audit Fixes: 4-League Scope, Max-1 Hidden-Signal Preview, Enricher Dedup/Threshold/Singular, Critic Hardening
   // 19a. Pure Bundesliga / 2. Bundesliga blocked under default PL,PD,SA,CL; UCL & PL-linked stories allowed
@@ -2964,17 +2976,26 @@ async function main() {
     team: 'Arsenal', teamCode: 'ARS', pos: 'MID', goals: 3, assists: 1, xg: 2.5, minutes: 1200, starts: 14, yellowCards: 3,
   });
   assert.equal(lowYcFacts.some((f) => f.factType === 'DISCIPLINE'), false, '3 yellow cards must NOT trigger DISCIPLINE enrichment (requires yc >= 4)');
-  const singAstFact = lowYcFacts.find((f) => f.factType === 'OUTPUT_XG');
-  assert.ok(singAstFact && singAstFact.ti.includes('1 ንሸቶ እትኸውን ኩዕሶ') && singAstFact.ti.includes('ማርቲን ዙቢመንዲ') && !singAstFact.ti.includes('ኢባነዝ'), `Expected singular assist & clean 3-word name: ${singAstFact?.ti}`);
+  assert.equal(lowYcFacts.length, 0, 'Routine player without yc >= 4 or |g - xG| >= 3.0 must have 0 boilerplate enrichments');
+
+  const highYcFacts = buildEligiblePlayerFacts({
+    id: 50, fullName: 'Martin Zubimendi Ibanez', displayName: 'Martin Zubimendi', webName: 'Zubimendi',
+    team: 'Arsenal', teamCode: 'ARS', pos: 'MID', goals: 3, assists: 1, xg: 2.5, minutes: 1200, starts: 14, yellowCards: 4,
+  });
+  assert.equal(highYcFacts.length, 1);
+  assert.equal(highYcFacts[0].factType, 'DISCIPLINE');
+  assert.ok(highYcFacts[0].ti.includes('ማርቲን ዙቢመንዲ') && !highYcFacts[0].ti.includes('ኢባነዝ'));
 
   const dedupKeys = new Set();
   const dedup1 = enrichRssArticleWithPlayerContext({
     enTitle: 'Bukayo Saka leads Arsenal', enBody: 'Bukayo Saka trained with Arsenal.', tiBody: 'ቡካዮ ሳካ ምስ ኣርሰናል ልምምድ ኣካይዱ።',
-    players: mockRoster, enrichedPlayerKeys: dedupKeys, recentFactTypes: [], now: plNow,
+    players: [{ id: 7, fn: 'Bukayo Saka', n: 'Saka', t: 'ARS', p: 'MID', g: 11, a: 6, xg: 7.4, m: 1320, st: 15, yc: 4 }],
+    enrichedPlayerKeys: dedupKeys, recentFactTypes: [], now: plNow,
   });
   const dedup2 = enrichRssArticleWithPlayerContext({
     enTitle: 'Bukayo Saka speaks to fans', enBody: 'Bukayo Saka thanked Arsenal supporters.', tiBody: 'ቡካዮ ሳካ ንደገፍቲ ኣርሰናል ኣመስጊኑ።',
-    players: mockRoster, enrichedPlayerKeys: dedupKeys, recentFactTypes: [], now: plNow,
+    players: [{ id: 7, fn: 'Bukayo Saka', n: 'Saka', t: 'ARS', p: 'MID', g: 11, a: 6, xg: 7.4, m: 1320, st: 15, yc: 4 }],
+    enrichedPlayerKeys: dedupKeys, recentFactTypes: [], now: plNow,
   });
   assert.equal(dedup1.enriched, true);
   assert.equal(dedup2.enriched, false, 'Same player must NOT be enriched twice in the same batch/day');
@@ -3011,6 +3032,164 @@ async function main() {
   );
 
   console.log('ALL 17 Polishes + Live 39-Item Audit Fixes & 4-League Focus (PL,PD,SA,CL) tests PASSED (19/19).');
+
+  // 20. Upgrades 1-6: Clustering + relatedSources, Story Badges ([ውዑይ]), ESPN JSON News, Favorite-Clubs HT/FT
+  const {
+    STORY_BADGE_MAP,
+    classifyStoryBadge,
+    fetchEspnSoccerNews,
+    buildFavoriteClubMatchAlerts,
+    resolveFavoriteClubs,
+  } = require('./sports-feed');
+
+  // 20a. Story badges (BREAKING -> [ውዑይ], NOT [ህጹጽ])
+  assert.equal(STORY_BADGE_MAP.BREAKING, '[ውዑይ]');
+  assert.deepEqual(classifyStoryBadge('Official: Arsenal announce new sporting director', ''), { storyTag: 'OFFICIAL', storyBadgeTi: '[ወግዓዊ]' });
+  assert.deepEqual(classifyStoryBadge('Breaking: Chelsea sack manager after defeat', ''), { storyTag: 'BREAKING', storyBadgeTi: '[ውዑይ]' });
+  assert.deepEqual(classifyStoryBadge('Bukayo Saka signs new contract extension with Arsenal', ''), { storyTag: 'CONTRACT', storyBadgeTi: '[ውዕል]' });
+  assert.deepEqual(classifyStoryBadge('Real Madrid linked with Liverpool midfielder in transfer race', ''), { storyTag: 'RUMOR', storyBadgeTi: '[ወረ]' });
+  assert.deepEqual(classifyStoryBadge('Erling Haaland ruled out with hamstring injury', ''), { storyTag: 'INJURY', storyBadgeTi: '[መጉዳእቲ]' });
+
+  // 20b. Outlet priority order (BBC > ATH > GDN > SKY > ESPN > MARCA > FITA > others) & cross-source clustering with relatedSources
+  assert.ok(getOutletPriority('BBC') > getOutletPriority('ATH'));
+  assert.ok(getOutletPriority('ATH') > getOutletPriority('GDN'));
+  assert.ok(getOutletPriority('GDN') > getOutletPriority('SKY'));
+  assert.ok(getOutletPriority('SKY') > getOutletPriority('ESPN'));
+  assert.ok(getOutletPriority('ESPN') > getOutletPriority('MARCA'));
+  assert.ok(getOutletPriority('MARCA') > getOutletPriority('FITA'));
+  assert.ok(getOutletPriority('FITA') > getOutletPriority('MAIL'));
+
+  const clusterRes = dedupeNewsItemsWithinWindow([
+    {
+      articleId: 'mail_1',
+      type: 'NEWS',
+      tag: 'MAIL',
+      src: 'Mail Online',
+      url: 'https://www.dailymail.co.uk/sport/saka-contract',
+      enTitle: 'Arsenal agree new contract deal with Bukayo Saka',
+      enBody: 'Arsenal have agreed a new long-term contract deal with winger Bukayo Saka.',
+      publishedAt: plNow,
+    },
+    {
+      articleId: 'ath_1',
+      type: 'NEWS',
+      tag: 'ATH',
+      src: 'The Athletic',
+      url: 'https://www.nytimes.com/athletic/saka-contract',
+      enTitle: 'Bukayo Saka agrees new Arsenal contract deal',
+      enBody: 'Bukayo Saka has agreed a new Arsenal contract deal through 2030.',
+      publishedAt: plNow,
+    },
+    {
+      articleId: 'sky_1',
+      type: 'NEWS',
+      tag: 'SKY',
+      src: 'Sky Sports',
+      url: 'https://www.skysports.com/saka-contract',
+      enTitle: 'Bukayo Saka set to sign new Arsenal contract deal',
+      enBody: 'Sky Sports News understands Bukayo Saka has agreed a new Arsenal contract.',
+      publishedAt: plNow,
+    },
+  ]);
+  assert.equal(clusterRes.kept.length, 1, 'Clustered duplicates must collapse into 1 highest-priority story');
+  assert.equal(clusterRes.kept[0].tag, 'ATH', 'The Athletic (ATH) must win over SKY and MAIL');
+  assert.equal(clusterRes.kept[0].relatedSources.length, 2, 'SKY and MAIL must attach as relatedSources');
+  assert.deepEqual(
+    clusterRes.kept[0].relatedSources.map((r) => r.tag),
+    ['SKY', 'MAIL']
+  );
+
+  // 20c. ESPN Public JSON News adapter
+  const espnNewsItems = await fetchEspnSoccerNews({
+    activeLeagues: ['PL'],
+    now: plNow,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          articles: [
+            {
+              headline: 'Arsenal midfielder Declan Rice targets Premier League title push',
+              description: 'Arsenal midfielder Declan Rice spoke after training at London Colney about maintaining their Premier League lead through the winter schedule and Champions League knockout rounds.',
+              published: plNow.toISOString(),
+              links: { web: { href: 'https://www.espn.com/soccer/story/12345' } },
+            },
+          ],
+        };
+      },
+    }),
+  });
+  assert.equal(espnNewsItems.length, 1);
+  assert.equal(espnNewsItems[0].tag, 'ESPN');
+  assert.equal(espnNewsItems[0].src, 'ESPN Soccer');
+
+  // 20d. Favorite-Clubs HT & FT goal-minute posts (editorialPriority: 95, deduplicated per matchId:HT / matchId:FT)
+  assert.equal(resolveFavoriteClubs('').keys.has('arsenal'), true);
+  assert.equal(resolveFavoriteClubs('Real Madrid, Inter Milan').keys.has('real madrid'), true);
+  const favAlerts = buildFavoriteClubMatchAlerts({
+    now: plNow,
+    activeLeagues: ['PL', 'PD', 'SA', 'CL'],
+    sources: {
+      espn: {
+        data: {
+          halftimeMatches: [
+            {
+              id: '9001',
+              comp: 'PL',
+              compName: 'Premier League',
+              status: 'PAUSED',
+              utcDate: plNow.toISOString(),
+              home: 'Arsenal',
+              away: 'Manchester City',
+              homeScore: 1,
+              awayScore: 1,
+              events: [
+                { kind: 'G', min: 23, player: 'Bukayo Saka', team: 'h' },
+                { kind: 'G', min: 41, player: 'Erling Haaland', team: 'a', pen: true },
+              ],
+            },
+          ],
+          matches: [
+            {
+              id: '9002',
+              comp: 'PD',
+              compName: 'La Liga',
+              utcDate: new Date(plNow.getTime() - 20 * 60000).toISOString(),
+              home: 'Real Madrid',
+              away: 'Sevilla',
+              homeScore: 2,
+              awayScore: 1,
+              events: [
+                { kind: 'G', min: 14, player: 'Kylian Mbappe', team: 'h' },
+                { kind: 'G', min: 67, player: 'Vinicius Junior', team: 'h', pen: true },
+              ],
+            },
+            {
+              id: '9003',
+              comp: 'PL',
+              compName: 'Premier League',
+              utcDate: new Date(plNow.getTime() - 20 * 60000).toISOString(),
+              home: 'Everton',
+              away: 'Fulham',
+              homeScore: 1,
+              awayScore: 0,
+              events: [],
+            },
+          ],
+        },
+      },
+    },
+  });
+  assert.equal(favAlerts.length, 2, 'Only favorite-club HT and FT matches should emit alerts (non-favorite Everton vs Fulham skipped)');
+  const htAlert = favAlerts.find((a) => a.formula === 'FAV_CLUB_HT');
+  const ftAlert = favAlerts.find((a) => a.formula === 'FAV_CLUB_FT');
+  assert.ok(htAlert && htAlert.articleId === 'fav_ht_9001' && htAlert.editorialPriority === 95 && htAlert.storyBadgeTi === '[ዕረፍቲ]');
+  assert.ok(htAlert.tiBody.includes('1ብ1') && htAlert.tiBody.includes("23'") && htAlert.tiBody.includes("41'") && htAlert.tiBody.includes('(P)'), `HT alert formatting: ${htAlert.tiBody}`);
+  assert.ok(ftAlert && ftAlert.articleId === 'fav_ft_9002' && ftAlert.editorialPriority === 95 && ftAlert.storyBadgeTi === '[ውጽኢት]');
+  assert.ok(ftAlert.tiBody.includes('2ብ1') && ftAlert.tiBody.includes("14'") && ftAlert.tiBody.includes("67'"), `FT alert formatting: ${ftAlert.tiBody}`);
+
+  console.log('ALL Reliability, News Sources, Clustering, Story Badges ([ውዑይ]) & Fav-Club HT/FT tests PASSED (20/20).');
 }
 
 main().catch((err) => {
