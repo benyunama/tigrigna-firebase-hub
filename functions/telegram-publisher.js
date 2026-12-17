@@ -146,6 +146,9 @@ function resolveTelegramConfig(env = process.env) {
     postDelayMs: parseNonNegativeInt(env.TELEGRAM_POST_DELAY_MS, DEFAULT_TELEGRAM_POST_DELAY_MS, 10000),
     explicitPostDelay: explicitDelay,
     timeoutMs: clampPositiveInt(env.TELEGRAM_TIMEOUT_MS, DEFAULT_TELEGRAM_TIMEOUT_MS, 2000, 30000),
+    smartUrgency: stripSurroundingQuotes(env.TELEGRAM_SMART_URGENCY || '').toLowerCase() === 'true',
+    maxUrgentPerRun: clampPositiveInt(env.TELEGRAM_URGENT_CAP_PER_RUN, 3, 1, 10),
+    fillerGapMinutes: clampPositiveInt(env.TELEGRAM_FILLER_GAP_MINUTES, 45, 5, 240),
   };
 }
 
@@ -342,9 +345,44 @@ function evaluateTelegramCandidate(article, { now = new Date(), maxArticleAgeHou
  * interleaved 2:1 with `MATCH`/stat stories, then returns the selected batch in
  * chronological order (oldest first -> newest last at the bottom of the channel).
  */
+
+const URGENT_STORY_TAGS = new Set(['BREAKING', 'OFFICIAL', 'HT', 'FT', 'RESULT']);
+const URGENT_CONFIRMED_RE =
+  /\b(?:official|officially|confirmed|announces?|announced|appointed|sacked|fired|dismissed|resigns?|red\s+card|sent\s+off|points?\s+deduction|stripped\s+of|banned|suspended|signs?\s+for|agrees?\s+deal|completed\s+signing|ruled\s+out\s+for)\b/i;
+
+function isTimeSensitiveUrgentArticle(article, nowMs) {
+  if (!article) return false;
+  const pubMs = toEpochMs(article.publishedAt);
+  // Only treat items published within the last 4 hours as breaking/time-sensitive
+  if (!Number.isFinite(pubMs) || nowMs - pubMs > 4 * 3600 * 1000) return false;
+
+  const stTag = String(article.storyTag || '').trim().toUpperCase();
+  const formula = String(article.formula || '').trim().toUpperCase();
+  const prio = Number(article.editorialPriority) || 80;
+
+  if (URGENT_STORY_TAGS.has(stTag)) return true;
+  if (formula === 'FAV_CLUB_HT' || formula === 'FAV_CLUB_FT') return true;
+  if (stTag === 'INJURY' && prio >= 89) return true;
+  if (stTag === 'CONTRACT' && prio >= 89) {
+    const enHay = `${article.enTitle || ''} ${article.enBody || article.enSummary || ''}`;
+    if (URGENT_CONFIRMED_RE.test(enHay)) return true;
+  }
+  const enHay = `${article.enTitle || ''} ${article.enBody || article.enSummary || ''}`;
+  if (prio >= 90 && URGENT_CONFIRMED_RE.test(enHay)) return true;
+  return false;
+}
+
 function selectTelegramCandidates(
   articles,
-  { now = new Date(), maxPostsPerRun = DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN, maxArticleAgeHours = DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS } = {}
+  {
+    now = new Date(),
+    maxPostsPerRun = DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
+    maxArticleAgeHours = DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS,
+    smartUrgency = false,
+    maxUrgentPerRun = 3,
+    fillerGapMinutes = 45,
+    lastTelegramPostMs = null,
+  } = {}
 ) {
   const skippedByReason = {};
   const skippedDetails = [];
@@ -363,6 +401,42 @@ function selectTelegramCandidates(
   }
 
   const byPubDesc = (a, b) => (toEpochMs(b.publishedAt) || 0) - (toEpochMs(a.publishedAt) || 0);
+
+  if (smartUrgency) {
+    const nowMs = now instanceof Date ? now.getTime() : Number(now) || Date.now();
+    const byPrioThenPub = (a, b) => {
+      const pDiff = (Number(b.editorialPriority) || 80) - (Number(a.editorialPriority) || 80);
+      return pDiff !== 0 ? pDiff : byPubDesc(a, b);
+    };
+    const urgentQueue = passedAll.filter((a) => isTimeSensitiveUrgentArticle(a, nowMs)).sort(byPrioThenPub);
+    const fillerQueue = passedAll.filter((a) => !isTimeSensitiveUrgentArticle(a, nowMs)).sort(byPrioThenPub);
+
+    let chosen = [];
+    if (urgentQueue.length > 0) {
+      chosen = urgentQueue.slice(0, maxUrgentPerRun);
+      const deferredUrgent = Math.max(0, urgentQueue.length - chosen.length);
+      if (deferredUrgent > 0) skippedByReason.urgent_run_cap = deferredUrgent;
+      if (fillerQueue.length > 0) skippedByReason.held_as_24_7_filler = fillerQueue.length;
+    } else if (fillerQueue.length > 0) {
+      const gapMs = Math.max(5, Number(fillerGapMinutes) || 45) * 60 * 1000;
+      const sinceLastMs = Number.isFinite(lastTelegramPostMs) ? nowMs - lastTelegramPostMs : Infinity;
+      if (sinceLastMs >= gapMs) {
+        chosen = fillerQueue.slice(0, 1);
+        if (fillerQueue.length > 1) skippedByReason.held_as_24_7_filler = fillerQueue.length - 1;
+      } else {
+        skippedByReason.filler_waiting_gap = fillerQueue.length;
+      }
+    }
+
+    const selected = [...chosen].sort((a, b) => (toEpochMs(a.publishedAt) || 0) - (toEpochMs(b.publishedAt) || 0));
+    return {
+      evaluated: Array.isArray(articles) ? articles.length : 0,
+      passed: passedAll.length,
+      selected,
+      skippedByReason,
+      skippedDetails,
+    };
+  }
   const newsQueue = passedAll.filter((a) => String(a.type || 'NEWS').toUpperCase() === 'NEWS').sort(byPubDesc);
   const matchQueue = passedAll.filter((a) => String(a.type || 'NEWS').toUpperCase() !== 'NEWS').sort(byPubDesc);
 
@@ -607,10 +681,22 @@ async function publishArticlesToTelegram({
     }
   }
 
+  let lastTelegramPostMs = null;
+  for (const doc of allDocs) {
+    const postedMs = toEpochMs(doc.telegramPostedAt);
+    if (Number.isFinite(postedMs) && (lastTelegramPostMs === null || postedMs > lastTelegramPostMs)) {
+      lastTelegramPostMs = postedMs;
+    }
+  }
+
   const selection = selectTelegramCandidates(allDocs, {
     now,
     maxPostsPerRun: cfg.maxPostsPerRun,
     maxArticleAgeHours: cfg.maxArticleAgeHours,
+    smartUrgency: cfg.smartUrgency,
+    maxUrgentPerRun: cfg.maxUrgentPerRun,
+    fillerGapMinutes: cfg.fillerGapMinutes,
+    lastTelegramPostMs,
   });
 
   baseSummary.evaluated = selection.evaluated;
