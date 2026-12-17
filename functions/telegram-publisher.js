@@ -233,34 +233,129 @@ function resolveTelegramStoryBadge(article) {
  *   - Tigrigna headline (if distinct) + body
  *   - Ends with ONLY `<a href="https://leonfootball.web.app/">LEON FOOTBALL</a>`
  */
-function formatTelegramPostHtml(article) {
-  const tag = String(article?.tag || (article?.type === 'MATCH' ? 'MATCH' : 'NEWS')).trim().toUpperCase();
+
+const TELEGRAM_STORY_EMOJI = Object.freeze({
+  OFFICIAL: '✅',
+  BREAKING: '🚨',
+  CONTRACT: '✍️',
+  RUMOR: '🔄',
+  INJURY: '🏥',
+  HT: '⚽',
+  FT: '⚽',
+  RESULT: '⚽',
+});
+
+const SOURCE_DISPLAY_NAMES = Object.freeze({
+  BBC: 'BBC Sport',
+  ATH: 'The Athletic',
+  GDN: 'The Guardian',
+  SKY: 'Sky Sports',
+  ESPN: 'ESPN',
+  MARCA: 'Marca',
+  ASEN: 'Diario AS',
+  GFNS: 'Football España',
+  FITA: 'Football Italia',
+  ITA: 'Football Italia',
+  UEFA: 'UEFA',
+  TMKT: 'Transfermarkt',
+  F24: 'France 24',
+  MAIL: 'Mail Sport',
+  TEL: 'The Telegraph',
+  MIR: 'Mirror',
+  STD: 'Evening Standard',
+  COFF: 'CaughtOffside',
+});
+
+const DEFAULT_FISKA_WEB_LABEL = 'FiSKA ፊስካ';
+
+function resolveStoryEmoji(article) {
+  const stTag = String(article?.storyTag || '').trim().toUpperCase();
+  if (stTag && TELEGRAM_STORY_EMOJI[stTag]) return TELEGRAM_STORY_EMOJI[stTag];
+  const formula = String(article?.formula || '').trim().toUpperCase();
+  if (formula === 'FAV_CLUB_HT' || formula === 'FAV_CLUB_FT') return '⚽';
+  if (String(article?.type || 'NEWS').toUpperCase() === 'MATCH') return '⚽';
+  return '📰';
+}
+
+function shouldSendLoudNotification(article) {
+  const stTag = String(article?.storyTag || '').trim().toUpperCase();
+  const formula = String(article?.formula || '').trim().toUpperCase();
+  const prio = Number(article?.editorialPriority) || 80;
+  if (stTag === 'BREAKING' || stTag === 'OFFICIAL') return true;
+  if (formula === 'FAV_CLUB_HT' || formula === 'FAV_CLUB_FT') return true;
+  if (stTag === 'INJURY' && prio >= 89) return true;
+  if (String(article?.type || 'NEWS').toUpperCase() === 'MATCH' && prio >= 90) return true;
+  return false;
+}
+
+function splitLeadAndBody(tiTitleRaw, bodyRaw) {
+  const explicitTitle = String(tiTitleRaw || '').replace(/\s+/g, ' ').trim();
+  const bodyClean = String(bodyRaw || '').replace(/\s+/g, ' ').trim();
+  if (explicitTitle) {
+    const lead = explicitTitle.replace(/[።.]+$/, '').trim();
+    const rest = bodyClean.startsWith(explicitTitle)
+      ? bodyClean.slice(explicitTitle.length).replace(/^[።፡:.,\s]+/, '').trim()
+      : bodyClean;
+    return { lead, body: rest || bodyClean };
+  }
+
+  // Split first Tigrigna sentence as a crisp lock-screen hook when body has multiple sentences
+  const boundaryIdx = bodyClean.search(/[።!?](?:\s+|$)/);
+  if (boundaryIdx > 8 && boundaryIdx < 130) {
+    const firstSent = bodyClean.slice(0, boundaryIdx).replace(/[።፡:.,\s]+$/, '').trim();
+    const restSent = bodyClean.slice(boundaryIdx + 1).replace(/^[።፡:.,\s]+/, '').trim();
+    if (firstSent && restSent && restSent.length >= 16) {
+      return { lead: firstSent, body: restSent };
+    }
+  }
+  return { lead: '', body: bodyClean };
+}
+
+function resolveSourceCreditLabel(article) {
+  const tag = String(article?.tag || '').trim().toUpperCase();
+  if (tag && SOURCE_DISPLAY_NAMES[tag]) return SOURCE_DISPLAY_NAMES[tag];
+  const rawSrc = String(article?.src || '').replace(/\s+/g, ' ').trim();
+  if (rawSrc && rawSrc.length <= 36) return rawSrc;
+  return tag || '';
+}
+
+function formatTelegramPostHtml(article, { brandHandle = '' } = {}) {
   const tiTitleRaw = String(article?.tiTitle || '').replace(/\s+/g, ' ').trim();
   const bodyRaw = String(article?.tiBody || article?.tiSummary || '').replace(/\s+/g, ' ').trim();
-  const maxBodyChars = 3400;
-  const body = bodyRaw.length > maxBodyChars ? `${bodyRaw.slice(0, maxBodyChars - 1).trim()}…` : bodyRaw;
+  const { lead, body: splitBody } = splitLeadAndBody(tiTitleRaw, bodyRaw);
+  const maxBodyChars = 3300;
+  const body = splitBody.length > maxBodyChars ? `${splitBody.slice(0, maxBodyChars - 1).trim()}…` : splitBody;
+
+  const emoji = resolveStoryEmoji(article);
+  const lines = [];
+  if (lead) {
+    lines.push(`${emoji} <b>${escapeTelegramHtml(lead)}</b>`);
+  } else {
+    lines.push(emoji);
+  }
+  if (body) {
+    lines.push('', escapeTelegramHtml(body));
+  }
 
   const isNews = String(article?.type || 'NEWS').toUpperCase() === 'NEWS';
   const url = String(article?.url || '').trim();
   const hasClickableSrc = isNews && isSafeHttpUrl(url);
-  const storyBadge = resolveTelegramStoryBadge(article);
+  const sourceLabel = resolveSourceCreditLabel(article);
 
-  let headerLine = '';
-  if (hasClickableSrc) {
-    const srcLink = `<a href="${escapeTelegramHtml(url)}">[${escapeTelegramHtml(tag)}]</a>`;
-    headerLine = storyBadge ? `<b>${escapeTelegramHtml(storyBadge)}</b> · ${srcLink}` : srcLink;
-  } else if (storyBadge) {
-    headerLine = `<b>${escapeTelegramHtml(storyBadge)}</b>`;
-  } else {
-    headerLine = `<b>[${escapeTelegramHtml(tag)}]</b>`;
+  const footerParts = [];
+  if (sourceLabel) {
+    const srcText = hasClickableSrc
+      ? `<a href="${escapeTelegramHtml(url)}">${escapeTelegramHtml(sourceLabel)}</a>`
+      : escapeTelegramHtml(sourceLabel);
+    footerParts.push(`ምንጪ፡ ${srcText}`);
   }
+  const cleanHandle = String(brandHandle || '').trim();
+  const brandText = cleanHandle
+    ? `<a href="${LEON_FOOTBALL_WEB_URL}">${escapeTelegramHtml(DEFAULT_FISKA_WEB_LABEL)}</a> (${escapeTelegramHtml(cleanHandle.startsWith('@') ? cleanHandle : `@${cleanHandle}`)})`
+    : `<a href="${LEON_FOOTBALL_WEB_URL}">${escapeTelegramHtml(DEFAULT_FISKA_WEB_LABEL)}</a>`;
+  footerParts.push(brandText);
 
-  const lines = [headerLine];
-  if (tiTitleRaw && !body.startsWith(tiTitleRaw)) {
-    lines.push(`<b>${escapeTelegramHtml(tiTitleRaw)}</b>`);
-  }
-  lines.push(escapeTelegramHtml(body));
-  lines.push('', `<a href="${LEON_FOOTBALL_WEB_URL}">LEON FOOTBALL</a>`);
+  lines.push('', footerParts.join(' · '));
   return lines.join('\n');
 }
 
@@ -481,6 +576,7 @@ async function sendTelegramMessage({
   text,
   parseMode = 'HTML',
   disableWebPagePreview = true,
+  disableNotification = false,
   timeoutMs = DEFAULT_TELEGRAM_TIMEOUT_MS,
   retryDelaysMs = DEFAULT_TELEGRAM_RETRY_DELAYS_MS,
   fetchImpl = fetch,
@@ -493,12 +589,16 @@ async function sendTelegramMessage({
   }
 
   const url = `${TELEGRAM_API_BASE}/bot${token}/sendMessage`;
-  const body = JSON.stringify({
+  const payloadObj = {
     chat_id: target,
     text,
     parse_mode: parseMode,
     disable_web_page_preview: disableWebPagePreview,
-  });
+  };
+  if (disableNotification) {
+    payloadObj.disable_notification = true;
+  }
+  const body = JSON.stringify(payloadObj);
   const delays = Array.isArray(retryDelaysMs) && retryDelaysMs.length >= 2 ? retryDelaysMs : DEFAULT_TELEGRAM_RETRY_DELAYS_MS;
   const maxAttempts = 3;
 
@@ -735,13 +835,16 @@ async function publishArticlesToTelegram({
       }
     }
 
-    const html = formatTelegramPostHtml(art);
+    const brandHandle = stripSurroundingQuotes(env.TELEGRAM_BRAND_HANDLE || '');
+    const html = formatTelegramPostHtml(art, { brandHandle });
+    const loud = shouldSendLoudNotification(art);
     const res = await sendTelegramMessage({
       botToken: cfg.botToken,
       chatId: cfg.channelId,
       text: html,
       parseMode: 'HTML',
       disableWebPagePreview: true,
+      disableNotification: !loud,
       timeoutMs: cfg.timeoutMs,
       fetchImpl,
       sleepImpl,
