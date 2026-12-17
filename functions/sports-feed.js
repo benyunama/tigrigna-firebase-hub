@@ -235,6 +235,102 @@ const MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT =
 const NEWS_TRANSLATOR_SYSTEM_PROMPT =
   "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Clubs are grammatically feminine (use feminine verbs like ሰምያ, ተዓዊታ, ስዒራ). Always place player age before the player's name (e.g., ወዲ 26 ዓመት ኤርሊንግ ሃላንድ), translate wonderkid/wunderkid as ተኣምራታዊ በዓል ተውህቦ, use ኣብ ሓጋይ for summer, use ምስ <media> ኣብ ዝገበሮ ቃለመሕትት for media interviews, and never combine a country nationality with a league name together. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
+
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+const FISKA_GEMINI_SYSTEM_PROMPT =
+  "You are a professional Eritrean Tigrigna football news anchor writing for FiSKA. Translate the provided English football sentence into crisp, natural, broadcast-grade Eritrean Tigrigna. Rules: (1) Strictly Eritrean Tigrigna only: ZERO Amharic words, ZERO Tigrayan 'እንት-' prefixes, ZERO English glosses in parentheses, ZERO '[...]' or '...'. (2) Clubs are grammatically feminine (e.g., ኣርሰናል ተዓዊታ, ፈሪማ, ስዒራ). (3) Use proper full stops (።) after finite verbs; reserve (፡) strictly for short speaker/label leads. (4) Keep 100% of numbers, scores (e.g., 2-1), minutes, fees, and years exact—NEVER invent stadiums, managers, scorers, or unstated facts. (5) Expand abbreviations naturally (PL -> ፕሪምየር ሊግ, Man Utd -> ማንቸስተር ዩናይትድ, Man City -> ማንቸስተር ሲቲ, Spurs -> ቶተንሃም, EFL Cup -> ዋንጫ ሊግ). (6) Use FiSKA house vocabulary: ላዝዮ (Lazio), ይግባይ (appeal), ኩነት (reality), ፍጹም ቅላዕ (penalty), ናይ ዘይተሳዓርነት (unbeaten run), and place player age before the name (ወዲ 24 ዓመት ...). Output ONLY the clean Tigrigna translation.";
+
+function buildMatchedGlossaryHint(englishText) {
+  const low = String(englishText || '').toLowerCase();
+  if (!low) return '';
+  const hits = [];
+  const seen = new Set();
+  const scanMap = (obj) => {
+    if (!obj || typeof obj !== 'object') return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v !== 'string' || !v || k.length < 3) continue;
+      if (low.includes(k.toLowerCase()) && !seen.has(v)) {
+        seen.add(v);
+        hits.push(`${k} -> ${v}`);
+        if (hits.length >= 12) return;
+      }
+    }
+  };
+  scanMap(CANONICAL_CLUBS_TI);
+  if (ENTITIES_TI && typeof ENTITIES_TI === 'object') {
+    scanMap(ENTITIES_TI.players);
+    scanMap(ENTITIES_TI.managers);
+    scanMap(ENTITIES_TI.competitions);
+  }
+  return hits.length > 0 ? `\nCanonical Tigrigna names to use: ${hits.join('; ')}.` : '';
+}
+
+function createGeminiUpstreamCaller({
+  geminiApiKey,
+  geminiModel = DEFAULT_GEMINI_MODEL,
+  fallbackCompletionsUrl = '',
+  fallbackApiKey = '',
+  fallbackModelTag = 'full100_sft_v5',
+  timeoutMs = 25000,
+  fetchImpl = fetch,
+  logger = console,
+}) {
+  return async ({ payload, timeoutMs: reqTimeoutMs }) => {
+    const messages = Array.isArray(payload?.messages) ? payload.messages : [];
+    const userMsg = messages.find((m) => m.role === 'user')?.content || '';
+    const glossaryHint = buildMatchedGlossaryHint(userMsg);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(reqTimeoutMs || timeoutMs, 25000));
+    try {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: `${FISKA_GEMINI_SYSTEM_PROMPT}${glossaryHint}` }] },
+          contents: [{ role: 'user', parts: [{ text: userMsg }] }],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: Math.max(300, Number(payload?.max_tokens) || 300),
+            thinkingConfig: { thinkingBudget: 0 },
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        const err = new Error(`Gemini HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+        err.httpStatus = res.status;
+        throw err;
+      }
+
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts;
+      const reply = Array.isArray(parts) ? parts.map((p) => String(p?.text || '')).join('').trim() : '';
+      if (!reply) throw new Error('Gemini returned empty translation');
+      return { reply, model: geminiModel };
+    } catch (err) {
+      if (fallbackCompletionsUrl) {
+        if (logger?.warn) {
+          logger.warn('[FiSKA Gemini] Falling back to Modal LLM', { error: err?.message || String(err) });
+        }
+        return postUpstreamCompletion({
+          completionsUrl: fallbackCompletionsUrl,
+          apiKey: fallbackApiKey,
+          payload: { ...payload, model: fallbackModelTag },
+          timeoutMs: reqTimeoutMs || timeoutMs,
+        });
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 // Exclude American Football (NFL), video channels, and podcasts when importing arbitrary OPML files
 const NON_SOCCER_OPML_RE =
   /\b(?:nfl|profootballrumors|profootballtalk|profootballfocus|pff\.com|footballperspective|youtube\.com\/feeds|podcast|arsecast)\b/i;
@@ -3637,6 +3733,24 @@ async function runSportsFeedSync({
   const activeFeeds = Array.isArray(feeds) ? feeds : loadConfiguredFeeds(opmlPath);
   const { endpointBase, apiKey, modelTag, timeoutMs } = resolveRuntimeConfig(env);
   const completionsUrl = endpointBase ? buildCompletionsUrl(endpointBase) : '';
+  const geminiApiKey = String(env.GEMINI_API_KEY || '').trim();
+  const geminiModel = String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const translationProvider = String(env.TRANSLATION_PROVIDER || '').trim().toLowerCase();
+  const useGemini = Boolean(geminiApiKey && translationProvider !== 'modal' && !callUpstream);
+  const effectiveModelTag = useGemini ? geminiModel : modelTag;
+  const effectiveCallUpstream = useGemini
+    ? createGeminiUpstreamCaller({
+        geminiApiKey,
+        geminiModel,
+        fallbackCompletionsUrl: completionsUrl,
+        fallbackApiKey: apiKey,
+        fallbackModelTag: modelTag,
+        timeoutMs: Math.min(timeoutMs || 25000, 25000),
+        fetchImpl,
+        logger,
+      })
+    : callUpstream;
+  const hasTranslator = Boolean(useGemini || completionsUrl);
   const limit = Math.max(1, Math.min(MAX_ALLOWED_ARTICLES_PER_RUN, Number(maxArticles) || MAX_NEW_ARTICLES_PER_RUN));
 
   const allFetched = [];
@@ -3879,7 +3993,7 @@ async function runSportsFeedSync({
       toProcess.push({ item, docRef, isNew: true });
     } else {
       const existing = snap.data() || {};
-      if (existing.translationStatus === 'pending' && completionsUrl) {
+      if (existing.translationStatus === 'pending' && hasTranslator) {
         toProcess.push({ item, docRef, isNew: false });
       }
     }
@@ -3893,7 +4007,7 @@ async function runSportsFeedSync({
   let pending = 0;
   let hardGateRejected = 0;
   let consecutiveGpuErrors = 0;
-  let gpuOffline = !completionsUrl;
+  let gpuOffline = !hasTranslator;
   const recentEnrichFactTypes = [...(editorialState.lastEnrichmentTypes || [])];
   const recentEnrichedPlayers = [...(editorialState.recentEnrichedPlayers || [])];
   const enrichedPlayerKeys = new Set(recentEnrichedPlayers.map((e) => e.k).filter(Boolean));
@@ -3927,7 +4041,7 @@ async function runSportsFeedSync({
       enSummary: item.enBody || item.enSummary,
       enTitle: item.enTitle,
       url: isFormulaData || item.type === 'MATCH' ? '' : normalizeAttributionUrl(item.url, false),
-      modelTag,
+      modelTag: effectiveModelTag,
     };
 
     // Hybrid $0 GPU fast-path: deterministic native Tigrigna NLG templates publish directly with 0% hallucination
@@ -3959,7 +4073,7 @@ async function runSportsFeedSync({
       continue;
     }
 
-    if (!gpuOffline && completionsUrl) {
+    if (!gpuOffline && hasTranslator) {
       let lastErr = null;
       let tr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -3967,9 +4081,9 @@ async function runSportsFeedSync({
           tr = await translateWireItem(item, {
             completionsUrl,
             apiKey,
-            modelTag,
+            modelTag: effectiveModelTag,
             timeoutMs,
-            ...(callUpstream ? { callUpstream } : {}),
+            ...(effectiveCallUpstream ? { callUpstream: effectiveCallUpstream } : {}),
           });
           lastErr = null;
           break;
