@@ -235,148 +235,6 @@ const MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT =
 const NEWS_TRANSLATOR_SYSTEM_PROMPT =
   "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Clubs are grammatically feminine (use feminine verbs like ሰምያ, ተዓዊታ, ስዒራ). Always place player age before the player's name (e.g., ወዲ 26 ዓመት ኤርሊንግ ሃላንድ), translate wonderkid/wunderkid as ተኣምራታዊ በዓል ተውህቦ, use ኣብ ሓጋይ for summer, use ምስ <media> ኣብ ዝገበሮ ቃለመሕትት for media interviews, and never combine a country nationality with a league name together. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
-
-const DEFAULT_GEMINI_MODEL = 'gemini-4-neon';
-const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.8-flash,gemini-2.5-flash';
-
-const FISKA_GEMINI_SYSTEM_PROMPT = [
-  "You are a senior Eritrean Tigrigna football news anchor writing for FiSKA. Translate the provided English football brief into 2-3 smooth, authoritative, broadcast-grade Eritrean Tigrigna sentences as a single cohesive paragraph.",
-  "",
-  "STRICT ERITREAN HOUSE STYLE RULES:",
-  "1. Dialect purity: Authentic Eritrean Tigrigna ONLY. ZERO Amharic words (NEVER 'ትኽክለኛነት' -> use 'ውጽኢታውነት'), ZERO Tigrayan 'እንት-' prefixes, ZERO English glosses in parentheses, ZERO '[...]' or '...', ZERO bullet points or 'Headline:' labels.",
-  "2. Punctuation & speaker leads: Use proper full stops (።) after finite verbs (ተገሊጹ።, ተጸንቢራ።, ፈሪማ።, ወጺኣ።, ኣሎ።, ኣላ።, ኔሩ።, ኔራ።). Reserve (፡) strictly for short speaker/label leads, and close speaker-attributed claims with 'ይብል።' (or 'ትብል።').",
-  "3. Grammar & gender agreement: Clubs are feminine singular (e.g., ኣርሰናል ተዓዊታ, ካብ ሜዳኣ ወጻኢ, ኣበርኪታትላ, ምዃና, ብዘይተጸበየቶ). Player groups & plural club nicknames (ታይገርስ, ብሉዝ, ጋነርስ) are masculine plural (ሒዞም, ኣባጨዉሉ). Keep direct quotes in the speaker's own person.",
-  "4. Exact facts & scores: Preserve 100% of numbers, minutes, fees, and years faithfully—NEVER invent stadiums, managers, scorers, or unstated facts. Format match scorelines as '2ብ1' / '1ብ1' / '4ብ0' (keep years/seasons like 2026-27 with a hyphen).",
-  "5. FiSKA locked vocabulary: ፍጹም ቅላዕ / ናጻ ቅላዕ (NEVER ቅጻዕ), ይግባይ (appeal, NOT ጥርዓን), ናይ ዘይተሳዓርነት (always with ናይ), ሰለስተ-ዋንጫታት (Treble), ኩነት (reality), ነጥቢ (key detail/point), ነዚ ስዒቡ (following this), ፈተነታት (shots), ዳግመ-ግምት (reset), ኣርማ ጋንታ (mascot), ላዝዮ (Lazio), ማውሪዝዮ (Maurizio), ዋንጫ ሊግ (EFL/Carabao Cup), ዋንጫ ኤፍኤ ካፕ (FA Cup), ተቐየርቲ ተጻወትቲ (fringe players), ተኣምራታዊ በዓል ተውህቦ (wonderkid), ኣብ ሓጋይ (in summer), ምስ <media> ኣብ ዝገበሮ ቃለመሕትት (interview), ደረጃ ተቀሚጣ ኣላ። (sitting in Xth place), 56% ኩዕሶ ተቆጻጺራ (possession without ዋንነት). Place player age before the name (ወዲ 24 ዓመት ...). Expand abbreviations: PL -> ፕሪምየር ሊግ, PL rivals -> ናይ ፕሪምየር ሊግ መቀናቅንታ, Man Utd -> ማንቸስተር ዩናይትድ, Man City -> ማንቸስተር ሲቲ, Spurs -> ቶተንሃም, WSL -> ሱፐር ሊግ ደቂ ኣንስትዮ, PSG -> ፓሪስ ሳን-ዠርመን.",
-  "",
-  "NATIVE-APPROVED FISKA EXAMPLES (MATCH THIS EXACT VOICE AND RHYTHM):",
-  "EN: Napoli were held to a 1-1 draw at the Stadio Diego Armando Maradona.",
-  "TI: ናፖሊ ኣብ ስታድዮም ዲየጎ ኣርማንዶ ማራዶና 1ብ1 ማዕረ ተፈላልያ።",
-  "EN: Atalanta plays at home against Genoa in Serie A on Sunday.",
-  "TI: ኣታላንታ ሰንበት ኣብ ጸወታ ሰሪ ኣ ኣብ ሜዳኣ ምስ ጀኖዋ ክትጻወት እያ።",
-  "EN: Gerrard: Liverpool do not have enough attacking firepower to challenge for the title.",
-  "TI: ጀራርድ፡ ሊቨርፑል ንዋንጫ ንምቅላስ እኹል ሓይሊ መጥቃዕቲ የብላን ይብል።",
-  "EN: Arsenal join the race to sign a 20 million euro rated Brazilian young defender as PL rivals monitor the situation.",
-  "TI: ኣርሰናል ኣብ ቅድድም ምፍራም ብ20 ሚልዮን ዩሮ ዝተገመተ ብራዚላዊ መንእሰይ ተኸላኻሊ ተጸንቢራ። ናይ ፕሪምየር ሊግ መቀናቅንታ እውን ነቲ ኩነት ብቐረባ ይከታተላኦ ኣለዋ።",
-  "EN: Manchester City face scrutiny as their appeal begins over alleged Premier League financial rule breaches.",
-  "TI: ማንቸስተር ሲቲ ብጥሕሰት ፋይናንስያዊ ሕግታት ፕሪምየር ሊግ ዘቕረበቶ ይግባይ ኣብ ዝጅምረሉ ዘሎ እዋን ኣብ ትሕቲ ጽዑቕ ትኩረት ትርከብ ኣላ።",
-  "EN: Algerian striker Amine Gouiri scored twice to help Olympique Lyon defeat Olympique Marseille at home.",
-  "TI: ኣልጀርያዊ ኣጥቃዓይ ኣሚን ጉዊሪ ብዘመዝገበን ክልተ ሸቶታት ተሓጊዛ ኦሎምፒክ ሊዮን ኣብ ሜዳኣ ንኦሎምፒክ ማርሰይ ስዒራታ።",
-  "",
-  "Output ONLY the clean Eritrean Tigrigna paragraph."
-].join('\n');
-
-function buildMatchedGlossaryHint(englishText) {
-  const low = String(englishText || '').toLowerCase();
-  if (!low) return '';
-  const hits = [];
-  const seen = new Set();
-  const scanMap = (obj) => {
-    if (!obj || typeof obj !== 'object') return;
-    for (const [k, v] of Object.entries(obj)) {
-      if (typeof v !== 'string' || !v || k.length < 3) continue;
-      if (low.includes(k.toLowerCase()) && !seen.has(v)) {
-        seen.add(v);
-        hits.push(`${k} -> ${v}`);
-        if (hits.length >= 16) return;
-      }
-    }
-  };
-  scanMap(CANONICAL_CLUBS_TI);
-  if (ENTITIES_TI && typeof ENTITIES_TI === 'object') {
-    scanMap(ENTITIES_TI.players);
-    scanMap(ENTITIES_TI.managers);
-    scanMap(ENTITIES_TI.competitions);
-  }
-  return hits.length > 0 ? `\nCanonical Tigrigna names to use: ${hits.join('; ')}.` : '';
-}
-
-function createGeminiUpstreamCaller({
-  geminiApiKey,
-  geminiModel = DEFAULT_GEMINI_MODEL,
-  geminiFallbackModel = DEFAULT_GEMINI_FALLBACK_MODEL,
-  fallbackCompletionsUrl = '',
-  fallbackApiKey = '',
-  fallbackModelTag = 'full100_sft_v5',
-  timeoutMs = 35000,
-  fetchImpl = fetch,
-  logger = console,
-}) {
-  const callSingleGeminiModel = async (modelName, userMsg, glossaryHint, maxTokens, reqTimeoutMs) => {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(reqTimeoutMs || timeoutMs, 35000));
-    try {
-      const res = await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: `${FISKA_GEMINI_SYSTEM_PROMPT}${glossaryHint}` }] },
-          contents: [{ role: 'user', parts: [{ text: userMsg }] }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: Math.max(768, Number(maxTokens) || 768),
-          },
-        }),
-        signal: controller.signal,
-      });
-
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        const err = new Error(`Gemini(${modelName}) HTTP ${res.status}: ${errBody.slice(0, 180)}`);
-        err.httpStatus = res.status;
-        throw err;
-      }
-
-      const data = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts;
-      const reply = Array.isArray(parts)
-        ? parts.filter((p) => !p?.thought).map((p) => String(p?.text || '')).join('').trim()
-        : '';
-      if (!reply) throw new Error(`Gemini(${modelName}) returned empty translation`);
-      return { reply, model: modelName };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  return async ({ payload, timeoutMs: reqTimeoutMs }) => {
-    const messages = Array.isArray(payload?.messages) ? payload.messages : [];
-    const userMsg = messages.find((m) => m.role === 'user')?.content || '';
-    const glossaryHint = buildMatchedGlossaryHint(userMsg);
-    const fallbackList = String(geminiFallbackModel || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const modelsToTry = [...new Set([geminiModel, ...fallbackList].filter(Boolean))];
-
-    let lastErr = null;
-    for (const mName of modelsToTry) {
-      try {
-        return await callSingleGeminiModel(mName, userMsg, glossaryHint, payload?.max_tokens, reqTimeoutMs);
-      } catch (err) {
-        lastErr = err;
-        if (logger?.warn) {
-          logger.warn(`[FiSKA Gemini] ${mName} failed, trying next fallback`, { error: err?.message || String(err) });
-        }
-      }
-    }
-
-    if (fallbackCompletionsUrl) {
-      if (logger?.warn) {
-        logger.warn('[FiSKA Gemini] Falling back to Modal LLM', { error: lastErr?.message || String(lastErr) });
-      }
-      return postUpstreamCompletion({
-        completionsUrl: fallbackCompletionsUrl,
-        apiKey: fallbackApiKey,
-        payload: { ...payload, model: fallbackModelTag },
-        timeoutMs: reqTimeoutMs || timeoutMs,
-      });
-    }
-    throw lastErr || new Error('Gemini translation failed');
-  };
-}
-
 // Exclude American Football (NFL), video channels, and podcasts when importing arbitrary OPML files
 const NON_SOCCER_OPML_RE =
   /\b(?:nfl|profootballrumors|profootballtalk|profootballfocus|pff\.com|footballperspective|youtube\.com\/feeds|podcast|arsecast)\b/i;
@@ -533,7 +391,6 @@ function decodeXmlEntities(str) {
 
 function deriveShortTag(title, url) {
   const cleanTitle = String(title || '').trim();
-  // Honor explicit compact 2-5 char uppercase OPML tags (e.g. BBC, 101G, F365, ASEN, BULI, GFFN)
   if (/^[A-Z0-9]{2,5}$/.test(cleanTitle)) {
     return cleanTitle;
   }
@@ -584,11 +441,6 @@ function deriveShortTag(title, url) {
   return letters || 'NEWS';
 }
 
-/**
- * Parses an OPML XML file (e.g. Feedly export in `config/feeds.opml`) and extracts
- * clean `<outline xmlUrl="...">` football RSS/Atom subscriptions while skipping NFL,
- * YouTube video channels, podcasts, and duplicates.
- */
 function parseOpmlXml(xmlString) {
   const xml = String(xmlString || '');
   if (!xml.trim()) return [];
@@ -644,12 +496,6 @@ function loadConfiguredFeeds(opmlPath = DEFAULT_OPML_PATH) {
 
 const TRUNCATION_MARKER_RE = /\[(?:\u2026|\.{2,3}|\.\s*\.\s*\.)\s*\]|\u2026|\.{3,}|\.\s+\.\s+\./;
 
-/**
- * Inspects decoded text for RSS truncation markers (`[…]`, `[...]`, `…`, `...`, `. . .`).
- * - If a truncation marker appears mid-sentence with trailing text, flags `truncatedMidSentence: true`.
- * - If a truncation marker appears at the end, trims back to the last complete sentence (`.`, `!`, `?`)
- *   preceding the marker (or flags `truncatedMidSentence: true` if no complete sentence precedes it).
- */
 function cleanTruncatedExcerpt(rawText) {
   const text = decodeXmlEntities(String(rawText || '')).replace(/\s+/g, ' ').trim();
   const match = text.match(TRUNCATION_MARKER_RE);
@@ -671,7 +517,6 @@ function cleanTruncatedExcerpt(rawText) {
     return { text: before, hadTruncation: true, truncatedMidSentence: false };
   }
 
-  // Trim back to the last complete sentence preceding the trailing truncation marker
   const lastBound = Math.max(
     before.lastIndexOf('. '),
     before.lastIndexOf('! '),
@@ -681,7 +526,6 @@ function cleanTruncatedExcerpt(rawText) {
     return { text: before.slice(0, lastBound + 1).trim(), hadTruncation: true, truncatedMidSentence: false };
   }
 
-  // No complete sentence preceded the truncation marker (e.g. "Arsenal are interested in […]")
   return { text: '', hadTruncation: true, truncatedMidSentence: true };
 }
 
@@ -690,13 +534,10 @@ function stripHtmlToSnippet(rawHtml, maxChars = MAX_SNIPPET_CHARS) {
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ');
 
-  // Guardian-style RSS feeds put a duplicate <ul> bullet teaser ahead of <p> paragraphs:
-  // strip the leading/duplicate <ul> block when <p> paragraphs are present.
   if (/<p\b/i.test(work) && /<ul\b[\s\S]*?<\/ul>/i.test(work)) {
     work = work.replace(/<ul\b[\s\S]*?<\/ul>/gi, ' ');
   }
 
-  // Convert block and list closing tags into sentence breaks before stripping remaining HTML
   const punctuated = work
     .replace(/<\/(?:li|p|h[1-6]|div|blockquote)>/gi, '. ')
     .replace(/<br\s*\/?>/gi, '. ')
@@ -711,10 +552,9 @@ function stripHtmlToSnippet(rawHtml, maxChars = MAX_SNIPPET_CHARS) {
       .trim()
   );
 
-  // Handle RSS truncation markers ([…], [...], …, ..., . . .) BEFORE sentence capping
   const trunc = cleanTruncatedExcerpt(collapsed);
   if (trunc.truncatedMidSentence) {
-    return collapsed; // Preserve marker so isEditorialClickbaitOrFluff rejects with `truncated_excerpt`
+    return collapsed;
   }
   const clean = trunc.text.replace(/\.{2,}/g, '.').trim();
 
@@ -763,7 +603,6 @@ function scrubRssSnippetBylines(rawSnippet) {
   let out = String(rawSnippet || '').trim();
   if (!out) return '';
   out = out.replace(/\((?:Credits?|Photo|Picture|Image)\s*[.:]\s*[^)]{2,80}\)/gi, ' ');
-  // Strip `<Reporter Name> at <Stadium/Venue>:` or `<Reporter Name> in <City>:` dateline bylines
   out = out.replace(
     /^[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){1,3}\s+(?:at(?:\s+the)?|in)\s+[A-Z0-9][\w'’.-]*(?:\s+[A-Za-z0-9'’.-]+){0,4}\s*[:–—-]\s*/,
     ''
@@ -808,7 +647,6 @@ function titleJaccardOverlap(titleA, titleB) {
 const MIN_RSS_BODY_CHARS = 100;
 const MIN_RSS_BODY_WORDS = 15;
 
-// Upfront clickbait / opinion / non-news / betting / promo / tabloid / non-European / mid-sentence cutoff filters (run BEFORE LLM calls)
 const NON_NEWS_TITLE_RE =
   /(?:\b(?:watch|video|opinion|comment|analysis)\s*:|\b(?:quiz|live\s*blog|live\s*updates|live\s*ticker|gossip|transfer\s*rumours?|rumour\s*mill|talking\s*points|player\s*ratings|predicted\s*xi|fpl|fantasy\s*football|football\s+weekly)\b|(?:–|—|-)\s*video\s*$|\|\s*[^|]*?(?:–|—|-)\s*video\s*$)/i;
 const LIVE_BLOG_TITLE_RE = /(?:[-–—]\s*live!?\s*$|\blive\s*:\s*)/i;
@@ -832,18 +670,6 @@ const PUBLISHER_PIPE_RE =
   /\s*\|\s*(?:BBC(?:\s+Sport)?|The\s+Guardian|Sky\s+Sports|ESPN(?:\s+FC)?|UEFA(?:\.com)?|France\s*24|Football\s+Italia|Transfermarkt|Mail\s+Online|The\s+Standard|Mirror)\s*$/i;
 const COLUMNIST_BYLINE_PIPE_RE = /\s\|\s*[A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2}\s*$/;
 
-/**
- * Deterministic upfront editorial filter for RSS items (runs BEFORE LLM calls).
- * Checks BOTH title and description for:
- *   - clickbait questions, quote teasers, non-news formats, video/podcast episodes, columnist bylines
- *   - live-blog welcome boilerplate
- *   - betting/gambling/tip/American odds spam
- *   - TV/watch-guide & magazine/podcast/subscribe promos
- *   - truncated WordPress excerpts (`[…]`, `[...]`) & mid-sentence fragment cutoffs (`The 21-year-old.`, `in the.`)
- *   - UK tabloid teaser idioms ("drops a bombshell", "breaks silence", etc.)
- *   - non-European domestic leagues (unless tied to a European club/competition)
- *   - thin stubs (< 100 chars OR < 15 words)
- */
 function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
   const title = decodeXmlEntities(String(rawTitle || '')).replace(/\s+/g, ' ').trim();
   const rawDesc = decodeXmlEntities(String(rawSnippet || '')).replace(/\s+/g, ' ').trim();
@@ -925,14 +751,6 @@ function extractTitleProperNouns(cleanTitle) {
   return entities;
 }
 
-/**
- * Determines whether a passing NEWS brief needs the cleaned RSS `<title>` prepended inline
- * as a factual context lead (`Lead: Body` / `Lead፡ Body`):
- *   - Skips when `enBody` already starts with or closely duplicates the title.
- *   - Prepends when: (a) `enBody` is missing key proper nouns from `<title>`, OR
- *     (b) `enBody` opens with a dependent/generic subject (`Striker`, `Manager`, `He`, `The club`, etc.), OR
- *     (c) `enBody` is a short single-sentence standfirst (< 140 chars).
- */
 const TITLE_CASE_COMMON_WORDS = new Set([
   'starts', 'start', 'scores', 'score', 'scored', 'signs', 'sign', 'signed', 'wins', 'win', 'won',
   'beats', 'beat', 'joins', 'join', 'joined', 'leaves', 'leave', 'left', 'returns', 'return',
@@ -951,11 +769,6 @@ const TITLE_CASE_COMMON_WORDS = new Set([
   'striker', 'forward', 'midfielder', 'defender', 'goalkeeper', 'keeper', 'manager', 'coach', 'boss',
 ]);
 
-/**
- * Converts Title-Case headline verbs/connectors (e.g. "Gordon Starts Against Chelsea") into
- * natural sentence casing ("Gordon starts against Chelsea") so `full100_sft_v4` does not
- * mistake capitalized verbs for two-word proper names.
- */
 function normalizeLeadCasing(rawLead) {
   const s = String(rawLead || '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
@@ -1014,10 +827,6 @@ function needsInlineLead(rawTitle, enBody) {
   return { prepend: false, reason: 'self_contained', cleanTitle: title, missingEntities: [] };
 }
 
-/**
- * Builds a single cohesive 2-3 sentence factual English brief (~400 chars max) directly
- * from the cleaned RSS description/body (never copying clickbait headline phrasing).
- */
 function summarizeEnglishForTranslation(rawTitle, rawSnippet, { maxSentences = 3, maxChars = MAX_BRIEF_CHARS } = {}) {
   const headline = cleanHeadlineForTranslation(String(rawTitle || '').replace(/\s+/g, ' ').trim())
     .replace(/[.…]+$/, '')
@@ -1084,9 +893,6 @@ function formatIsoDayOffset(baseDate, offsetDays) {
   return d.toISOString().slice(0, 10);
 }
 
-/**
- * Shared rate-limit-aware `football-data.org` v4 JSON fetcher (10 req/min free tier).
- */
 async function fetchFootballDataJson(url, { apiKey, label = 'football-data', fetchImpl = fetch, sleepImpl = defaultSleep, timeoutMs = FOOTBALL_DATA_TIMEOUT_MS, logger = console }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1124,9 +930,6 @@ async function fetchFootballDataJson(url, { apiKey, label = 'football-data', fet
   }
 }
 
-/**
- * Normalizes a raw `football-data.org` v4 match object into a minimal scoreboard entry.
- */
 function normalizeScoreboardMatch(match) {
   const home = String(match?.homeTeam?.shortName || match?.homeTeam?.tla || match?.homeTeam?.name || '').trim();
   const away = String(match?.awayTeam?.shortName || match?.awayTeam?.tla || match?.awayTeam?.name || '').trim();
@@ -1152,10 +955,6 @@ function normalizeScoreboardMatch(match) {
   };
 }
 
-/**
- * Fetches structured Results (past 4 days FINISHED) and Fixtures (next 5 days
- * TIMED/SCHEDULED/IN_PLAY/PAUSED) from `football-data.org` `/v4/matches` ($0 GPU).
- */
 async function fetchScoreboardSnapshot({
   apiKey,
   now = new Date(),
@@ -1192,7 +991,6 @@ async function fetchScoreboardSnapshot({
     }
   }
 
-  // Strictly pace >= 6.5s between consecutive football-data.org calls (10 req/min free tier)
   await sleepImpl(MIN_FD_GAP_MS);
 
   try {
@@ -1307,10 +1105,6 @@ function compactFormString(rawForm) {
     .slice(-5);
 }
 
-/**
- * Builds one ultra-compact Firestore doc (`apps/sports/scoreboard/tables`, $0 GPU)
- * storing TOTAL standings for covered European leagues (`PL`, `CL`, `PD`, `SA`, `BL1`, `FL1`).
- */
 function buildCompactTablesSnapshot(standingsByLeague = {}, now = new Date()) {
   const leagues = {};
   for (const lg of TABLE_LEAGUES) {
@@ -1337,10 +1131,6 @@ function buildCompactTablesSnapshot(standingsByLeague = {}, now = new Date()) {
   };
 }
 
-/**
- * Syncs `apps/sports/scoreboard/tables` ($0 GPU), reusing any `prefetchedStandings`
- * (e.g. PL/CL already fetched by the PL+UCL engine) to stay comfortably within 10 req/min.
- */
 async function syncLeagueTablesSnapshot({
   db,
   TimestampClass,
@@ -1409,10 +1199,6 @@ async function syncLeagueTablesSnapshot({
   };
 }
 
-/**
- * Derives classic 7 leaderboard views from the unified all-players array (`players[]`)
- * for backward compatibility with callers/tests without duplicating data in Firestore.
- */
 function deriveFplLeaderboards(players = [], { limit = FPL_BUCKET_LIMIT } = {}) {
   const cap = Math.max(1, Math.min(50, Number(limit) || FPL_BUCKET_LIMIT));
   const list = (Array.isArray(players) ? players : []).map((p) => ({
@@ -1495,13 +1281,6 @@ function deriveFplLeaderboards(players = [], { limit = FPL_BUCKET_LIMIT } = {}) 
   return { topScorers, topAssists, topPoints, topForm, cleanSheets, trendingIn, injuries };
 }
 
-/**
- * Compresses the ~1.8 MB FPL `bootstrap-static/` payload into one compact,
- * unified all-players snapshot (`players[]`, ~110-140 KB raw / ~25-32 KB gzip)
- * for `apps/sports/scoreboard/fpl_pl` — zero duplicated Top-50 arrays in Firestore.
- * Backward-compatible helper getters (`topScorers`, `topAssists`, etc.) are attached
- * non-enumerably so existing callers/tests work seamlessly without bloating Firestore.
- */
 function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUCKET_LIMIT } = {}) {
   const teams = Array.isArray(data?.teams) ? data.teams : [];
   const events = Array.isArray(data?.events) ? data.events : [];
@@ -1569,7 +1348,6 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
     const ti = useEventTransfers ? Number(el?.transfers_in_event) || 0 : Number(el?.transfers_in) || 0;
     const to = useEventTransfers ? Number(el?.transfers_out_event) || 0 : Number(el?.transfers_out) || 0;
 
-    // Sparse-zero encoding keeps ~683 players comfortably < 160 KB raw / < 35 KB gzip
     const row = { id, n, t, p, pr, ow };
     if (fn) row.fn = fn;
     if (s !== 'a') row.s = s;
@@ -1598,7 +1376,6 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
     players.push(row);
   }
 
-  // Default order: highest total points -> goals -> minutes -> ownership
   players.sort((a, b) => (b.pts || 0) - (a.pts || 0) || (b.g || 0) - (a.g || 0) || (b.m || 0) - (a.m || 0) || (b.ow || 0) - (a.ow || 0));
 
   const snapshot = {
@@ -1608,7 +1385,6 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
     players,
   };
 
-  // Attach non-enumerable derived leaderboards for backward-compatible callers/tests
   let derivedCache = null;
   const getDerived = () => {
     if (!derivedCache) derivedCache = deriveFplLeaderboards(players, { limit });
@@ -1625,10 +1401,6 @@ function buildFplSnapshotFromBootstrap(data, now = new Date(), { limit = FPL_BUC
   return snapshot;
 }
 
-/**
- * Fault-isolated single-GET FPL bootstrap fetcher ($0 GPU).
- * Never throws: returns `{ ok: false, snapshot: null, error }` on 403/429/timeout.
- */
 async function fetchFplSnapshot({
   fetchImpl = fetch,
   timeoutMs = FPL_FETCH_TIMEOUT_MS,
@@ -1664,10 +1436,6 @@ async function fetchFplSnapshot({
   }
 }
 
-/**
- * Fault-isolated FPL snapshot sync to `apps/sports/scoreboard/fpl_pl` ($0 GPU).
- * Preserves any existing Firestore doc if FPL is unreachable.
- */
 async function syncFplSnapshot(
   db,
   { TimestampClass, fetchImpl = fetch, timeoutMs = FPL_FETCH_TIMEOUT_MS, now = new Date(), logger = console } = {}
@@ -1716,10 +1484,6 @@ async function syncFplSnapshot(
   }
 }
 
-/**
- * Turns a `football-data.org` v4 match into a factual 2-3 sentence English brief
- * (`type: 'MATCH'`) with attribution strictly to `https://www.football-data.org/`.
- */
 function buildFootballDataBrief(match, competition) {
   const home = String(match?.homeTeam?.shortName || match?.homeTeam?.name || '').trim();
   const away = String(match?.awayTeam?.shortName || match?.awayTeam?.name || '').trim();
@@ -1835,10 +1599,6 @@ function formatDayAndDateUtc(utcIso) {
   return `${days[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTH_NAMES_EN[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
-/**
- * Fetches `TOTAL` standings tables for top European leagues (`PL`, `PD`, `SA`, `BL1`, `FL1`)
- * via `/v4/competitions/{code}/standings` honoring 10 req/min rate-limit headers.
- */
 async function fetchLeagueStandings({
   apiKey,
   leagues = STANDINGS_LEAGUES,
@@ -1928,15 +1688,6 @@ function detectFormStreak(formStr) {
   return null;
 }
 
-/**
- * Generates deterministic, fact-strict 2-3 sentence editorial football briefs directly from
- * verified `football-data.org` standings, results, and fixtures (zero invented facts, `url: ''`):
- *   1. `TITLE_RACE`: 1st vs 2nd points, gap, matches played, goal difference.
- *   2. `BIG_FIXTURE`: Upcoming Top-6 vs Top-6 clash with positions, points, kickoff day/date.
- *   3. `MATCH_HIGHLIGHT`: Recent >=3-goal win, >=5-goal thriller, or HT->FT comeback.
- *   4. `FORM_STREAK`: Clubs on 4+ straight wins or 4+ straight losses from standings `form`.
- *   5. `TABLE_BATTLE`: Tight <=2-pt gap around 4th/5th or the relegation line.
- */
 function buildFormulaStories({
   standingsByLeague = {},
   rawResults = [],
@@ -1958,7 +1709,6 @@ function buildFormulaStories({
     TABLE_BATTLE: [],
   };
 
-  // Helper to construct a formula story item (`url: ''` -> no outbound link)
   const makeStory = ({ key, formula, tag, src, publishedAt, enTitle, lines, priority = 0 }) => {
     const cleanLines = lines.filter(Boolean).slice(0, 3);
     const enBody = cleanLines.join(' ');
@@ -1978,7 +1728,6 @@ function buildFormulaStories({
     };
   };
 
-  // Build quick team lookup per league
   const teamRowByLeague = {};
   for (const [code, lg] of Object.entries(standingsByLeague)) {
     const map = new Map();
@@ -1989,7 +1738,6 @@ function buildFormulaStories({
     teamRowByLeague[code] = map;
   }
 
-  // 1. TITLE_RACE & 4. FORM_STREAK & 5. TABLE_BATTLE from standings
   for (const [code, lg] of Object.entries(standingsByLeague)) {
     const table = lg.table || [];
     if (table.length < 6) continue;
@@ -2020,7 +1768,6 @@ function buildFormulaStories({
       })
     );
 
-    // 4. FORM_STREAK (4+ straight wins or 4+ straight losses)
     for (const row of table) {
       const streak = detectFormStreak(row.form);
       if (!streak) continue;
@@ -2048,7 +1795,6 @@ function buildFormulaStories({
       );
     }
 
-    // 5. TABLE_BATTLE (Top-4 race: 4th vs 5th <= 2 pts; Relegation zone <= 2 pts)
     const p4 = table[3];
     const p5 = table[4];
     if (p4 && p5 && p4.points - p5.points <= 2) {
@@ -2074,7 +1820,7 @@ function buildFormulaStories({
       );
     }
 
-    const relIdx = table.length >= 20 ? 17 : table.length - 3; // 18th in 20-team, 16th in 18-team
+    const relIdx = table.length >= 20 ? 17 : table.length - 3;
     const safeRow = table[relIdx - 1];
     const relRow = table[relIdx];
     if (safeRow && relRow && safeRow.points - relRow.points <= 2) {
@@ -2097,7 +1843,6 @@ function buildFormulaStories({
     }
   }
 
-  // 2. BIG_FIXTURE (Upcoming Top-6 vs Top-6 clashes)
   for (const m of rawFixtures) {
     const status = String(m?.status || '').toUpperCase();
     if (status !== 'TIMED' && status !== 'SCHEDULED') continue;
@@ -2115,7 +1860,6 @@ function buildFormulaStories({
     const utcDate = String(m?.utcDate || '');
     const dayDate = formatDayAndDateUtc(utcDate);
     const timeStr = utcDate.slice(11, 16);
-    const matchday = m?.matchday ? Number(m.matchday) : null;
     const lines = [
       `A top-six ${lg.name} clash takes place on ${dayDate} as ${ordinalEn(hRow.position)}-placed ${hRow.team} plays at home against ${ordinalEn(aRow.position)}-placed ${aRow.team}.`,
       `${hRow.team} enter the match on ${hRow.points} points from ${hRow.playedGames} games, while ${aRow.team} have ${aRow.points} points from ${aRow.playedGames} games.`,
@@ -2137,7 +1881,6 @@ function buildFormulaStories({
     );
   }
 
-  // 3. MATCH_HIGHLIGHT (Biggest wins >=3 margin, >=5-goal thrillers, or HT->FT comebacks)
   for (const m of rawResults) {
     if (String(m?.status || '').toUpperCase() !== 'FINISHED') continue;
     const code = String(m?.competition?.code || '').toUpperCase();
@@ -2219,7 +1962,6 @@ function buildFormulaStories({
     );
   }
 
-  // Sort each formula bucket by priority descending and pick diverse top stories round-robin
   const order = ['BIG_FIXTURE', 'MATCH_HIGHLIGHT', 'TITLE_RACE', 'FORM_STREAK', 'TABLE_BATTLE'];
   for (const k of order) {
     buckets[k].sort((a, b) => b._priority - a._priority);
@@ -2252,10 +1994,6 @@ function buildFormulaStories({
   return picked;
 }
 
-/**
- * Fetches recent finished matches and upcoming fixtures from `football-data.org` v4,
- * pacing requests automatically against `X-Requests-Available-Minute` / `X-RequestCounter-Reset`.
- */
 async function fetchFootballDataItems({
   apiKey,
   competitions = FOOTBALL_DATA_COMPETITIONS,
@@ -2348,14 +2086,12 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
 
     if (!enTitle || !url) continue;
 
-    // Strict 72-hour freshness cutoff (drop missing/unparseable or stale dates)
     const publishedAt = parsePubDate(rawDate);
     if (!publishedAt) continue;
     if (nowMs - publishedAt.getTime() > maxAgeMs) continue;
 
     if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) continue;
 
-    // Upfront clickbait / betting / promo / tabloid / non-European / thin-body filter
     const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
     if (editorialCheck.reject) continue;
 
@@ -2449,10 +2185,6 @@ function classifyStoryBadge(enTitle = '', enBody = '', { type = 'NEWS', formula 
   return { storyTag: '', storyBadgeTi: '' };
 }
 
-/**
- * Fault-isolated ESPN Public Soccer JSON News adapter (`eng.1`, `esp.1`, `ita.1`, `uefa.champions`)
- * feeding clean headlines/descriptions into the same candidate pool (`[ESPN]`).
- */
 async function fetchEspnSoccerNews({
   activeLeagues = DEFAULT_ACTIVE_LEAGUES,
   fetchImpl = fetch,
@@ -2570,14 +2302,6 @@ function getRssLeagueBucket(tag) {
   return RSS_TAG_LEAGUE_BUCKET[key] || 'PL';
 }
 
-/**
- * League-balanced fair round-robin candidate selector with per-source cap (`maxPerSource = 3` default):
- *   - Groups NEWS sources into European league buckets (`PL`, `LIGA`, `SERA`, `BL1`, `L1`, `EU`)
- *     so high-volume UK/PL outlets cannot crowd out La Liga, Serie A, Bundesliga, or Ligue 1 feeds.
- *   - Within each league bucket, rotates 1 item per source per turn up to `maxPerSource` per outlet.
- *   - Interleaves structured `MATCH` items with balanced `NEWS` items while deduplicating
- *     near-identical stories (`titleJaccardOverlap >= 0.50`) across all sources.
- */
 function itemTimestampMs(item) {
   const p = item?.publishedAt;
   if (!p) return 0;
@@ -2596,12 +2320,6 @@ function getItemEntitySignature(item) {
   return sig;
 }
 
-/**
- * Checks if two news stories are duplicates within `windowHours` (default 6h) using BOTH:
- *   1. Token Jaccard overlap (`>= jaccardThreshold`, default 0.70) on title/summary, AND
- *   2. Shared canonical entity-pair signature (`(Club + Player/Manager)` or `(Team A + Team B)`)
- *      from `config/entities_ti.json`.
- */
 function isStoryDuplicateWithinWindow(
   cand,
   existing,
@@ -2634,10 +2352,6 @@ function isStoryDuplicateWithinWindow(
   return { dup: false, reason: '' };
 }
 
-/**
- * Deduplicates incoming NEWS items against recent Firestore docs (last 6h) AND within the
- * current batch, preferring major outlets (`BBC`, `ESPN`, `Football Italia`, `Bulinews`, `GFFN`).
- */
 function dedupeNewsItemsWithinWindow(
   newsItems,
   existingRecentItems = [],
@@ -2681,10 +2395,6 @@ function dedupeNewsItemsWithinWindow(
   return { kept, dropped };
 }
 
-/**
- * Fetches recent published articles from Firestore within the last `windowHours` (default 6h)
- * for pre-LLM entity-signature deduplication. Gracefully returns `[]` on mock/in-memory DBs.
- */
 async function fetchRecentArticlesForDedup(db, { now = new Date(), windowHours = DEDUP_WINDOW_HOURS, TimestampClass = null } = {}) {
   if (!db) return [];
   try {
@@ -2732,14 +2442,6 @@ async function fetchRecentArticlesForDedup(db, { now = new Date(), windowHours =
   return [];
 }
 
-/**
- * League-balanced fair round-robin candidate selector with per-source cap (`maxPerSource = 3` default):
- *   - Runs 6-hour entity-signature & headline dedup first (preferring major outlets: BBC, ESPN,
- *     Football Italia, Bulinews, GFFN) before grouping NEWS sources into European league buckets.
- *   - Within each league bucket, rotates 1 item per source per turn up to `maxPerSource` per outlet.
- *   - Interleaves structured `MATCH` items with balanced `NEWS` items while deduplicating
- *     near-identical stories across all sources.
- */
 function selectWireCandidates(
   items,
   {
@@ -2761,7 +2463,6 @@ function selectWireCandidates(
     }
   }
 
-  // 6-hour entity-signature + >= 0.70 Jaccard dedup preferring major outlets (BBC, ESPN, ITA, BULI, GFFN)
   const { kept: dedupedNews } = dedupeNewsItemsWithinWindow(rawNews, existingRecentItems, {
     windowHours: dedupWindowHours,
     jaccardThreshold: dedupJaccardThreshold,
@@ -2818,7 +2519,6 @@ function selectWireCandidates(
           }).dup)
     );
 
-  // Build league-balanced round-robin NEWS stream capped at `maxPerSource` per outlet
   const fairNews = [];
   let roundProgressed = true;
   while (roundProgressed) {
@@ -2853,7 +2553,6 @@ function selectWireCandidates(
     }
   }
 
-  // Interleave structured MATCH/leon-data formulas and fair round-robin NEWS items evenly (1:1 ratio)
   let mi = 0;
   let ni = 0;
   const take = (arr, isMatch) => {
@@ -2876,10 +2575,6 @@ function selectWireCandidates(
   return selected;
 }
 
-/**
- * Lightweight non-blocking score/digit safety check: triggers at most 1 quick retry
- * ONLY when numbers/scores mismatch, and always publishes the best result.
- */
 function checkScoreGuard(sourceEn, tiText) {
   const numCheck = checkNumberRetention(sourceEn, tiText);
   const mismatchCount = numCheck.missingNumbers.length + numCheck.inventedNumbers.length;
@@ -2903,10 +2598,6 @@ const CPT_PRIOR_LEAK_TOKENS = Object.freeze([
   'MTN',
 ]);
 
-/**
- * Surgical per-sentence CPT-prior guard: if the English source does not mention Eritrea,
- * Asmara, or Biniam, flags unmentioned Stage-1 CPT prior tokens in a translated Tigrigna sentence.
- */
 const PHANTOM_STADIUM_PATTERNS = Object.freeze([
   { ti: 'ቪሰንተ ካልደሮን', en: /\bcalder[oó]n\b/i },
   { ti: 'ካልደሮን', en: /\bcalder[oó]n\b/i },
@@ -2921,7 +2612,6 @@ const PHANTOM_STADIUM_PATTERNS = Object.freeze([
   { ti: 'ዋይት ሃርት ሌን', en: /\bwhite\s+hart\s+lane\b/i },
 ]);
 
-// Canonical Tigrigna major club tokens mapped to their allowed English source regex
 const CANONICAL_CLUB_SWAP_CHECKS = Object.freeze([
   { ti: 'ኣትለቲኮ ማድሪድ', en: /\b(?:atletico|atl[eé]tico|atleti)\b/i },
   { ti: 'ሪያል ሶሴዳድ', en: /\bsociedad\b/i },
@@ -2941,7 +2631,6 @@ const CANONICAL_CLUB_SWAP_CHECKS = Object.freeze([
   { ti: 'ዶርትሙንድ', en: /\bdortmund\b/i },
 ]);
 
-// Unmentioned famous manager/player CPT priors that must NEVER be invented when absent from English source
 const UNMENTIONED_PERSON_CHECKS = Object.freeze([
   { ti: 'ፖቼቲኖ', en: /\bpochettino\b/i },
   { ti: 'ጋርድዮላ', en: /\bguardiola\b/i },
@@ -2963,7 +2652,6 @@ const GENERIC_STADIUM_TI_RE = /(?:ስታድዮም|ስታዲዮም)/;
 const SOURCE_PREDICTION_ALLOW_RE = /\b(?:predict|predicted|prediction|expect|expected|forecast|favor|favour|likely|projected|projection|chance)\b/i;
 const PREDICTION_VERB_TI_RE = /(?:ትግመት|ይግመት|ይግመቱ|ክትግመት|ክግመት)/;
 
-// Canonical entities for placeholder shielding before LLM translation (longest first)
 const SHIELD_ENTITY_CATALOG = Object.freeze([
   { kind: 'COMP', en: 'UEFA Champions League', ti: 'ሻምፕዮንስ ሊግ ኤውሮጳ', re: /\bUEFA\s+Champions\s+League\b/gi },
   { kind: 'COMP', en: 'Champions League', ti: 'ሻምፕዮንስ ሊግ', re: /\bChampions\s+League\b/gi },
@@ -3004,10 +2692,6 @@ const SHIELD_ENTITY_CATALOG = Object.freeze([
   { kind: 'CLUB', en: 'PSG', ti: 'ፓሪስ ሳን-ዠርመን', re: /\bPSG\b/g },
 ]);
 
-/**
- * Shields known club & competition names with temporary placeholders (`__CLUB_1__`, `__COMP_1__`)
- * before LLM translation so 4B models never fire stale CPT manager/stadium priors.
- */
 function shieldEntitiesForTranslation(rawText) {
   let shieldedText = String(rawText || '');
   const entries = [];
@@ -3025,10 +2709,6 @@ function shieldEntitiesForTranslation(rawText) {
   return { shieldedText, entries };
 }
 
-/**
- * Restores shielded `__CLUB_N__` / `__COMP_N__` placeholders back to canonical Tigrigna names.
- * Tolerates minor spacing shifts introduced by LLM tokenizers (`__ CLUB_1 __` or `CLUB_1`).
- */
 function restoreShieldedEntities(tiText, entries = []) {
   let out = String(tiText || '');
   const missingTokens = [];
@@ -3052,15 +2732,10 @@ function restoreShieldedEntities(tiText, entries = []) {
   };
 }
 
-/**
- * General consecutive repeated-clause detector for Tigrigna LLM output:
- * Flags >= 2 consecutive repeats of any >= 4-word sequence OR any >= 16-char non-space sequence.
- */
 function checkRepetitionLoop(text) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
   if (!s) return { looped: false, sample: '' };
 
-  // 1. Word-level consecutive repeat (>= 4 words repeated immediately)
   const words = s
     .replace(/[።፣፤.,!?;:()\[\]"'‘’“”]/g, ' ')
     .split(/\s+/)
@@ -3080,7 +2755,6 @@ function checkRepetitionLoop(text) {
     }
   }
 
-  // 2. Character-level consecutive repeat (>= 16 chars repeated consecutively, ignoring whitespace)
   const compact = s.replace(/[\s።፣፤.,!?;:]+/g, '');
   const charLoop = compact.match(/(.{16,})\1/);
   if (charLoop) {
@@ -3090,11 +2764,6 @@ function checkRepetitionLoop(text) {
   return { looped: false, sample: '' };
 }
 
-/**
- * General hallucination guard for `MATCH` / `leon-data` / shielded items:
- * rejects phantom stadiums, generic unmentioned `ስታድዮም`, unmentioned prediction verbs
- * (`ትግመት`/`ይግመት`), swapped clubs, and unmentioned famous manager/player priors (`ፖቼቲኖ`, etc.).
- */
 function checkMatchHallucinationGuard(sourceEn, tiSentence) {
   const src = String(sourceEn || '');
   const ti = String(tiSentence || '');
@@ -3136,35 +2805,23 @@ function checkCptPriorLeak(sourceEn, tiSentence) {
   return { leaked: matchedTokens.length > 0, matchedTokens };
 }
 
-/**
- * Post-translation sanitizer for Tigrigna output:
- *   - Strips stray model label prefixes (`Topic:`, `Headline:`, `ኣርእስቲ፡`)
- *   - Strips stray truncation markers (`[…]`, `[...]`, `…`, `...`, `. . .`)
- *   - Removes bilingual parenthetical English glosses like `‘መጠን’ (magnitude)` or `(determination)`
- *     and unnecessary single quotes around the preceding Tigrigna word, while preserving valid
- *     uppercase football acronyms (`(UCL)`, `(VAR)`, `(UEFA)`, `(FIFA)`, `(AFCON)`, `(FA)`, `(PL)`).
- */
 function sanitizeTigrignaOutput(tiText) {
   let s = stripModelLabelPrefix(String(tiText || ''));
   if (!s) return '';
 
-  // Remove stray truncation markers
   s = s.replace(/\s*\[(?:\u2026|\.{2,3}|\.\s*\.\s*\.)\s*\]/g, '');
   s = s.replace(/\s*\u2026|\s*\.{3,}|\s*\.\s+\.\s+\./g, '');
 
-  // Remove quoted Ge'ez word + lowercase/mixed-case English gloss in parentheses: `‘መጠን’ (magnitude)` -> `መጠን`
   s = s.replace(
     /['‘’]([\u1200-\u135A][^'‘’]{0,45})['‘’]\s*\((?![A-Z0-9]{2,6}\))(?:[a-z][a-z\s'-]{1,35}|[A-Z][a-z]+(?:\s+[a-z][a-z'-]+){0,3})\)/g,
     '$1'
   );
 
-  // Remove standalone lowercase/mixed-case English parenthetical glosses (keeping uppercase acronyms like (UCL), (VAR))
   s = s.replace(
     /\s*\((?![A-Z0-9]{2,6}\))(?:[a-z][a-z\s'-]{1,35}|[A-Z][a-z]+(?:\s+[a-z][a-z'-]+){0,3})\)/g,
     ''
   );
 
-  // Stage-1 deterministic foreign-script stripping & canonical entity normalization ($0 GPU)
   s = stripForeignScriptGarble(s).text;
   s = normalizeTigrignaCanonical(s).text;
 
@@ -3183,12 +2840,6 @@ function ensureGeezSentenceEnd(tiSentence) {
   return s;
 }
 
-/**
- * Stage-2 Hard Verifier: checks digits/scores, Amharic-only markers, Tigrayan `እንት-` prefix leaks,
- * unmentioned CPT priors (`ኤርትራ`, `ቢንያም`, `ኤሪቴል`, `MTN`), hallucinated garble tokens (`ንወንደራዊ`, `መወዓዒ`),
- * royal/PSR cross-wire bleed (`ፕሪንሰስ ዋልያስ`, `ወራስ ዓራት`), conflicting player ages in short briefs,
- * repetition loops, and (for matches) phantom stadiums / swapped clubs / unmentioned persons.
- */
 function verifyTigrignaHardRules(
   srcText,
   tiCandidate,
@@ -3300,17 +2951,7 @@ function verifyTigrignaHardRules(
   };
 }
 
-/**
- * Translates a single cohesive 2-3 sentence football content block (`tiBody` / `tiSummary`)
- * sentence-by-sentence via `full100_sft_v5` (never injecting un-trained `Glossary:` headers).
- * Runs Two-Stage Critic ("Auto-Repair -> Verify"):
- *   - Stage 1 (`$0 GPU`, zero extra retries): canonical entity normalizer (`config/entities_ti.json`),
- *     foreign-script garble stripping, `።` after finite-verb leads, and >60% headline-vs-body overlap trim.
- *   - Stage 2 (Max 1 retry per sentence): checks digits/scores, Amharic markers, `እንት-` Tigrayan
- *     prefixes, unmentioned CPT priors (`ኤርትራ`, `ቢንያም`, `ኤሪቴል`, `MTN`), and repetition loops;
- *     keeps the best candidate and records lightweight telemetry (`modelTag`, `criticRepairs`, `retryCount`).
- */
-async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion, wholeArticleMode = false }) {
+async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
   const isMatch = item.type === 'MATCH';
   const isStrictFormula = Boolean(item.strictFormula || item.sourceType === 'leon-data');
   const summaryLines =
@@ -3348,7 +2989,6 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     return sanitizeTigrignaOutput(c1.text);
   };
 
-  // Helper that shields canonical club/competition names when translating dynamic LLM text (`llm_shielded`)
   const translateWithOptionalShield = async (rawSentence, buildPrompt, maxTokens = 200, useShield = false) => {
     if (!useShield) {
       return callTranslate(buildPrompt(rawSentence, false), maxTokens);
@@ -3362,93 +3002,12 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     if (restored.allRestored) {
       return restored.text;
     }
-    // If model dropped a placeholder, fall back once to direct unshielded translation (still hard-gated!)
     return callTranslate(buildPrompt(rawSentence, false), maxTokens);
   };
 
   let retryTriggered = false;
   let droppedPriorSentences = 0;
 
-  // Whole-article 1-call mode for frontier Gemini models (3x fewer API calls + smoother connected prose)
-  if (wholeArticleMode && !isStrictFormula) {
-    const rawInlineLead = !isMatch ? normalizeLeadCasing(String(item.inlineLead || '').trim()) : '';
-    const cleanEnLead = rawInlineLead ? rawInlineLead.replace(/[.:\s]+$/, '').trim() : '';
-    const enLinesText = summaryLines.join(' ').trim();
-    const fullEnBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
-
-    const wholePrompt = isMatch
-      ? `Translate this football match brief accurately into natural Eritrean Tigrigna as one cohesive 2-3 sentence paragraph. Keep EVERY score, minute, and team name exact. Do NOT invent stadiums or unstated facts:\n\n${fullEnBody}`
-      : `Translate this football news brief accurately into natural, broadcast-grade Eritrean Tigrigna as one cohesive 2-3 sentence paragraph:\n\n${fullEnBody}`;
-
-    const buildCleanWhole = (rawReply) => {
-      const s1 = stage1RepairSentence(rawReply);
-      const assembled = autoRepairTigrignaOutput({ lead: '', body: s1 });
-      assembled.repairs.forEach((r) => criticRepairsSet.add(r));
-      const mesatiRes = enforceMesatiGate(assembled.text, { sourceEn: fullEnBody });
-      if (mesatiRes.stripped) criticRepairsSet.add('mesati_gated');
-      return ensureGeezSentenceEnd(mesatiRes.text);
-    };
-
-    const rawBest1 = await callTranslate(wholePrompt, 650);
-    let best = buildCleanWhole(rawBest1);
-    let v1 = verifyTigrignaHardRules(fullEnBody, best, { isMatch, isStrictFormula: false, rawTi: rawBest1 });
-
-    if (!v1.passed) {
-      retryTriggered = true;
-      retryCount++;
-      const repairPrompt = `Translate ONLY the exact facts, clubs, players, scores, and numbers in the English football brief below into pure Eritrean Tigrigna (2-3 cohesive sentences). Keep EVERY number identical, use zero Amharic or Tigrayan 'እንት-' prefixes, NEVER invent stadiums or unstated facts, and NEVER repeat phrases:\n\n${fullEnBody}`;
-      const rawCand2 = await callTranslate(repairPrompt, 650);
-      const cand2 = buildCleanWhole(rawCand2);
-      const v2 = verifyTigrignaHardRules(fullEnBody, cand2, { isMatch, isStrictFormula: false, rawTi: rawCand2 });
-      if (v2.passed || (cand2 && hasSufficientGeez(cand2) && v2.severity < v1.severity)) {
-        best = cand2;
-        v1 = v2;
-      }
-      if (
-        v1.cptLeaked ||
-        v1.royalCrosswired ||
-        v1.entityHallucinated ||
-        v1.looped ||
-        v1.matchHallucinated ||
-        v1.rankRevenueHallucinated ||
-        v1.genericOverviewBoilerplate ||
-        v1.objectInverted
-      ) {
-        return {
-          tiBody: '',
-          tiSummary: '',
-          enBody: fullEnBody,
-          enSummary: fullEnBody,
-          retryTriggered,
-          retryCount,
-          criticRepairs: [...criticRepairsSet],
-          conflictingAges: [],
-          droppedPriorSentences: 1,
-          modelTag: servedModel,
-        };
-      }
-    }
-
-    const briefAgeCheck = checkConflictingAgesInBrief(best);
-    if (briefAgeCheck.conflicting) {
-      criticRepairsSet.add(`conflicting_ages_flagged:${briefAgeCheck.ages.join(',')}`);
-    }
-
-    return {
-      tiBody: best,
-      tiSummary: best,
-      enBody: fullEnBody,
-      enSummary: fullEnBody,
-      retryTriggered,
-      retryCount,
-      criticRepairs: [...criticRepairsSet],
-      conflictingAges: briefAgeCheck.conflicting ? briefAgeCheck.ages : [],
-      droppedPriorSentences: 0,
-      modelTag: servedModel,
-    };
-  }
-
-  // Hard-gated sentence-by-sentence translation for numbers-only / dynamic formula stories (`sourceType: 'leon-data'`)
   if (isStrictFormula) {
     const useShield = item.nlgMode === 'llm_shielded';
     const rawLead = String(item.inlineLead || item.enTitle || '').replace(/[.:\s]+$/, '').trim();
@@ -3570,12 +3129,10 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     const lineInstruction = isMatch
       ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
       : `Translate this football news sentence accurately into natural Eritrean Tigrigna:\n\n${srcLine}`;
-    // Stage 1: Auto-Repair initial candidate ($0 GPU), keeping raw reply for pre-strip garble/royal inspection
     const rawBest1 = await callTranslate(lineInstruction, 200);
     let best = stage1RepairSentence(rawBest1);
     let v1 = verifyTigrignaHardRules(srcLine, best, { isMatch, isStrictFormula: false, rawTi: rawBest1 });
 
-    // Stage 2: Max 1 retry per sentence ONLY if a hard verify rule fires
     if (!v1.passed) {
       retryTriggered = true;
       retryCount++;
@@ -3599,7 +3156,6 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
         v1 = v2;
       }
 
-      // Drop individual sentence ONLY if severe corruption persists (CPT prior, royal cross-wire, unmentioned entity hallucination, repetition loop, rank/revenue hallucination, generic overview, inverted matchup, or match hallucination)
       if (
         v1.cptLeaked ||
         v1.royalCrosswired ||
@@ -3625,7 +3181,6 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
   const tiLinesText = finalLines.join(' ').trim();
   const enLinesText = (keptEnLines.length > 0 ? keptEnLines : summaryLines).join(' ').trim();
 
-  // Optional inline context lead for NEWS items whose description lacked named subject/context
   let cleanTiLead = '';
   let cleanEnLead = '';
   const rawInlineLead = !isMatch ? normalizeLeadCasing(String(item.inlineLead || '').trim()) : '';
@@ -3639,7 +3194,6 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     );
     let lv1 = verifyTigrignaHardRules(punctuatedLead, tiLead, { isMatch: false, isStrictFormula: false });
 
-    // Max 1 retry on lead
     if (!lv1.passed) {
       retryTriggered = true;
       retryCount++;
@@ -3666,7 +3220,6 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
     }
   }
 
-  // Final Stage-1 assembly pass: punctuation polish (`።` after finite-verb leads) + >60% headline-vs-body overlap trim + strict `መሳጢ` gate
   const assembled = autoRepairTigrignaOutput({ lead: cleanTiLead, body: tiLinesText });
   assembled.repairs.forEach((r) => criticRepairsSet.add(r));
   const enBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
@@ -3766,12 +3319,6 @@ async function saveEditorialState(db, state, { TimestampClass = null, now = new 
   return { written: Boolean(db), bytes, state: compact };
 }
 
-/**
- * Dynamic RSS-gap budgeting for structured PL cards:
- *   - Busy RSS run (>= 6 fresh PL RSS items): 2 highest-priority structured cards (1-2)
- *   - Medium RSS run (3-5 items): 3 structured cards
- *   - Quiet RSS run (<= 2 items): 4 varied structured cards across MATCH, TABLE, STAT, XG
- */
 function computeStructuredPlBudget(freshRssCount) {
   const n = Number(freshRssCount) || 0;
   if (n >= 6) return 2;
@@ -3779,10 +3326,6 @@ function computeStructuredPlBudget(freshRssCount) {
   return 3;
 }
 
-/**
- * Reorders structured cards so two `[STAT·PL]` or two `[TABLE·PL]` cards NEVER appear back-to-back,
- * while prioritizing distinct tag categories (`MATCH`, `TABLE`, `STAT`, `XG`, `PROJ`, `INJ`).
- */
 function interleaveStructuredNoAdjacentSameTag(stories) {
   const pool = [...(Array.isArray(stories) ? stories : [])];
   if (pool.length <= 1) return pool;
@@ -3796,10 +3339,6 @@ function interleaveStructuredNoAdjacentSameTag(stories) {
   return out;
 }
 
-/**
- * Applies `editorial_state` cooldowns (skipping already-published `deltaHash`es and
- * avoiding back-to-back identical `skeletonId` or `angle`) + dynamic RSS-gap budget.
- */
 function applyEditorialCooldownAndBudget(stories, { editorialState = createEmptyEditorialState(), freshRssCount = 0, budgetOverride = null } = {}) {
   const budget = budgetOverride !== null ? budgetOverride : computeStructuredPlBudget(freshRssCount);
   const seenHashes = new Set(editorialState.publishedDeltaHashes || []);
@@ -3812,7 +3351,6 @@ function applyEditorialCooldownAndBudget(stories, { editorialState = createEmpty
     return true;
   });
 
-  // Sort by editorialPriority desc, nudging down cards whose skeletonId/angle matches the immediately preceding published card
   const ranked = [...fresh].sort((a, b) => {
     const penA = (a.skeletonId && a.skeletonId === lastSkel ? 15 : 0) + (a.angle && a.angle === lastAngle ? 10 : 0);
     const penB = (b.skeletonId && b.skeletonId === lastSkel ? 15 : 0) + (b.angle && b.angle === lastAngle ? 10 : 0);
@@ -3831,13 +3369,6 @@ function isGpuUnavailableError(err) {
   return false;
 }
 
-/**
- * Main LEON Football Sync Orchestrator:
- *   1. Scoreboard snapshot (`apps/sports/scoreboard/latest`, $0 GPU)
- *   2. Structured `football-data.org` match briefs (`type: 'MATCH'`)
- *   3. Feedly OPML football RSS briefs (`type: 'NEWS'`)
- *   4. Zero-drop translation & compact Firestore persistence
- */
 async function runSportsFeedSync({
   db,
   TimestampClass,
@@ -3858,33 +3389,13 @@ async function runSportsFeedSync({
   const activeFeeds = Array.isArray(feeds) ? feeds : loadConfiguredFeeds(opmlPath);
   const { endpointBase, apiKey, modelTag, timeoutMs } = resolveRuntimeConfig(env);
   const completionsUrl = endpointBase ? buildCompletionsUrl(endpointBase) : '';
-  const geminiApiKey = String(env.GEMINI_API_KEY || '').trim();
-  const geminiModel = String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
-  const geminiFallbackModel = String(env.GEMINI_FALLBACK_MODEL || DEFAULT_GEMINI_FALLBACK_MODEL).trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
-  const translationProvider = String(env.TRANSLATION_PROVIDER || '').trim().toLowerCase();
-  const useGemini = Boolean(geminiApiKey && translationProvider !== 'modal' && !callUpstream);
-  const effectiveModelTag = useGemini ? geminiModel : modelTag;
-  const effectiveCallUpstream = useGemini
-    ? createGeminiUpstreamCaller({
-        geminiApiKey,
-        geminiModel,
-        geminiFallbackModel,
-        fallbackCompletionsUrl: completionsUrl,
-        fallbackApiKey: apiKey,
-        fallbackModelTag: modelTag,
-        timeoutMs: Math.min(timeoutMs || 25000, 25000),
-        fetchImpl,
-        logger,
-      })
-    : callUpstream;
-  const hasTranslator = Boolean(useGemini || completionsUrl);
+  const hasTranslator = Boolean(completionsUrl || callUpstream);
   const limit = Math.max(1, Math.min(MAX_ALLOWED_ARTICLES_PER_RUN, Number(maxArticles) || MAX_NEW_ARTICLES_PER_RUN));
 
   const allFetched = [];
   const feedErrors = [];
   const fdApiKey = String(env.FOOTBALL_DATA_API_KEY || '').trim();
 
-  // 1. $0 GPU Results & Fixtures Scoreboard Snapshot (2 fast API calls)
   let scoreboardSummary = { written: false, resultsCount: 0, fixturesCount: 0, detailAttached: 0, bytes: 0 };
   let tablesSummary = { written: false, leaguesCount: 0, rowsCount: 0, bytes: 0 };
   let matchFetched = 0;
@@ -3907,7 +3418,6 @@ async function runSportsFeedSync({
     }
   }
 
-  // 2. Dedicated PL (+ optional Big-5/UCL via ACTIVE_LEAGUES) Multi-Source Data Engine & Formula Writer
   let plUclSourceStatus = [];
   let plUclFormulaCount = 0;
   const plUclRes = await fetchAllPlUclSources({
@@ -3927,14 +3437,12 @@ async function runSportsFeedSync({
       ? await fetchPlSquadDobMap({ apiKey: fdApiKey, db, now, fetchImpl, logger })
       : {};
 
-  // Enrich scoreboard/latest finished matches with ESPN comparison stats, goal/red-card timelines & lineups (< 40 KB raw)
   if (sbSnapshot) {
     const espnMatches = plUclRes.sources?.espn?.data?.matches || [];
     const fplFxMatches = plUclRes.sources?.fplFixtures?.data?.matches || [];
     let enrichedResults = attachEspnDetailsToScoreboard(sbSnapshot.results, espnMatches, { fplFixtures: fplFxMatches });
     let enrichedSnap = { ...sbSnapshot, results: enrichedResults };
     let sbBytes = Buffer.byteLength(JSON.stringify(enrichedSnap), 'utf8');
-    // Enforce < 40 KB raw cap gracefully by trimming starting XI arrays on older entries first
     if (sbBytes >= 40000) {
       enrichedResults = enrichedResults.map((r, idx) => {
         if (idx < 6 || !r?.detail) return r;
@@ -3961,7 +3469,6 @@ async function runSportsFeedSync({
     };
   }
 
-  // Sync compact league tables (`apps/sports/scoreboard/tables`, $0 GPU) reusing ALL prefetched Big-5 + UCL standings
   const prefetchedTables = {};
   const fdPlUclSt = plUclRes.sources?.footballData?.data?.standings || {};
   for (const lg of TABLE_LEAGUES) {
@@ -3994,10 +3501,8 @@ async function runSportsFeedSync({
     }
   }
 
-  // Load persistent editorial_state cooldown & delta tracker (`apps/sports/scoreboard/editorial_state`)
   const editorialState = await loadEditorialState(db);
 
-  // 3. OPML / Football RSS wire + ESPN Public JSON News (fetched before budgeting structured PL cards)
   let newsFetched = 0;
   const rssItems = [];
   if (!skipRss) {
@@ -4032,7 +3537,6 @@ async function runSportsFeedSync({
     ]);
   }
 
-  // 3b. Favorite-Clubs Half-Time (HT) & Full-Time (FT) Goal-Minute Score Cards ($0 GPU, editorialPriority: 95)
   const favMatchAlerts = buildFavoriteClubMatchAlerts({
     sources: plUclRes.sources,
     env,
@@ -4074,7 +3578,6 @@ async function runSportsFeedSync({
     matchFetched = plUclStories.length;
     allFetched.push(...plUclStories);
   } else if (fdApiKey && !activeCfg.isPlOnly) {
-    // Fallback ONLY to recent FINISHED match results (never bare routine upcoming fixture stubs)
     const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
     const derivedFinished = [];
     for (const m of [...sbRawResults].reverse().slice(0, MAX_FORMULA_STORIES_PER_RUN)) {
@@ -4091,7 +3594,6 @@ async function runSportsFeedSync({
   }
   allFetched.push(...rssItems);
 
-  // Deduplicate by deterministic sha256(url)
   const byId = new Map();
   for (const it of allFetched) {
     const prev = byId.get(it.articleId);
@@ -4100,7 +3602,6 @@ async function runSportsFeedSync({
     }
   }
 
-  // Pre-LLM 6-hour entity-signature & headline dedup against recent Firestore articles
   const recentFirestoreItems = !skipRss
     ? await fetchRecentArticlesForDedup(db, { now, windowHours: DEDUP_WINDOW_HOURS, TimestampClass })
     : [];
@@ -4168,10 +3669,9 @@ async function runSportsFeedSync({
       enSummary: item.enBody || item.enSummary,
       enTitle: item.enTitle,
       url: isFormulaData || item.type === 'MATCH' ? '' : normalizeAttributionUrl(item.url, false),
-      modelTag: effectiveModelTag,
+      modelTag: modelTag,
     };
 
-    // Hybrid $0 GPU fast-path: deterministic native Tigrigna NLG templates publish directly with 0% hallucination
     if (
       item.nlgMode === 'deterministic_template' &&
       item.tiBody &&
@@ -4208,10 +3708,9 @@ async function runSportsFeedSync({
           tr = await translateWireItem(item, {
             completionsUrl,
             apiKey,
-            modelTag: effectiveModelTag,
+            modelTag,
             timeoutMs,
-            wholeArticleMode: useGemini,
-            ...(effectiveCallUpstream ? { callUpstream: effectiveCallUpstream } : {}),
+            ...(callUpstream ? { callUpstream } : {}),
           });
           lastErr = null;
           break;
@@ -4237,7 +3736,6 @@ async function runSportsFeedSync({
         let finalEn = tr.enBody;
         let playerEnrichMeta = null;
 
-        // `$0 GPU` RSS Player Context Enricher (appends 1 verified, rotating PL player fact sentence)
         if (item.type === 'NEWS' && fplPlayersForEnrichment.length > 0) {
           const enr = enrichRssArticleWithPlayerContext({
             enTitle: item.enTitle,
@@ -4281,7 +3779,6 @@ async function runSportsFeedSync({
         continue;
       }
 
-      // If a strict formula story failed the 100% digit / zero-hallucination hard gate on retry, skip publishing
       if (tr && tr.hardGateFailed) {
         hardGateRejected++;
         if (logger?.warn) {
@@ -4294,7 +3791,6 @@ async function runSportsFeedSync({
         continue;
       }
 
-      // If all sentences were dropped by the per-sentence CPT-prior guard, skip saving cleanly
       if (tr && !tr.tiBody && tr.droppedPriorSentences > 0) {
         if (logger?.warn) {
           logger.warn('Skipped article after all sentences leaked CPT prior on retry', {
@@ -4343,7 +3839,6 @@ async function runSportsFeedSync({
     }
   }
 
-  // Persist updated editorial_state (< 4 KB) for next run's cooldowns & table-delta comparison
   const plStandingsNow = plUclRes.sources?.footballData?.data?.standings?.PL || plUclRes.sources?.fotMob?.data?.PL || null;
   const nextTableSnap = plStandingsNow ? snapshotPlTableState(plStandingsNow) : editorialState.prevTableRanks;
   const editorialStateSummary = await saveEditorialState(
