@@ -236,10 +236,11 @@ const NEWS_TRANSLATOR_SYSTEM_PROMPT =
   "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Clubs are grammatically feminine (use feminine verbs like ሰምያ, ተዓዊታ, ስዒራ). Always place player age before the player's name (e.g., ወዲ 26 ዓመት ኤርሊንግ ሃላንድ), translate wonderkid/wunderkid as ተኣምራታዊ በዓል ተውህቦ, use ኣብ ሓጋይ for summer, use ምስ <media> ኣብ ዝገበሮ ቃለመሕትት for media interviews, and never combine a country nationality with a league name together. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
 
 const FISKA_GEMINI_SYSTEM_PROMPT =
-  "You are a professional Eritrean Tigrigna football news anchor writing for FiSKA. Translate the provided English football sentence into crisp, natural, broadcast-grade Eritrean Tigrigna. Rules: (1) Strictly Eritrean Tigrigna only: ZERO Amharic words, ZERO Tigrayan 'እንት-' prefixes, ZERO English glosses in parentheses, ZERO '[...]' or '...'. (2) Clubs are grammatically feminine (e.g., ኣርሰናል ተዓዊታ, ፈሪማ, ስዒራ). (3) Use proper full stops (።) after finite verbs; reserve (፡) strictly for short speaker/label leads. (4) Keep 100% of numbers, scores (e.g., 2-1), minutes, fees, and years exact—NEVER invent stadiums, managers, scorers, or unstated facts. (5) Expand abbreviations naturally (PL -> ፕሪምየር ሊግ, Man Utd -> ማንቸስተር ዩናይትድ, Man City -> ማንቸስተር ሲቲ, Spurs -> ቶተንሃም, EFL Cup -> ዋንጫ ሊግ). (6) Use FiSKA house vocabulary: ላዝዮ (Lazio), ይግባይ (appeal), ኩነት (reality), ፍጹም ቅላዕ (penalty), ናይ ዘይተሳዓርነት (unbeaten run), and place player age before the name (ወዲ 24 ዓመት ...). Output ONLY the clean Tigrigna translation.";
+  "You are a professional Eritrean Tigrigna football news anchor writing for FiSKA. Translate the provided English football brief into 2-3 smooth, cohesive, broadcast-grade Eritrean Tigrigna sentences as a single paragraph. Rules: (1) Strictly authentic Eritrean Tigrigna only: ZERO Amharic words, ZERO Tigrayan 'እንት-' prefixes, ZERO English glosses in parentheses, ZERO '[...]' or '...', ZERO bullet points or 'Headline:' labels. (2) Translate idioms naturally rather than word-for-word (e.g. 'fringe players' -> 'ተቐየርቲ ተጻወትቲ', 'Carabao Cup / EFL Cup' -> 'ዋንጫ ሊግ', 'held to a draw' -> 'ማዕረ ተፈላልያ'). (3) Clubs are grammatically feminine (e.g., ኣርሰናል ተዓዊታ, ፈሪማ, ስዒራ). (4) Use proper full stops (።) after finite verbs; reserve (፡) strictly for short speaker/label leads. (5) Keep 100% of numbers, scores (e.g., 2-1), minutes, fees, and years exact—NEVER invent stadiums, managers, scorers, or unstated facts. (6) Expand abbreviations naturally (PL -> ፕሪምየር ሊግ, Man Utd -> ማንቸስተር ዩናይትድ, Man City -> ማንቸስተር ሲቲ, Spurs -> ቶተንሃም). (7) Use FiSKA house vocabulary: ላዝዮ (Lazio), ይግባይ (appeal), ኩነት (reality), ፍጹም ቅላዕ (penalty), ናይ ዘይተሳዓርነት (unbeaten run), and place player age before the name (ወዲ 24 ዓመት ...). Output ONLY the clean Tigrigna paragraph.";
 
 function buildMatchedGlossaryHint(englishText) {
   const low = String(englishText || '').toLowerCase();
@@ -253,7 +254,7 @@ function buildMatchedGlossaryHint(englishText) {
       if (low.includes(k.toLowerCase()) && !seen.has(v)) {
         seen.add(v);
         hits.push(`${k} -> ${v}`);
-        if (hits.length >= 12) return;
+        if (hits.length >= 16) return;
       }
     }
   };
@@ -269,21 +270,18 @@ function buildMatchedGlossaryHint(englishText) {
 function createGeminiUpstreamCaller({
   geminiApiKey,
   geminiModel = DEFAULT_GEMINI_MODEL,
+  geminiFallbackModel = DEFAULT_GEMINI_FALLBACK_MODEL,
   fallbackCompletionsUrl = '',
   fallbackApiKey = '',
   fallbackModelTag = 'full100_sft_v5',
-  timeoutMs = 25000,
+  timeoutMs = 30000,
   fetchImpl = fetch,
   logger = console,
 }) {
-  return async ({ payload, timeoutMs: reqTimeoutMs }) => {
-    const messages = Array.isArray(payload?.messages) ? payload.messages : [];
-    const userMsg = messages.find((m) => m.role === 'user')?.content || '';
-    const glossaryHint = buildMatchedGlossaryHint(userMsg);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
-
+  const callSingleGeminiModel = async (modelName, userMsg, glossaryHint, maxTokens, reqTimeoutMs) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(reqTimeoutMs || timeoutMs, 25000));
+    const timer = setTimeout(() => controller.abort(), Math.min(reqTimeoutMs || timeoutMs, 30000));
     try {
       const res = await fetchImpl(url, {
         method: 'POST',
@@ -293,8 +291,7 @@ function createGeminiUpstreamCaller({
           contents: [{ role: 'user', parts: [{ text: userMsg }] }],
           generationConfig: {
             temperature: 0.2,
-            maxOutputTokens: Math.max(300, Number(payload?.max_tokens) || 300),
-            thinkingConfig: { thinkingBudget: 0 },
+            maxOutputTokens: Math.max(512, Number(maxTokens) || 650),
           },
         }),
         signal: controller.signal,
@@ -302,32 +299,53 @@ function createGeminiUpstreamCaller({
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
-        const err = new Error(`Gemini HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+        const err = new Error(`Gemini(${modelName}) HTTP ${res.status}: ${errBody.slice(0, 180)}`);
         err.httpStatus = res.status;
         throw err;
       }
 
       const data = await res.json();
       const parts = data?.candidates?.[0]?.content?.parts;
-      const reply = Array.isArray(parts) ? parts.map((p) => String(p?.text || '')).join('').trim() : '';
-      if (!reply) throw new Error('Gemini returned empty translation');
-      return { reply, model: geminiModel };
-    } catch (err) {
-      if (fallbackCompletionsUrl) {
-        if (logger?.warn) {
-          logger.warn('[FiSKA Gemini] Falling back to Modal LLM', { error: err?.message || String(err) });
-        }
-        return postUpstreamCompletion({
-          completionsUrl: fallbackCompletionsUrl,
-          apiKey: fallbackApiKey,
-          payload: { ...payload, model: fallbackModelTag },
-          timeoutMs: reqTimeoutMs || timeoutMs,
-        });
-      }
-      throw err;
+      const reply = Array.isArray(parts)
+        ? parts.filter((p) => !p?.thought).map((p) => String(p?.text || '')).join('').trim()
+        : '';
+      if (!reply) throw new Error(`Gemini(${modelName}) returned empty translation`);
+      return { reply, model: modelName };
     } finally {
       clearTimeout(timer);
     }
+  };
+
+  return async ({ payload, timeoutMs: reqTimeoutMs }) => {
+    const messages = Array.isArray(payload?.messages) ? payload.messages : [];
+    const userMsg = messages.find((m) => m.role === 'user')?.content || '';
+    const glossaryHint = buildMatchedGlossaryHint(userMsg);
+    const modelsToTry = [...new Set([geminiModel, geminiFallbackModel].filter(Boolean))];
+
+    let lastErr = null;
+    for (const mName of modelsToTry) {
+      try {
+        return await callSingleGeminiModel(mName, userMsg, glossaryHint, payload?.max_tokens, reqTimeoutMs);
+      } catch (err) {
+        lastErr = err;
+        if (logger?.warn) {
+          logger.warn(`[FiSKA Gemini] ${mName} failed, trying next fallback`, { error: err?.message || String(err) });
+        }
+      }
+    }
+
+    if (fallbackCompletionsUrl) {
+      if (logger?.warn) {
+        logger.warn('[FiSKA Gemini] Falling back to Modal LLM', { error: lastErr?.message || String(lastErr) });
+      }
+      return postUpstreamCompletion({
+        completionsUrl: fallbackCompletionsUrl,
+        apiKey: fallbackApiKey,
+        payload: { ...payload, model: fallbackModelTag },
+        timeoutMs: reqTimeoutMs || timeoutMs,
+      });
+    }
+    throw lastErr || new Error('Gemini translation failed');
   };
 }
 
@@ -3264,7 +3282,7 @@ function verifyTigrignaHardRules(
  *     prefixes, unmentioned CPT priors (`ኤርትራ`, `ቢንያም`, `ኤሪቴል`, `MTN`), and repetition loops;
  *     keeps the best candidate and records lightweight telemetry (`modelTag`, `criticRepairs`, `retryCount`).
  */
-async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
+async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion, wholeArticleMode = false }) {
   const isMatch = item.type === 'MATCH';
   const isStrictFormula = Boolean(item.strictFormula || item.sourceType === 'leon-data');
   const summaryLines =
@@ -3322,6 +3340,85 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
 
   let retryTriggered = false;
   let droppedPriorSentences = 0;
+
+  // Whole-article 1-call mode for frontier Gemini models (3x fewer API calls + smoother connected prose)
+  if (wholeArticleMode && !isStrictFormula) {
+    const rawInlineLead = !isMatch ? normalizeLeadCasing(String(item.inlineLead || '').trim()) : '';
+    const cleanEnLead = rawInlineLead ? rawInlineLead.replace(/[.:\s]+$/, '').trim() : '';
+    const enLinesText = summaryLines.join(' ').trim();
+    const fullEnBody = cleanEnLead ? `${cleanEnLead}: ${enLinesText}` : enLinesText;
+
+    const wholePrompt = isMatch
+      ? `Translate this football match brief accurately into natural Eritrean Tigrigna as one cohesive 2-3 sentence paragraph. Keep EVERY score, minute, and team name exact. Do NOT invent stadiums or unstated facts:\n\n${fullEnBody}`
+      : `Translate this football news brief accurately into natural, broadcast-grade Eritrean Tigrigna as one cohesive 2-3 sentence paragraph:\n\n${fullEnBody}`;
+
+    const buildCleanWhole = (rawReply) => {
+      const s1 = stage1RepairSentence(rawReply);
+      const assembled = autoRepairTigrignaOutput({ lead: '', body: s1 });
+      assembled.repairs.forEach((r) => criticRepairsSet.add(r));
+      const mesatiRes = enforceMesatiGate(assembled.text, { sourceEn: fullEnBody });
+      if (mesatiRes.stripped) criticRepairsSet.add('mesati_gated');
+      return ensureGeezSentenceEnd(mesatiRes.text);
+    };
+
+    const rawBest1 = await callTranslate(wholePrompt, 650);
+    let best = buildCleanWhole(rawBest1);
+    let v1 = verifyTigrignaHardRules(fullEnBody, best, { isMatch, isStrictFormula: false, rawTi: rawBest1 });
+
+    if (!v1.passed) {
+      retryTriggered = true;
+      retryCount++;
+      const repairPrompt = `Translate ONLY the exact facts, clubs, players, scores, and numbers in the English football brief below into pure Eritrean Tigrigna (2-3 cohesive sentences). Keep EVERY number identical, use zero Amharic or Tigrayan 'እንት-' prefixes, NEVER invent stadiums or unstated facts, and NEVER repeat phrases:\n\n${fullEnBody}`;
+      const rawCand2 = await callTranslate(repairPrompt, 650);
+      const cand2 = buildCleanWhole(rawCand2);
+      const v2 = verifyTigrignaHardRules(fullEnBody, cand2, { isMatch, isStrictFormula: false, rawTi: rawCand2 });
+      if (v2.passed || (cand2 && hasSufficientGeez(cand2) && v2.severity < v1.severity)) {
+        best = cand2;
+        v1 = v2;
+      }
+      if (
+        v1.cptLeaked ||
+        v1.royalCrosswired ||
+        v1.entityHallucinated ||
+        v1.looped ||
+        v1.matchHallucinated ||
+        v1.rankRevenueHallucinated ||
+        v1.genericOverviewBoilerplate ||
+        v1.objectInverted
+      ) {
+        return {
+          tiBody: '',
+          tiSummary: '',
+          enBody: fullEnBody,
+          enSummary: fullEnBody,
+          retryTriggered,
+          retryCount,
+          criticRepairs: [...criticRepairsSet],
+          conflictingAges: [],
+          droppedPriorSentences: 1,
+          modelTag: servedModel,
+        };
+      }
+    }
+
+    const briefAgeCheck = checkConflictingAgesInBrief(best);
+    if (briefAgeCheck.conflicting) {
+      criticRepairsSet.add(`conflicting_ages_flagged:${briefAgeCheck.ages.join(',')}`);
+    }
+
+    return {
+      tiBody: best,
+      tiSummary: best,
+      enBody: fullEnBody,
+      enSummary: fullEnBody,
+      retryTriggered,
+      retryCount,
+      criticRepairs: [...criticRepairsSet],
+      conflictingAges: briefAgeCheck.conflicting ? briefAgeCheck.ages : [],
+      droppedPriorSentences: 0,
+      modelTag: servedModel,
+    };
+  }
 
   // Hard-gated sentence-by-sentence translation for numbers-only / dynamic formula stories (`sourceType: 'leon-data'`)
   if (isStrictFormula) {
@@ -3735,6 +3832,7 @@ async function runSportsFeedSync({
   const completionsUrl = endpointBase ? buildCompletionsUrl(endpointBase) : '';
   const geminiApiKey = String(env.GEMINI_API_KEY || '').trim();
   const geminiModel = String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const geminiFallbackModel = String(env.GEMINI_FALLBACK_MODEL || DEFAULT_GEMINI_FALLBACK_MODEL).trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
   const translationProvider = String(env.TRANSLATION_PROVIDER || '').trim().toLowerCase();
   const useGemini = Boolean(geminiApiKey && translationProvider !== 'modal' && !callUpstream);
   const effectiveModelTag = useGemini ? geminiModel : modelTag;
@@ -3742,6 +3840,7 @@ async function runSportsFeedSync({
     ? createGeminiUpstreamCaller({
         geminiApiKey,
         geminiModel,
+        geminiFallbackModel,
         fallbackCompletionsUrl: completionsUrl,
         fallbackApiKey: apiKey,
         fallbackModelTag: modelTag,
@@ -4083,6 +4182,7 @@ async function runSportsFeedSync({
             apiKey,
             modelTag: effectiveModelTag,
             timeoutMs,
+            wholeArticleMode: useGemini,
             ...(effectiveCallUpstream ? { callUpstream: effectiveCallUpstream } : {}),
           });
           lastErr = null;

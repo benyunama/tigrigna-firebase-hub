@@ -60,7 +60,8 @@ jobs:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_MODEL_TAG: ${{ secrets.LLM_MODEL_TAG || 'full100_sft_v5' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
+          GEMINI_FALLBACK_MODEL: ${{ vars.GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash' }}
           TRANSLATION_PROVIDER: ${{ vars.TRANSLATION_PROVIDER || 'gemini' }}
           MAX_TELEGRAM_POSTS_PER_RUN: ${{ vars.MAX_TELEGRAM_POSTS_PER_RUN || '2' }}
           TELEGRAM_POST_DELAY_MS: ${{ vars.TELEGRAM_POST_DELAY_MS || '3000' }}
