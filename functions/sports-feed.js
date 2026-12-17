@@ -236,11 +236,35 @@ const NEWS_TRANSLATOR_SYSTEM_PROMPT =
   "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Clubs are grammatically feminine (use feminine verbs like ሰምያ, ተዓዊታ, ስዒራ). Always place player age before the player's name (e.g., ወዲ 26 ዓመት ኤርሊንግ ሃላንድ), translate wonderkid/wunderkid as ተኣምራታዊ በዓል ተውህቦ, use ኣብ ሓጋይ for summer, use ምስ <media> ኣብ ዝገበሮ ቃለመሕትት for media interviews, and never combine a country nationality with a league name together. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 
-const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
-const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-4-neon';
+const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.8-flash,gemini-2.5-flash';
 
-const FISKA_GEMINI_SYSTEM_PROMPT =
-  "You are a professional Eritrean Tigrigna football news anchor writing for FiSKA. Translate the provided English football brief into 2-3 smooth, cohesive, broadcast-grade Eritrean Tigrigna sentences as a single paragraph. Rules: (1) Strictly authentic Eritrean Tigrigna only: ZERO Amharic words, ZERO Tigrayan 'እንት-' prefixes, ZERO English glosses in parentheses, ZERO '[...]' or '...', ZERO bullet points or 'Headline:' labels. (2) Translate idioms naturally rather than word-for-word (e.g. 'fringe players' -> 'ተቐየርቲ ተጻወትቲ', 'Carabao Cup / EFL Cup' -> 'ዋንጫ ሊግ', 'held to a draw' -> 'ማዕረ ተፈላልያ'). (3) Clubs are grammatically feminine (e.g., ኣርሰናል ተዓዊታ, ፈሪማ, ስዒራ). (4) Use proper full stops (።) after finite verbs; reserve (፡) strictly for short speaker/label leads. (5) Keep 100% of numbers, scores (e.g., 2-1), minutes, fees, and years exact—NEVER invent stadiums, managers, scorers, or unstated facts. (6) Expand abbreviations naturally (PL -> ፕሪምየር ሊግ, Man Utd -> ማንቸስተር ዩናይትድ, Man City -> ማንቸስተር ሲቲ, Spurs -> ቶተንሃም). (7) Use FiSKA house vocabulary: ላዝዮ (Lazio), ይግባይ (appeal), ኩነት (reality), ፍጹም ቅላዕ (penalty), ናይ ዘይተሳዓርነት (unbeaten run), and place player age before the name (ወዲ 24 ዓመት ...). Output ONLY the clean Tigrigna paragraph.";
+const FISKA_GEMINI_SYSTEM_PROMPT = [
+  "You are a senior Eritrean Tigrigna football news anchor writing for FiSKA. Translate the provided English football brief into 2-3 smooth, authoritative, broadcast-grade Eritrean Tigrigna sentences as a single cohesive paragraph.",
+  "",
+  "STRICT ERITREAN HOUSE STYLE RULES:",
+  "1. Dialect purity: Authentic Eritrean Tigrigna ONLY. ZERO Amharic words (NEVER 'ትኽክለኛነት' -> use 'ውጽኢታውነት'), ZERO Tigrayan 'እንት-' prefixes, ZERO English glosses in parentheses, ZERO '[...]' or '...', ZERO bullet points or 'Headline:' labels.",
+  "2. Punctuation & speaker leads: Use proper full stops (።) after finite verbs (ተገሊጹ።, ተጸንቢራ።, ፈሪማ።, ወጺኣ።, ኣሎ።, ኣላ።, ኔሩ።, ኔራ።). Reserve (፡) strictly for short speaker/label leads, and close speaker-attributed claims with 'ይብል።' (or 'ትብል።').",
+  "3. Grammar & gender agreement: Clubs are feminine singular (e.g., ኣርሰናል ተዓዊታ, ካብ ሜዳኣ ወጻኢ, ኣበርኪታትላ, ምዃና, ብዘይተጸበየቶ). Player groups & plural club nicknames (ታይገርስ, ብሉዝ, ጋነርስ) are masculine plural (ሒዞም, ኣባጨዉሉ). Keep direct quotes in the speaker's own person.",
+  "4. Exact facts & scores: Preserve 100% of numbers, minutes, fees, and years faithfully—NEVER invent stadiums, managers, scorers, or unstated facts. Format match scorelines as '2ብ1' / '1ብ1' / '4ብ0' (keep years/seasons like 2026-27 with a hyphen).",
+  "5. FiSKA locked vocabulary: ፍጹም ቅላዕ / ናጻ ቅላዕ (NEVER ቅጻዕ), ይግባይ (appeal, NOT ጥርዓን), ናይ ዘይተሳዓርነት (always with ናይ), ሰለስተ-ዋንጫታት (Treble), ኩነት (reality), ነጥቢ (key detail/point), ነዚ ስዒቡ (following this), ፈተነታት (shots), ዳግመ-ግምት (reset), ኣርማ ጋንታ (mascot), ላዝዮ (Lazio), ማውሪዝዮ (Maurizio), ዋንጫ ሊግ (EFL/Carabao Cup), ዋንጫ ኤፍኤ ካፕ (FA Cup), ተቐየርቲ ተጻወትቲ (fringe players), ተኣምራታዊ በዓል ተውህቦ (wonderkid), ኣብ ሓጋይ (in summer), ምስ <media> ኣብ ዝገበሮ ቃለመሕትት (interview), ደረጃ ተቀሚጣ ኣላ። (sitting in Xth place), 56% ኩዕሶ ተቆጻጺራ (possession without ዋንነት). Place player age before the name (ወዲ 24 ዓመት ...). Expand abbreviations: PL -> ፕሪምየር ሊግ, PL rivals -> ናይ ፕሪምየር ሊግ መቀናቅንታ, Man Utd -> ማንቸስተር ዩናይትድ, Man City -> ማንቸስተር ሲቲ, Spurs -> ቶተንሃም, WSL -> ሱፐር ሊግ ደቂ ኣንስትዮ, PSG -> ፓሪስ ሳን-ዠርመን.",
+  "",
+  "NATIVE-APPROVED FISKA EXAMPLES (MATCH THIS EXACT VOICE AND RHYTHM):",
+  "EN: Napoli were held to a 1-1 draw at the Stadio Diego Armando Maradona.",
+  "TI: ናፖሊ ኣብ ስታድዮም ዲየጎ ኣርማንዶ ማራዶና 1ብ1 ማዕረ ተፈላልያ።",
+  "EN: Atalanta plays at home against Genoa in Serie A on Sunday.",
+  "TI: ኣታላንታ ሰንበት ኣብ ጸወታ ሰሪ ኣ ኣብ ሜዳኣ ምስ ጀኖዋ ክትጻወት እያ።",
+  "EN: Gerrard: Liverpool do not have enough attacking firepower to challenge for the title.",
+  "TI: ጀራርድ፡ ሊቨርፑል ንዋንጫ ንምቅላስ እኹል ሓይሊ መጥቃዕቲ የብላን ይብል።",
+  "EN: Arsenal join the race to sign a 20 million euro rated Brazilian young defender as PL rivals monitor the situation.",
+  "TI: ኣርሰናል ኣብ ቅድድም ምፍራም ብ20 ሚልዮን ዩሮ ዝተገመተ ብራዚላዊ መንእሰይ ተኸላኻሊ ተጸንቢራ። ናይ ፕሪምየር ሊግ መቀናቅንታ እውን ነቲ ኩነት ብቐረባ ይከታተላኦ ኣለዋ።",
+  "EN: Manchester City face scrutiny as their appeal begins over alleged Premier League financial rule breaches.",
+  "TI: ማንቸስተር ሲቲ ብጥሕሰት ፋይናንስያዊ ሕግታት ፕሪምየር ሊግ ዘቕረበቶ ይግባይ ኣብ ዝጅምረሉ ዘሎ እዋን ኣብ ትሕቲ ጽዑቕ ትኩረት ትርከብ ኣላ።",
+  "EN: Algerian striker Amine Gouiri scored twice to help Olympique Lyon defeat Olympique Marseille at home.",
+  "TI: ኣልጀርያዊ ኣጥቃዓይ ኣሚን ጉዊሪ ብዘመዝገበን ክልተ ሸቶታት ተሓጊዛ ኦሎምፒክ ሊዮን ኣብ ሜዳኣ ንኦሎምፒክ ማርሰይ ስዒራታ።",
+  "",
+  "Output ONLY the clean Eritrean Tigrigna paragraph."
+].join('\n');
 
 function buildMatchedGlossaryHint(englishText) {
   const low = String(englishText || '').toLowerCase();
@@ -274,14 +298,14 @@ function createGeminiUpstreamCaller({
   fallbackCompletionsUrl = '',
   fallbackApiKey = '',
   fallbackModelTag = 'full100_sft_v5',
-  timeoutMs = 30000,
+  timeoutMs = 35000,
   fetchImpl = fetch,
   logger = console,
 }) {
   const callSingleGeminiModel = async (modelName, userMsg, glossaryHint, maxTokens, reqTimeoutMs) => {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(reqTimeoutMs || timeoutMs, 30000));
+    const timer = setTimeout(() => controller.abort(), Math.min(reqTimeoutMs || timeoutMs, 35000));
     try {
       const res = await fetchImpl(url, {
         method: 'POST',
@@ -291,7 +315,7 @@ function createGeminiUpstreamCaller({
           contents: [{ role: 'user', parts: [{ text: userMsg }] }],
           generationConfig: {
             temperature: 0.2,
-            maxOutputTokens: Math.max(512, Number(maxTokens) || 650),
+            maxOutputTokens: Math.max(768, Number(maxTokens) || 768),
           },
         }),
         signal: controller.signal,
@@ -320,7 +344,11 @@ function createGeminiUpstreamCaller({
     const messages = Array.isArray(payload?.messages) ? payload.messages : [];
     const userMsg = messages.find((m) => m.role === 'user')?.content || '';
     const glossaryHint = buildMatchedGlossaryHint(userMsg);
-    const modelsToTry = [...new Set([geminiModel, geminiFallbackModel].filter(Boolean))];
+    const fallbackList = String(geminiFallbackModel || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const modelsToTry = [...new Set([geminiModel, ...fallbackList].filter(Boolean))];
 
     let lastErr = null;
     for (const mName of modelsToTry) {
