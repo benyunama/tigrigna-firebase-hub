@@ -63,8 +63,8 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-neon' }}
           GEMINI_FALLBACK_MODEL: ${{ vars.GEMINI_FALLBACK_MODEL || 'gemini-3.8-flash,gemini-2.5-flash' }}
           TRANSLATION_PROVIDER: ${{ vars.TRANSLATION_PROVIDER || 'gemini' }}
-          MAX_TELEGRAM_POSTS_PER_RUN: ${{ vars.MAX_TELEGRAM_POSTS_PER_RUN || '2' }}
-          TELEGRAM_SMART_URGENCY: ${{ vars.TELEGRAM_SMART_URGENCY || 'true' }}
+          MAX_TELEGRAM_POSTS_PER_RUN: ${{ vars.MAX_TELEGRAM_POSTS_PER_RUN || 'all' }}
+          TELEGRAM_SMART_URGENCY: ${{ vars.TELEGRAM_SMART_URGENCY || 'false' }}
           TELEGRAM_URGENT_CAP_PER_RUN: ${{ vars.TELEGRAM_URGENT_CAP_PER_RUN || '3' }}
           TELEGRAM_FILLER_GAP_MINUTES: ${{ vars.TELEGRAM_FILLER_GAP_MINUTES || '45' }}
           TELEGRAM_POST_DELAY_MS: ${{ vars.TELEGRAM_POST_DELAY_MS || '3000' }}
