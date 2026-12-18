@@ -23,7 +23,8 @@ import {
 } from './gateway-core.js';
 import { fetchLeagueScores, SPORTS_LEAGUES } from './sports-scores.js';
 import { fetchLivePlScoreboard } from './live-pl.js';
-import { handleAdminRequest } from './admin-dpo.js';
+import { handleAdminRequest, verifyAdminBearer } from './admin-dpo.js';
+import { loadRadarState, runBreakingRadar } from './breaking-radar.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -49,6 +50,36 @@ export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch, 
 
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  if (pathname === '/api/admin/radar-status') {
+    const auth = verifyAdminBearer(request, env);
+    if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status, { 'Cache-Control': 'no-store' });
+    if (request.method !== 'GET') return jsonResponse({ ok: false, error: 'Method Not Allowed. Use GET.' }, 405);
+    try {
+      const bundle = await loadRadarState(env, fetchImpl);
+      return jsonResponse(
+        {
+          ok: true,
+          exists: bundle.exists,
+          firestoreConfigured: bundle.firestoreConfigured,
+          dispatchTokenConfigured: Boolean(String(env?.GITHUB_DISPATCH_TOKEN || '').trim()),
+          state: bundle.state,
+        },
+        200,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || 'Failed to read radar state.' }, 502, { 'Cache-Control': 'no-store' });
+    }
+  }
+
+  if (pathname === '/api/admin/radar-run') {
+    const auth = verifyAdminBearer(request, env);
+    if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status, { 'Cache-Control': 'no-store' });
+    if (request.method !== 'POST') return jsonResponse({ ok: false, error: 'Method Not Allowed. Use POST.' }, 405);
+    const res = await runBreakingRadar(env, fetchImpl);
+    return jsonResponse(res, res.ok ? 200 : 502, { 'Cache-Control': 'no-store' });
   }
 
   if (pathname.startsWith('/api/admin/')) {
@@ -320,9 +351,13 @@ export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch, 
 }
 
 export async function handleScheduledTrigger(event, env = {}, fetchImpl = fetch) {
+  const cron = String(event?.cron || '').trim();
+  if (!cron || cron === '*/3 * * * *') {
+    return runBreakingRadar(env, fetchImpl);
+  }
+
   const token = String(env?.GITHUB_DISPATCH_TOKEN || '').trim();
   const repo = String(env?.GITHUB_REPO || 'benyunama/tigrigna-firebase-hub').trim();
-  const cron = String(event?.cron || '').trim();
   const workflowFile = cron === '17 */2 * * *' ? 'sync-sports-feed.yml' : 'sync-sports-fast.yml';
 
   if (!token) {

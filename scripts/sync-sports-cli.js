@@ -9,8 +9,10 @@
  * scoreboard (`apps/sports/scoreboard/latest`) directly to Firestore via `firebase-admin`.
  *
  * Usage:
- *   node scripts/sync-sports-cli.js --max=25
+ *   node scripts/sync-sports-cli.js --max=36
  *   node scripts/sync-sports-cli.js --dry-run --max=10
+ *   node scripts/sync-sports-cli.js --eval --max=15 --model-tag=gemini-2.5-flash
+ *   node scripts/sync-sports-cli.js --compare-only --collection=eval_articles --max=15
  *   node scripts/sync-sports-cli.js --max=40 --purge-existing
  */
 
@@ -53,6 +55,11 @@ function parseArgs(argv) {
   let purgeExisting = false;
   let plUclDryRun = false;
   let fastOnly = false;
+  let evalMode = false;
+  let wholeArticleMode = false;
+  let articlesCollection = '';
+  let modelTagOverride = '';
+  let overrideLlmUrl = '';
   let leaguesArg = '';
 
   for (const arg of argv.slice(2)) {
@@ -62,8 +69,19 @@ function parseArgs(argv) {
       plUclDryRun = true;
     } else if (arg === '--fast-only') {
       fastOnly = true;
+    } else if (arg === '--eval' || arg === '--compare-only') {
+      evalMode = true;
+    } else if (arg === '--whole-brief') {
+      wholeArticleMode = true;
     } else if (arg === '--purge-existing') {
       purgeExisting = true;
+    } else if (arg.startsWith('--collection=')) {
+      const col = arg.slice('--collection='.length).trim();
+      if (col && /^[A-Za-z0-9_-]{1,64}$/.test(col)) articlesCollection = col;
+    } else if (arg.startsWith('--model-tag=')) {
+      modelTagOverride = arg.slice('--model-tag='.length).trim();
+    } else if (arg.startsWith('--override-llm-url=')) {
+      overrideLlmUrl = arg.slice('--override-llm-url='.length).trim();
     } else if (arg.startsWith('--leagues=')) {
       leaguesArg = arg.slice('--leagues='.length).trim();
     } else if (arg.startsWith('--max=')) {
@@ -73,7 +91,20 @@ function parseArgs(argv) {
       }
     }
   }
-  return { maxArticles, dryRun, purgeExisting, plUclDryRun, fastOnly, leaguesArg };
+  const resolvedCollection = articlesCollection || (evalMode ? 'eval_articles' : 'articles');
+  return {
+    maxArticles,
+    dryRun,
+    purgeExisting,
+    plUclDryRun,
+    fastOnly,
+    evalMode,
+    wholeArticleMode: Boolean(evalMode || wholeArticleMode),
+    articlesCollection: resolvedCollection,
+    modelTagOverride,
+    overrideLlmUrl,
+    leaguesArg,
+  };
 }
 
 async function countNetNewOrPendingRss(db, { TimestampClass = null, activeLeagues = DEFAULT_ACTIVE_LEAGUES, logger = console } = {}) {
@@ -283,8 +314,22 @@ function initFirestoreAdmin(env) {
 }
 
 async function main() {
-  const { maxArticles, dryRun, purgeExisting, plUclDryRun, fastOnly, leaguesArg } = parseArgs(process.argv);
+  const {
+    maxArticles,
+    dryRun,
+    purgeExisting,
+    plUclDryRun,
+    fastOnly,
+    evalMode,
+    wholeArticleMode,
+    articlesCollection,
+    modelTagOverride,
+    overrideLlmUrl,
+    leaguesArg,
+  } = parseArgs(process.argv);
   const env = loadLocalEnvFallback(process.env);
+  if (modelTagOverride) env.LLM_MODEL_TAG = modelTagOverride;
+  if (overrideLlmUrl) env.LLM_ENDPOINT_URL = overrideLlmUrl;
   const activeCfg = resolveActiveLeagues(leaguesArg || env.ACTIVE_LEAGUES || DEFAULT_ACTIVE_LEAGUES);
   const log = {
     info: (...args) => console.log('[INFO]', ...args),
@@ -319,7 +364,7 @@ async function main() {
   }
 
   console.log(
-    `[LEON Football Sync] mode=${fastOnly ? 'FAST-ZERO-GPU' : dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | activeLeagues=${activeCfg.raw} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)} | telegramChannelConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHANNEL_ID)} | telegramAdminConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_ADMIN_CHAT_ID)}`
+    `[LEON Football Sync] mode=${evalMode ? 'SHADOW-EVAL' : fastOnly ? 'FAST-ZERO-GPU' : dryRun ? 'DRY-RUN' : 'LIVE-FIRESTORE'} | collection=${articlesCollection} | wholeBrief=${wholeArticleMode} | activeLeagues=${activeCfg.raw} | max=${maxArticles} | purge=${purgeExisting} | model=${env.LLM_MODEL_TAG} | endpointConfigured=${Boolean(env.LLM_ENDPOINT_URL)} | footballDataConfigured=${Boolean(env.FOOTBALL_DATA_API_KEY)} | bigBallsConfigured=${Boolean(env.BIGBALLSDATA_API_KEY)} | telegramChannelConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHANNEL_ID)} | telegramAdminConfigured=${Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_ADMIN_CHAT_ID)}`
   );
 
   let db;
@@ -344,8 +389,8 @@ async function main() {
       runEnv = { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' };
       console.log('[LEON Football Sync] LLM_ENDPOINT_URL is unset — running $0 GPU snapshots & deterministic wire only.');
     } else {
-      // Pre-flight check: if 0 net-new passing RSS items exist (and not purging), skip waking Modal GPU completely!
-      if (!purgeExisting) {
+      // Pre-flight check: if 0 net-new passing RSS items exist (and not purging or evalMode), skip waking Modal GPU completely!
+      if (!purgeExisting && !evalMode) {
         const pre = await countNetNewOrPendingRss(db, { TimestampClass, activeLeagues: activeCfg.codes, logger: log });
         console.log(
           `[LEON Football Sync] RSS pre-flight: ${pre.totalPassingRss} passing, ${pre.afterSixHourDedup} after 6h entity dedup, ${pre.netNewOrPending} net-new/pending.`
@@ -371,15 +416,17 @@ async function main() {
         }
       }
 
-      if (purgeExisting && !skipRss) {
+      if (purgeExisting && !skipRss && !evalMode) {
         const deletedCount = await purgeExistingArticles(db);
         console.log(`[LEON Football Sync] Purged ${deletedCount} existing articles from apps/sports/articles.`);
       }
     }
   }
 
-  // Fault-isolated $0 GPU FPL PL Stats sync (`apps/sports/scoreboard/fpl_pl`)
-  const fplSummary = await syncFplSnapshot(db, { TimestampClass, logger: log });
+  // Fault-isolated $0 GPU FPL PL Stats sync (`apps/sports/scoreboard/fpl_pl`) — skipped in shadow eval mode
+  const fplSummary = evalMode
+    ? { ok: true, written: false, skipped: 'eval_mode' }
+    : await syncFplSnapshot(db, { TimestampClass, logger: log });
   console.log('[LEON Football Sync] FPL PL Stats summary:', JSON.stringify({ ...fplSummary, snapshot: undefined }));
 
   const summary = await runSportsFeedSync({
@@ -389,46 +436,58 @@ async function main() {
     activeLeagues: activeCfg.codes,
     maxArticles,
     skipRss,
+    evalMode,
+    wholeArticleMode,
+    articlesCollection,
     logger: log,
   });
 
   console.log('\n=== LEON FOOTBALL SYNC SUMMARY ===');
   console.log(JSON.stringify(summary, null, 2));
 
-  // Fault-isolated Telegram Channel Publisher & Dead-Man's Switch (never fails Firestore sync)
+  // Fault-isolated Telegram Channel Publisher & Dead-Man's Switch (STRICTLY skipped in dry-run or shadow eval mode)
   let telegramSummary = null;
-  try {
-    telegramSummary = await publishArticlesToTelegram({
-      db,
-      TimestampClass,
-      env,
-      dryRun,
-      logger: log,
-    });
-  } catch (tgErr) {
-    log.error('[LEON Telegram] Unexpected publisher error', tgErr?.message || String(tgErr));
-    telegramSummary = {
-      enabled: true,
-      posted: 0,
-      failed: 1,
-      apiErrors: [{ articleId: '', status: 0, errorCode: 0, description: tgErr?.message || String(tgErr) }],
-    };
+  if (evalMode) {
+    telegramSummary = { enabled: false, skippedReason: 'eval_mode', posted: 0, failed: 0 };
+    console.log('[LEON Telegram] Skipped publishing (shadow eval mode -> non-publishing collection).');
+  } else {
+    try {
+      telegramSummary = await publishArticlesToTelegram({
+        db,
+        TimestampClass,
+        env,
+        dryRun,
+        logger: log,
+      });
+    } catch (tgErr) {
+      log.error('[LEON Telegram] Unexpected publisher error', tgErr?.message || String(tgErr));
+      telegramSummary = {
+        enabled: true,
+        posted: 0,
+        failed: 1,
+        apiErrors: [{ articleId: '', status: 0, errorCode: 0, description: tgErr?.message || String(tgErr) }],
+      };
+    }
   }
 
   let deadManSummary = null;
-  try {
-    deadManSummary = await checkAndNotifyDeadManSwitch({
-      db,
-      TimestampClass,
-      env,
-      syncSummary: summary,
-      telegramSummary,
-      mode: fastOnly ? 'fast-wire' : 'rss-sync',
-      dryRun,
-      logger: log,
-    });
-  } catch (dmErr) {
-    log.warn('[LEON Dead-Man\'s Switch] Unexpected monitor error', dmErr?.message || String(dmErr));
+  if (evalMode) {
+    deadManSummary = { enabled: false, status: 'eval_mode', alertSent: false, reasons: [] };
+  } else {
+    try {
+      deadManSummary = await checkAndNotifyDeadManSwitch({
+        db,
+        TimestampClass,
+        env,
+        syncSummary: summary,
+        telegramSummary,
+        mode: fastOnly ? 'fast-wire' : 'rss-sync',
+        dryRun,
+        logger: log,
+      });
+    } catch (dmErr) {
+      log.warn('[LEON Dead-Man\'s Switch] Unexpected monitor error', dmErr?.message || String(dmErr));
+    }
   }
 
   console.log('\n=== LEON TELEGRAM SUMMARY ===');
@@ -458,7 +517,7 @@ main().catch(async (err) => {
   console.error('[LEON Football Sync] Fatal error:', err && err.message ? err.message : err);
   try {
     const args = parseArgs(process.argv);
-    if (!args.dryRun && !args.plUclDryRun) {
+    if (!args.dryRun && !args.plUclDryRun && !args.evalMode) {
       await checkAndNotifyDeadManSwitch({
         db: null,
         env: loadLocalEnvFallback(process.env),

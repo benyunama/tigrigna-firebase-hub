@@ -99,14 +99,24 @@ function normalizeTs(val) {
 }
 
 function formatDpoRecord(docId, raw = {}) {
+  const enTitle = String(raw.enTitle || '').trim();
+  const enSnippet = String(raw.enSnippet || '').trim();
+  const rejectedTiBody = String(raw.rejectedTiBody || '').trim();
+  const chosenTiBody = String(raw.chosenTiBody || '').trim();
+  const enRef = enSnippet || enTitle;
   return {
+    prompt: enRef
+      ? `Translate this football news brief accurately into natural Eritrean Tigrigna:\n\n${enRef}`
+      : '',
+    chosen: chosenTiBody,
+    rejected: rejectedTiBody,
     articleId: String(raw.articleId || docId || '').trim(),
-    enTitle: String(raw.enTitle || '').trim(),
-    enSnippet: String(raw.enSnippet || '').trim(),
+    enTitle,
+    enSnippet,
     rejectedTiTitle: String(raw.rejectedTiTitle || '').trim(),
-    rejectedTiBody: String(raw.rejectedTiBody || '').trim(),
+    rejectedTiBody,
     chosenTiTitle: String(raw.chosenTiTitle || '').trim(),
-    chosenTiBody: String(raw.chosenTiBody || '').trim(),
+    chosenTiBody,
     errorTag: String(raw.errorTag || '').trim(),
     modelTag: String(raw.modelTag || 'full100_sft_v5').trim(),
     src: String(raw.src || '').trim(),

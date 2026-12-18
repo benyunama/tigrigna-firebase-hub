@@ -320,8 +320,16 @@ function resolveSourceCreditLabel(article) {
 }
 
 function formatTelegramPostHtml(article, { brandHandle = '' } = {}) {
-  const tiTitleRaw = String(article?.tiTitle || '').replace(/\s+/g, ' ').trim();
-  const bodyRaw = String(article?.tiBody || article?.tiSummary || '').replace(/\s+/g, ' ').trim();
+  const tiTitleRaw = String(article?.tiTitle || '')
+    .replace(/[።፡]*።[።፡]*/g, '።')
+    .replace(/፡{2,}/g, '፡')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const bodyRaw = String(article?.tiBody || article?.tiSummary || '')
+    .replace(/[።፡]*።[።፡]*/g, '።')
+    .replace(/፡{2,}/g, '፡')
+    .replace(/\s+/g, ' ')
+    .trim();
   const { lead, body: splitBody } = splitLeadAndBody(tiTitleRaw, bodyRaw);
   const maxBodyChars = 3300;
   const body = splitBody.length > maxBodyChars ? `${splitBody.slice(0, maxBodyChars - 1).trim()}…` : splitBody;
@@ -337,17 +345,11 @@ function formatTelegramPostHtml(article, { brandHandle = '' } = {}) {
     lines.push('', escapeTelegramHtml(body));
   }
 
-  const isNews = String(article?.type || 'NEWS').toUpperCase() === 'NEWS';
-  const url = String(article?.url || '').trim();
-  const hasClickableSrc = isNews && isSafeHttpUrl(url);
   const sourceLabel = resolveSourceCreditLabel(article);
 
   const footerParts = [];
   if (sourceLabel) {
-    const srcText = hasClickableSrc
-      ? `<a href="${escapeTelegramHtml(url)}">${escapeTelegramHtml(sourceLabel)}</a>`
-      : escapeTelegramHtml(sourceLabel);
-    footerParts.push(`ምንጪ፡ ${srcText}`);
+    footerParts.push(`ምንጪ፡ ${escapeTelegramHtml(sourceLabel)}`);
   }
   const cleanHandle = String(brandHandle || '').trim();
   const brandText = cleanHandle

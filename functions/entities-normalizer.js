@@ -769,7 +769,12 @@ function normalizeTigrignaCanonical(rawText) {
     repairs.push('unbalanced_quote_closed');
   }
 
-  out = out.replace(/\s+/g, ' ').replace(/\s+([።፣፤.,!?;:])/g, '$1').trim();
+  out = out
+    .replace(/[።፡]*።[።፡]*/g, '።')
+    .replace(/፡{2,}/g, '፡')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([።፣፤፡.,!?;:])/g, '$1')
+    .trim();
   return { text: out, repairs };
 }
 
@@ -792,7 +797,12 @@ function stripForeignScriptGarble(rawText) {
   out = out.replace(LATIN_GLUED_GEEZ_HEAD_RE, '$2');
   if (out !== beforeGlued) repairs.push('glued_latin_stripped');
 
-  out = out.replace(/\s+/g, ' ').replace(/\s+([።፣፤.,!?;:])/g, '$1').trim();
+  out = out
+    .replace(/[።፡]*።[።፡]*/g, '።')
+    .replace(/፡{2,}/g, '፡')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([።፣፤፡.,!?;:])/g, '$1')
+    .trim();
   return { text: out, repairs };
 }
 

@@ -9,7 +9,7 @@ on:
       max_articles:
         description: 'Maximum new/pending articles to sync per run (1-40)'
         required: false
-        default: '25'
+        default: '36'
         type: string
       override_llm_url:
         description: 'Optional temporary Colab cloudflared HTTPS URL (overrides LLM_ENDPOINT_URL secret)'
@@ -70,4 +70,4 @@ jobs:
           TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
           ACTIVE_LEAGUES: ${{ inputs.active_leagues || vars.ACTIVE_LEAGUES || 'PL,PD,SA,CL' }}
           FAVORITE_CLUBS: ${{ vars.FAVORITE_CLUBS || '' }}
-        run: node scripts/sync-sports-cli.js --max=${{ inputs.max_articles || '25' }} ${{ inputs.purge_existing && '--purge-existing' || '' }}
+        run: node scripts/sync-sports-cli.js --max=${{ inputs.max_articles || '36' }} ${{ inputs.purge_existing && '--purge-existing' || '' }}

@@ -184,7 +184,7 @@ async function runTests() {
   );
   console.log('PASS [2/6] Critic safety gates, skip counters, 2:1 prioritization, and chronological batch ordering');
 
-  // 3. HTML formatting & escaping — single clickable source at top + ONLY LEON FOOTBALL at bottom
+  // 3. HTML formatting, escaping, double-punctuation collapse & zero-link MATCH policy
   const newsHtml = formatTelegramPostHtml({
     type: 'NEWS',
     tag: 'MAIL',
@@ -192,12 +192,16 @@ async function runTests() {
     storyBadgeTi: '[ወረ]',
     src: 'Mail Online',
     url: 'https://dailymail.co.uk/sport/football/1',
-    tiBody: 'ኣርሰናል <2ብ1> ተዓዊታ።',
+    tiTitle: 'ኣርሰናል ዓቢ ዓወት ኣመዝጊባ፡፡',
+    tiBody: 'ኣርሰናል <2ብ1> ተዓዊታ።፡',
   });
-  assert.ok(newsHtml.startsWith('<b>[ወረ]</b> · <a href="https://dailymail.co.uk/sport/football/1">[MAIL]</a>'));
+  assert.ok(newsHtml.includes('<b>'));
   assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ተዓዊታ።'));
-  assert.ok(newsHtml.endsWith('<a href="https://leonfootball.web.app/">LEON FOOTBALL</a>'));
-  assert.equal((newsHtml.match(/dailymail\.co\.uk/g) || []).length, 1, 'Source link must appear ONLY once at the top');
+  assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡'), 'Double Ge\'ez punctuation must be collapsed');
+  assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
+  assert.ok(newsHtml.includes('ምንጪ፡ Mail Sport'), 'Plain-text source credit should remain');
+  assert.ok(newsHtml.includes('https://leonfootball.web.app/'));
+  assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app link must be the ONLY link in Telegram posts');
 
   const breakingHtml = formatTelegramPostHtml({
     type: 'NEWS',
@@ -206,7 +210,9 @@ async function runTests() {
     url: 'https://bbc.co.uk/sport/football/2',
     tiBody: validTi,
   });
-  assert.ok(breakingHtml.startsWith('<b>[ውዑይ]</b> · <a href="https://bbc.co.uk/sport/football/2">[BBC]</a>'));
+  assert.ok(!breakingHtml.includes('bbc.co.uk'), 'External source URL must not be linked in Telegram posts');
+  assert.ok(breakingHtml.includes('https://leonfootball.web.app/'));
+  assert.equal((breakingHtml.match(/<a href=/g) || []).length, 1, 'Web app link must be the ONLY link in Telegram posts');
 
   const matchHtml = formatTelegramPostHtml({
     type: 'MATCH',
@@ -216,10 +222,9 @@ async function runTests() {
     url: 'https://should-not-appear.example',
     tiBody: validTi,
   });
-  assert.ok(matchHtml.startsWith('<b>[ውጽኢት]</b>'));
-  assert.ok(matchHtml.endsWith('<a href="https://leonfootball.web.app/">LEON FOOTBALL</a>'));
+  assert.ok(matchHtml.includes('https://leonfootball.web.app/'));
   assert.ok(!matchHtml.includes('should-not-appear.example'));
-  console.log('PASS [3/6] Telegram single-source top link, [ውዑይ]/[ወረ]/[ውጽኢት] badges, HTML escaping & clean footer');
+  console.log('PASS [3/6] Telegram HTML formatting, double-punctuation collapse, escaping & zero-link MATCH policy');
 
   // 4. Missing secrets graceful skip with clear reason
   const skippedNoEnv = await publishArticlesToTelegram({ db: createMockFirestore(), env: {}, now, logger: noopLogger });

@@ -96,7 +96,7 @@ const {
   getOutletPriority,
 } = require('./entities-normalizer');
 
-const MAX_NEW_ARTICLES_PER_RUN = 25;
+const MAX_NEW_ARTICLES_PER_RUN = 36;
 const MAX_ALLOWED_ARTICLES_PER_RUN = 40;
 const MAX_NEWS_PER_SOURCE_PER_RUN = 3;
 const MAX_FORMULA_STORIES_PER_RUN = 7;
@@ -481,17 +481,68 @@ function parseOpmlXml(xmlString) {
   return feeds;
 }
 
-function loadConfiguredFeeds(opmlPath = DEFAULT_OPML_PATH) {
+function loadConfiguredFeedsWithMeta(opmlPath = DEFAULT_OPML_PATH) {
   try {
     if (opmlPath && fs.existsSync(opmlPath)) {
       const xml = fs.readFileSync(opmlPath, 'utf8');
       const parsed = parseOpmlXml(xml);
-      if (parsed.length > 0) return parsed;
+      if (parsed.length > 0) {
+        return { feeds: parsed, source: 'opml', opmlPath };
+      }
     }
   } catch {
     // Fall back to default curated football feeds
   }
-  return [...DEFAULT_FOOTBALL_FEEDS];
+  return { feeds: [...DEFAULT_FOOTBALL_FEEDS], source: 'default_fallback', opmlPath };
+}
+
+function loadConfiguredFeeds(opmlPath = DEFAULT_OPML_PATH) {
+  return loadConfiguredFeedsWithMeta(opmlPath).feeds;
+}
+
+function createFeedDiagnostics(feedConfigSource = 'opml') {
+  return {
+    feedConfigSource,
+    perSource: {},
+    rejections: {},
+  };
+}
+
+function bumpSourceStat(diag, tag, field, delta = 1) {
+  if (!diag || !tag) return;
+  const key = String(tag).trim().toUpperCase();
+  if (!diag.perSource[key]) diag.perSource[key] = { fetched: 0, kept: 0, errors: 0 };
+  diag.perSource[key][field] = (diag.perSource[key][field] || 0) + delta;
+}
+
+function bumpRejection(diag, reason, delta = 1) {
+  if (!diag || !reason) return;
+  diag.rejections[reason] = (diag.rejections[reason] || 0) + delta;
+}
+
+function classifyFetchErrorReason(err) {
+  const msg = String(err?.message || err || '');
+  if (err?.name === 'AbortError' || /timeout|aborted/i.test(msg)) return 'timeout';
+  const httpMatch = msg.match(/\bHTTP\s+(\d{3})\b/i);
+  if (httpMatch) {
+    const code = Number(httpMatch[1]);
+    if (code >= 500) return 'http_5xx';
+    if (code >= 400) return 'http_4xx';
+  }
+  return 'network_error';
+}
+
+function formatFeedDiagnosticsLog(diag) {
+  if (!diag) return '';
+  const sourceEntries = Object.entries(diag.perSource || {})
+    .sort((a, b) => (b[1].kept || 0) - (a[1].kept || 0) || (b[1].fetched || 0) - (a[1].fetched || 0))
+    .map(([tag, st]) => `${tag}:${st.fetched}->${st.kept}${st.errors ? `(err:${st.errors})` : ''}`);
+  const topRejects = Object.entries(diag.rejections || {})
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([reason, n]) => `${reason}=${n}`);
+  return `[LEON Feed Diagnostics] config=${diag.feedConfigSource} | sources(${sourceEntries.length}): ${sourceEntries.join(', ') || 'none'} | topRejections: ${topRejects.join(', ') || 'none'}`;
 }
 
 const TRUNCATION_MARKER_RE = /\[(?:\u2026|\.{2,3}|\.\s*\.\s*\.)\s*\]|\u2026|\.{3,}|\.\s+\.\s+\./;
@@ -2053,7 +2104,7 @@ async function fetchFootballDataItems({
   return { items, errors, requestsMade };
 }
 
-function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_RSS_AGE_HOURS } = {}) {
+function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_RSS_AGE_HOURS, diagnostics = null } = {}) {
   const xml = String(xmlString || '');
   if (!xml.trim()) return [];
 
@@ -2071,6 +2122,7 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
   const maxAgeMs = Math.max(1, Number(maxAgeHours) || MAX_RSS_AGE_HOURS) * 3600 * 1000;
 
   for (const block of blocks) {
+    bumpSourceStat(diagnostics, tag, 'fetched', 1);
     const rawTitle = extractTagContent(block, ['title']);
     const rawDesc = extractTagContent(block, ['description', 'summary']);
     const rawEncoded = extractTagContent(block, ['content:encoded', 'content']);
@@ -2084,21 +2136,39 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
     const enTitle = scrubRssSnippetBylines(stripHtmlToSnippet(rawTitle, 220)).replace(/\.$/, '').trim();
     const url = canonicalizeUrl(rawLink);
 
-    if (!enTitle || !url) continue;
+    if (!enTitle || !url) {
+      bumpRejection(diagnostics, 'empty_title_or_url');
+      continue;
+    }
 
     const publishedAt = parsePubDate(rawDate);
-    if (!publishedAt) continue;
-    if (nowMs - publishedAt.getTime() > maxAgeMs) continue;
+    if (!publishedAt) {
+      bumpRejection(diagnostics, 'invalid_date');
+      continue;
+    }
+    if (nowMs - publishedAt.getTime() > maxAgeMs) {
+      bumpRejection(diagnostics, 'too_old');
+      continue;
+    }
 
-    if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) continue;
+    if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) {
+      bumpRejection(diagnostics, 'non_football');
+      continue;
+    }
 
     const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
-    if (editorialCheck.reject) continue;
+    if (editorialCheck.reject) {
+      bumpRejection(diagnostics, editorialCheck.reason || 'editorial_fluff');
+      continue;
+    }
 
     const cleanSnippet = cleanTruncatedExcerpt(enSnippet).text || enSnippet;
 
     const articleId = buildArticleId(url);
-    if (seenIds.has(articleId)) continue;
+    if (seenIds.has(articleId)) {
+      bumpRejection(diagnostics, 'dup_in_feed');
+      continue;
+    }
     seenIds.add(articleId);
 
     const summarized = summarizeEnglishForTranslation(enTitle, cleanSnippet, { maxSentences: 3 });
@@ -2128,10 +2198,11 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
 
 async function fetchRssFeedItems(
   feedMeta,
-  { fetchImpl = fetch, timeoutMs = RSS_FETCH_TIMEOUT_MS, now = new Date(), activeLeagues = 'ALL', fplPlayers = [] } = {}
+  { fetchImpl = fetch, timeoutMs = RSS_FETCH_TIMEOUT_MS, now = new Date(), activeLeagues = 'ALL', fplPlayers = [], diagnostics = null } = {}
 ) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const tag = feedMeta.tag || deriveShortTag(feedMeta.sourceName, feedMeta.url);
   try {
     const res = await fetchImpl(feedMeta.url, {
       method: 'GET',
@@ -2143,13 +2214,21 @@ async function fetchRssFeedItems(
     });
     if (!res.ok) throw new Error(`RSS HTTP ${res.status} for ${feedMeta.sourceName}`);
     const xml = await res.text();
-    const parsed = parseRssXml(xml, feedMeta, { now });
+    const parsed = parseRssXml(xml, feedMeta, { now, diagnostics });
     const activeCfg = resolveActiveLeagues(activeLeagues);
     if (activeCfg.codes.length < 6) {
-      return parsed.filter((it) =>
-        isActiveLeagueStory(it.enTitle, it.enBody || it.enSummary, { activeLeagues: activeCfg.codes, fplPlayers })
-      );
+      const kept = [];
+      for (const it of parsed) {
+        if (isActiveLeagueStory(it.enTitle, it.enBody || it.enSummary, { activeLeagues: activeCfg.codes, fplPlayers })) {
+          kept.push(it);
+        } else {
+          bumpRejection(diagnostics, 'inactive_league');
+        }
+      }
+      bumpSourceStat(diagnostics, tag, 'kept', kept.length);
+      return kept;
     }
+    bumpSourceStat(diagnostics, tag, 'kept', parsed.length);
     return parsed;
   } finally {
     clearTimeout(timer);
@@ -2192,6 +2271,7 @@ async function fetchEspnSoccerNews({
   now = new Date(),
   maxAgeHours = MAX_RSS_AGE_HOURS,
   fplPlayers = [],
+  diagnostics = null,
   logger = console,
 } = {}) {
   const activeCfg = resolveActiveLeagues(activeLeagues);
@@ -2218,26 +2298,43 @@ async function fetchEspnSoccerNews({
           },
           signal: controller.signal,
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          bumpSourceStat(diagnostics, 'ESPN', 'errors', 1);
+          bumpRejection(diagnostics, res.status >= 500 ? 'http_5xx' : 'http_4xx');
+          return;
+        }
         const json = await res.json();
         const articles = Array.isArray(json?.articles) ? json.articles : [];
         for (const a of articles) {
+          bumpSourceStat(diagnostics, 'ESPN', 'fetched', 1);
           const rawTitle = String(a?.headline || '').trim();
           const rawDesc = String(a?.description || '').trim();
           const rawUrl = String(a?.links?.web?.href || a?.links?.mobile?.href || '').trim();
           const pub = parsePubDate(a?.published || a?.lastModified);
           const cleanUrl = canonicalizeUrl(rawUrl);
-          if (!rawTitle || !cleanUrl || !pub) continue;
-          if (nowMs - pub.getTime() > maxAgeMs) continue;
+          if (!rawTitle || !cleanUrl || !pub) {
+            bumpRejection(diagnostics, 'empty_title_or_url');
+            continue;
+          }
+          if (nowMs - pub.getTime() > maxAgeMs) {
+            bumpRejection(diagnostics, 'too_old');
+            continue;
+          }
 
           const enTitle = scrubRssSnippetBylines(stripHtmlToSnippet(rawTitle, 220)).replace(/\.$/, '').trim();
           const enSnippet = scrubRssSnippetBylines(stripHtmlToSnippet(rawDesc, MAX_SNIPPET_CHARS));
           const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
-          if (editorialCheck.reject) continue;
+          if (editorialCheck.reject) {
+            bumpRejection(diagnostics, editorialCheck.reason || 'editorial_fluff');
+            continue;
+          }
 
           const cleanSnippet = cleanTruncatedExcerpt(enSnippet).text || enSnippet;
           const articleId = buildArticleId(cleanUrl);
-          if (seenIds.has(articleId)) continue;
+          if (seenIds.has(articleId)) {
+            bumpRejection(diagnostics, 'dup_in_feed');
+            continue;
+          }
           seenIds.add(articleId);
 
           const summarized = summarizeEnglishForTranslation(enTitle, cleanSnippet, { maxSentences: 3 });
@@ -2246,10 +2343,12 @@ async function fetchEspnSoccerNews({
           const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
 
           if (activeCfg.codes.length < 6 && !isActiveLeagueStory(enTitle, fullEnBody, { activeLeagues: activeCfg.codes, fplPlayers })) {
+            bumpRejection(diagnostics, 'inactive_league');
             continue;
           }
 
           const badgeInfo = classifyStoryBadge(summarized.headline || enTitle, fullEnBody, { type: 'NEWS' });
+          bumpSourceStat(diagnostics, 'ESPN', 'kept', 1);
           out.push({
             articleId,
             type: 'NEWS',
@@ -2368,25 +2467,41 @@ function dedupeNewsItemsWithinWindow(
   const recentPool = Array.isArray(existingRecentItems) ? existingRecentItems : [];
 
   for (const cand of ranked) {
-    const dupRecent = recentPool.find(
-      (ex) => isStoryDuplicateWithinWindow(cand, ex, { windowHours, jaccardThreshold }).dup
-    );
-    if (dupRecent) {
-      dropped.push({ item: cand, reason: 'recent_6h_dup', matchedId: dupRecent.articleId || dupRecent.id || '' });
+    let recentMatch = null;
+    let recentDupReason = '';
+    for (const ex of recentPool) {
+      const chk = isStoryDuplicateWithinWindow(cand, ex, { windowHours, jaccardThreshold });
+      if (chk.dup) {
+        recentMatch = ex;
+        recentDupReason = chk.reason || 'recent_6h_dup';
+        break;
+      }
+    }
+    if (recentMatch) {
+      dropped.push({ item: cand, reason: 'recent_6h_dup', dupReason: recentDupReason, matchedId: recentMatch.articleId || recentMatch.id || '' });
       continue;
     }
-    const dupBatch = kept.find((ex) => isStoryDuplicateWithinWindow(cand, ex, { windowHours, jaccardThreshold }).dup);
-    if (dupBatch) {
+    let batchMatch = null;
+    let batchDupReason = '';
+    for (const ex of kept) {
+      const chk = isStoryDuplicateWithinWindow(cand, ex, { windowHours, jaccardThreshold });
+      if (chk.dup) {
+        batchMatch = ex;
+        batchDupReason = chk.reason || 'batch_12h_cluster';
+        break;
+      }
+    }
+    if (batchMatch) {
       const relUrl = normalizeAttributionUrl(cand.url, false);
       const relTag = String(cand.tag || '').trim().toUpperCase();
-      if (relTag && relUrl && relTag !== String(dupBatch.tag || '').trim().toUpperCase()) {
-        if (!Array.isArray(dupBatch.relatedSources)) dupBatch.relatedSources = [];
-        const existsAlready = dupBatch.relatedSources.some((r) => r.tag === relTag || r.url === relUrl);
-        if (!existsAlready && dupBatch.relatedSources.length < 4) {
-          dupBatch.relatedSources.push({ tag: relTag, url: relUrl });
+      if (relTag && relUrl && relTag !== String(batchMatch.tag || '').trim().toUpperCase()) {
+        if (!Array.isArray(batchMatch.relatedSources)) batchMatch.relatedSources = [];
+        const existsAlready = batchMatch.relatedSources.some((r) => r.tag === relTag || r.url === relUrl);
+        if (!existsAlready && batchMatch.relatedSources.length < 4) {
+          batchMatch.relatedSources.push({ tag: relTag, url: relUrl });
         }
       }
-      dropped.push({ item: cand, reason: 'batch_12h_cluster', matchedId: dupBatch.articleId || '' });
+      dropped.push({ item: cand, reason: 'batch_12h_cluster', dupReason: batchDupReason, matchedId: batchMatch.articleId || '' });
       continue;
     }
     kept.push(cand);
@@ -2450,6 +2565,7 @@ function selectWireCandidates(
     existingRecentItems = [],
     dedupWindowHours = DEDUP_WINDOW_HOURS,
     dedupJaccardThreshold = DEDUP_JACCARD_THRESHOLD,
+    diagnostics = null,
   } = {}
 ) {
   const matches = [];
@@ -2463,10 +2579,18 @@ function selectWireCandidates(
     }
   }
 
-  const { kept: dedupedNews } = dedupeNewsItemsWithinWindow(rawNews, existingRecentItems, {
+  const { kept: dedupedNews, dropped: dedupDropped } = dedupeNewsItemsWithinWindow(rawNews, existingRecentItems, {
     windowHours: dedupWindowHours,
     jaccardThreshold: dedupJaccardThreshold,
   });
+  if (diagnostics && Array.isArray(dedupDropped)) {
+    for (const d of dedupDropped) {
+      bumpRejection(diagnostics, d.reason || 'recent_6h_dup');
+      if (d.dupReason && d.dupReason !== d.reason) {
+        bumpRejection(diagnostics, d.dupReason);
+      }
+    }
+  }
 
   const newsBySource = new Map();
   for (const it of dedupedNews) {
@@ -2824,18 +2948,20 @@ function sanitizeTigrignaOutput(tiText) {
 
   s = stripForeignScriptGarble(s).text;
   s = normalizeTigrignaCanonical(s).text;
+  s = s.replace(/[።፡]*።[።፡]*/g, '።').replace(/፡{2,}/g, '፡');
 
-  return s.replace(/\s+/g, ' ').replace(/\s+([።፣፤.,!?;:])/g, '$1').trim();
+  return s.replace(/\s+/g, ' ').replace(/\s+([።፣፤፡.,!?;:])/g, '$1').trim();
 }
 
 function ensureGeezSentenceEnd(tiSentence) {
   let s = sanitizeTigrignaOutput(tiSentence);
   if (!s) return '';
   if (hasSufficientGeez(s)) {
-    s = s.replace(/\.+$/, '').trim();
+    s = s.replace(/[.:\u1361]+$/, '').trim();
     if (!/[።፧?!]$/.test(s)) {
       s = `${s}።`;
     }
+    s = s.replace(/[።፡]*።[።፡]*/g, '።').replace(/፡{2,}/g, '፡');
   }
   return s;
 }
@@ -2951,7 +3077,10 @@ function verifyTigrignaHardRules(
   };
 }
 
-async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion }) {
+async function translateWireItem(
+  item,
+  { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion, wholeArticleMode = false }
+) {
   const isMatch = item.type === 'MATCH';
   const isStrictFormula = Boolean(item.strictFormula || item.sourceType === 'leon-data');
   const summaryLines =
@@ -3119,6 +3248,87 @@ async function translateWireItem(item, { completionsUrl, apiKey, modelTag, timeo
       hardGateFailed: false,
       hardGateReason: null,
       modelTag: servedModel,
+    };
+  }
+
+  if (wholeArticleMode) {
+    const rawInlineLead = !isMatch ? normalizeLeadCasing(String(item.inlineLead || '').trim()) : '';
+    const enLinesText = summaryLines.join(' ').trim();
+    const wholeEn = rawInlineLead && enLinesText ? `${rawInlineLead}: ${enLinesText}` : enLinesText || rawInlineLead;
+    const wholePrompt = isMatch
+      ? `Translate this football match brief accurately into natural Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${wholeEn}`
+      : `Translate this football news brief accurately into natural Eritrean Tigrigna in one cohesive paragraph, keeping every club name, player name, and number exact:\n\n${wholeEn}`;
+
+    const rawBest1 = await callTranslate(wholePrompt, 420);
+    let best = stage1RepairSentence(rawBest1);
+    let v1 = verifyTigrignaHardRules(wholeEn, best, { isMatch, isStrictFormula: false, rawTi: rawBest1 });
+
+    if (!v1.passed) {
+      retryTriggered = true;
+      retryCount++;
+      const retryPrompt = v1.cptLeaked
+        ? `Translate ONLY the exact facts in the English football brief below literally into pure Eritrean Tigrigna. Do NOT mention Eritrea, Asmara, Biniam, MTN, or any unmentioned country or competition. Output only the Tigrigna translation:\n\n${wholeEn}`
+        : v1.royalCrosswired
+          ? `Translate ONLY the football finance/news facts in the English brief below literally into pure Eritrean Tigrigna. Do NOT output unrelated royal, throne, or monarchy terms. Output only the Tigrigna translation:\n\n${wholeEn}`
+          : v1.entityHallucinated
+            ? `Translate ONLY the exact players and clubs named in the English brief below literally into pure Eritrean Tigrigna (Ge'ez script only). NEVER substitute or invent unmentioned clubs or players. Output only the Tigrigna translation:\n\n${wholeEn}`
+            : v1.mixedGeezLatin
+              ? `Translate this football brief accurately into pure Ge'ez script Eritrean Tigrigna with ZERO Latin letters mixed inside Ge'ez words:\n\n${wholeEn}`
+              : v1.looped
+                ? `Translate this football brief concisely once into natural Eritrean Tigrigna without repeating any phrase:\n\n${wholeEn}`
+                : `Translate this football brief accurately into pure Eritrean Tigrigna, keeping every score and number exact. Use zero Amharic words or Tigrayan 'እንት-' prefixes, NEVER invent stadium names or unstated facts, and NEVER repeat phrases:\n\n${wholeEn}`;
+      const rawCand2 = await callTranslate(retryPrompt, 420);
+      const cand2 = stage1RepairSentence(rawCand2);
+      const v2 = verifyTigrignaHardRules(wholeEn, cand2, { isMatch, isStrictFormula: false, rawTi: rawCand2 });
+
+      if (v2.passed || (cand2 && hasSufficientGeez(cand2) && v2.severity < v1.severity)) {
+        best = cand2;
+        v1 = v2;
+      }
+
+      if (
+        v1.cptLeaked ||
+        v1.royalCrosswired ||
+        v1.entityHallucinated ||
+        v1.looped ||
+        v1.matchHallucinated ||
+        v1.rankRevenueHallucinated ||
+        v1.genericOverviewBoilerplate ||
+        v1.objectInverted
+      ) {
+        return {
+          tiBody: '',
+          tiSummary: '',
+          enBody: wholeEn,
+          enSummary: wholeEn,
+          retryTriggered,
+          retryCount,
+          criticRepairs: [...criticRepairsSet],
+          droppedPriorSentences: 1,
+          hardGateFailed: false,
+          hardGateReason: null,
+          modelTag: servedModel,
+          translationMode: 'whole_brief',
+        };
+      }
+    }
+
+    const formatted = ensureGeezSentenceEnd(best);
+    const assembled = autoRepairTigrignaOutput({ text: formatted });
+    assembled.repairs.forEach((r) => criticRepairsSet.add(r));
+    return {
+      tiBody: assembled.text,
+      tiSummary: assembled.text,
+      enBody: wholeEn,
+      enSummary: wholeEn,
+      retryTriggered,
+      retryCount,
+      criticRepairs: [...criticRepairsSet],
+      droppedPriorSentences: 0,
+      hardGateFailed: false,
+      hardGateReason: null,
+      modelTag: servedModel,
+      translationMode: 'whole_brief',
     };
   }
 
@@ -3379,6 +3589,9 @@ async function runSportsFeedSync({
   activeLeagues,
   maxArticles = MAX_NEW_ARTICLES_PER_RUN,
   skipRss = false,
+  evalMode = false,
+  wholeArticleMode = false,
+  articlesCollection = 'articles',
   now = new Date(),
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
@@ -3386,7 +3599,12 @@ async function runSportsFeedSync({
   logger = console,
 }) {
   const activeCfg = resolveActiveLeagues(activeLeagues !== undefined ? activeLeagues : env);
-  const activeFeeds = Array.isArray(feeds) ? feeds : loadConfiguredFeeds(opmlPath);
+  const feedMetaInfo = Array.isArray(feeds)
+    ? { feeds, source: 'explicit_override', opmlPath }
+    : loadConfiguredFeedsWithMeta(opmlPath);
+  const activeFeeds = feedMetaInfo.feeds;
+  const feedDiagnostics = createFeedDiagnostics(feedMetaInfo.source);
+  const targetCollection = String(articlesCollection || (evalMode ? 'eval_articles' : 'articles')).trim() || 'articles';
   const { endpointBase, apiKey, modelTag, timeoutMs } = resolveRuntimeConfig(env);
   const completionsUrl = endpointBase ? buildCompletionsUrl(endpointBase) : '';
   const hasTranslator = Boolean(completionsUrl || callUpstream);
@@ -3452,7 +3670,7 @@ async function runSportsFeedSync({
       enrichedSnap = { ...sbSnapshot, results: enrichedResults };
       sbBytes = Buffer.byteLength(JSON.stringify(enrichedSnap), 'utf8');
     }
-    if (db) {
+    if (db && !evalMode) {
       await db.collection('apps').doc('sports').collection('scoreboard').doc('latest').set({
         updatedAt: TimestampClass ? TimestampClass.fromDate(now) : enrichedSnap.updatedAt,
         sourceUrl: FOOTBALL_DATA_SITE_URL,
@@ -3461,7 +3679,7 @@ async function runSportsFeedSync({
       });
     }
     scoreboardSummary = {
-      written: Boolean(db),
+      written: Boolean(db && !evalMode),
       resultsCount: enrichedResults.length,
       fixturesCount: enrichedSnap.fixtures.length,
       detailAttached: enrichedResults.filter((r) => Boolean(r.detail || r.stats || r.events?.length)).length,
@@ -3479,7 +3697,7 @@ async function runSportsFeedSync({
       prefetchedTables[code] = { code, table: plUclRes.sources.fotMob.data[code].total };
     }
   }
-  if (fdApiKey || Object.keys(prefetchedTables).length > 0) {
+  if (!evalMode && (fdApiKey || Object.keys(prefetchedTables).length > 0)) {
     const tblRes = await syncLeagueTablesSnapshot({
       db,
       TimestampClass,
@@ -3514,10 +3732,14 @@ async function runSportsFeedSync({
             now,
             activeLeagues: activeCfg.codes,
             fplPlayers: fplPlayersForEnrichment,
+            diagnostics: feedDiagnostics,
           });
           newsFetched += items.length;
           rssItems.push(...items);
         } catch (err) {
+          const tag = feedMeta.tag || deriveShortTag(feedMeta.sourceName, feedMeta.url);
+          bumpSourceStat(feedDiagnostics, tag, 'errors', 1);
+          bumpRejection(feedDiagnostics, classifyFetchErrorReason(err));
           feedErrors.push({ feed: feedMeta.id, error: err?.message || String(err) });
           if (logger?.warn) {
             logger.warn('RSS feed fetch warning', { feed: feedMeta.id, error: err?.message || String(err) });
@@ -3529,6 +3751,7 @@ async function runSportsFeedSync({
         fetchImpl,
         now,
         fplPlayers: fplPlayersForEnrichment,
+        diagnostics: feedDiagnostics,
         logger,
       }).then((espnNews) => {
         newsFetched += espnNews.length;
@@ -3602,15 +3825,16 @@ async function runSportsFeedSync({
     }
   }
 
-  const recentFirestoreItems = !skipRss
+  const recentFirestoreItems = !skipRss && !evalMode
     ? await fetchRecentArticlesForDedup(db, { now, windowHours: DEDUP_WINDOW_HOURS, TimestampClass })
     : [];
   const candidates = selectWireCandidates([...byId.values()], {
     existingRecentItems: recentFirestoreItems,
     dedupWindowHours: DEDUP_WINDOW_HOURS,
     dedupJaccardThreshold: DEDUP_JACCARD_THRESHOLD,
+    diagnostics: feedDiagnostics,
   });
-  const colRef = db.collection('apps').doc('sports').collection('articles');
+  const colRef = db.collection('apps').doc('sports').collection(targetCollection);
   const toProcess = [];
 
   for (const item of candidates) {
@@ -3710,6 +3934,7 @@ async function runSportsFeedSync({
             apiKey,
             modelTag,
             timeoutMs,
+            wholeArticleMode: Boolean(wholeArticleMode),
             ...(callUpstream ? { callUpstream } : {}),
           });
           lastErr = null;
@@ -3768,6 +3993,7 @@ async function runSportsFeedSync({
             ...(playerEnrichMeta ? { playerEnrichment: playerEnrichMeta } : {}),
             translationStatus: 'done',
             modelTag: tr.modelTag,
+            ...(tr.translationMode ? { translationMode: tr.translationMode } : {}),
             criticRepairs: Array.isArray(tr.criticRepairs) ? tr.criticRepairs : [],
             retryCount: Number(tr.retryCount) || 0,
           },
@@ -3841,24 +4067,35 @@ async function runSportsFeedSync({
 
   const plStandingsNow = plUclRes.sources?.footballData?.data?.standings?.PL || plUclRes.sources?.fotMob?.data?.PL || null;
   const nextTableSnap = plStandingsNow ? snapshotPlTableState(plStandingsNow) : editorialState.prevTableRanks;
-  const editorialStateSummary = await saveEditorialState(
-    db,
-    {
-      lastSkeletonIds: newSkeletonIds,
-      lastAngles: newAngles,
-      lastEnrichmentTypes: recentEnrichFactTypes,
-      recentEnrichedPlayers,
-      publishedDeltaHashes: newDeltaHashes,
-      prevTableRanks: nextTableSnap,
-    },
-    { TimestampClass, now }
-  );
+  const editorialStateSummary = evalMode
+    ? { written: false, bytes: 0, state: editorialState }
+    : await saveEditorialState(
+        db,
+        {
+          lastSkeletonIds: newSkeletonIds,
+          lastAngles: newAngles,
+          lastEnrichmentTypes: recentEnrichFactTypes,
+          recentEnrichedPlayers,
+          publishedDeltaHashes: newDeltaHashes,
+          prevTableRanks: nextTableSnap,
+        },
+        { TimestampClass, now }
+      );
+
+  if (logger?.info && !skipRss) {
+    logger.info(formatFeedDiagnosticsLog(feedDiagnostics));
+  }
 
   return {
     ok: true,
+    evalMode: Boolean(evalMode),
+    wholeArticleMode: Boolean(wholeArticleMode),
+    articlesCollection: targetCollection,
     activeLeagues: activeCfg.codes,
     editorialStateBytes: editorialStateSummary.bytes,
     feedsLoaded: activeFeeds.length,
+    feedConfigSource: feedMetaInfo.source,
+    feedDiagnostics,
     scoreboard: scoreboardSummary,
     tables: tablesSummary,
     plUclSources: plUclSourceStatus,
@@ -3954,6 +4191,9 @@ module.exports = {
   deriveShortTag,
   parseOpmlXml,
   loadConfiguredFeeds,
+  loadConfiguredFeedsWithMeta,
+  createFeedDiagnostics,
+  formatFeedDiagnosticsLog,
   cleanTruncatedExcerpt,
   stripHtmlToSnippet,
   scrubRssSnippetBylines,

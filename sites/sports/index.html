@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0a0d0f">
+<meta name="theme-color" content="#000000">
 <meta name="description" content="LEON FOOTBALL — Minimal-bandwidth football news briefs, results, and fixtures.">
 <meta property="og:site_name" content="LEON FOOTBALL">
 <meta property="og:title" content="LEON FOOTBALL">
@@ -12,12 +12,13 @@
 <meta property="og:url" content="https://leonfootball.web.app/">
 <meta name="twitter:card" content="summary">
 <title>LEON FOOTBALL</title>
-<link rel="stylesheet" href="./styles.css?v=6.0">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg?v=6.3">
+<link rel="stylesheet" href="./styles.css?v=6.3">
 </head>
 <body>
 <header class="hdr">
   <div class="hdr-top">
-    <span class="brand"><span class="brand-txt">LE<span class="live-o">O</span>N FOOTBALL</span><button id="liveTag" class="live-tag hide" type="button" title="Jump to live matches">[LIVE]</button></span>
+    <span class="brand"><img class="brand-ic" src="./favicon.svg?v=6.3" width="20" height="20" alt="" aria-hidden="true"><span class="brand-txt">LE<span class="live-o">O</span>N FOOTBALL</span><button id="liveTag" class="live-tag hide" type="button" title="Jump to live matches">[LIVE]</button></span>
     <div class="ctrls">
       <div class="seg" role="group" aria-label="Language">
         <button id="langTi" class="on" type="button">TI</button>
@@ -43,12 +44,11 @@
 <section id="adminBar" class="adm-bar hide" aria-label="Admin toolbar"></section>
 <section id="liveStrip" class="live-strip hide" aria-label="Live Premier League matches"></section>
 <section id="glossPanel" class="gloss hide" aria-label="Football glossary"></section>
-<section id="retBar" class="ret hide" aria-label="Match predictor and daily quiz"></section>
 <main id="wire" class="wire" aria-live="polite"></main>
 <footer class="ftr">
   <span id="ftrBrand" class="ftr-brand">LEON FOOTBALL</span>
   <span>MATCH DATA: <a href="https://www.football-data.org/" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a> · NEWS VIA RSS LINKS</span>
 </footer>
-<script src="./app.js?v=6.0" defer></script>
+<script src="./app.js?v=6.3" defer></script>
 </body>
 </html>

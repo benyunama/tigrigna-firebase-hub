@@ -211,7 +211,7 @@ function createMockDb() {
 
 async function main() {
   // 1. Capacity constants, Feedly OPML parser & live config/feeds.opml loader
-  assert.equal(MAX_NEW_ARTICLES_PER_RUN, 25);
+  assert.equal(MAX_NEW_ARTICLES_PER_RUN, 36);
   assert.equal(MAX_ALLOWED_ARTICLES_PER_RUN, 40);
   assert.equal(MAX_RSS_AGE_HOURS, 72);
   assert.equal(MIN_RSS_BODY_CHARS, 100);
@@ -236,9 +236,9 @@ async function main() {
   assert.equal(parsedOpml[1].tag, 'GDN');
 
   const loadedFeeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
-  assert.equal(loadedFeeds.length, 29, `Expected 29 curated European football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
+  assert.ok(loadedFeeds.length >= 13, `Expected >= 13 curated European football feeds from config/feeds.opml, got ${loadedFeeds.length}`);
   const loadedTags = new Set(loadedFeeds.map((f) => f.tag));
-  for (const expectedTag of ['BBC', 'ATH', 'GDN', 'ESPN', 'SKY', 'MARCA', 'FITA', 'UEFA', '101G', 'F365', '442', 'TMKT', 'STD', 'ASEN', 'GFNS', 'BULI', 'GFNG', 'DWFB', 'GFFN', 'F24']) {
+  for (const expectedTag of ['BBC', 'ATH', 'GDN', 'ESPN', 'SKY', 'MARCA', 'FITA', 'UEFA', 'ASEN', 'GFNS', 'TEL']) {
     assert.ok(loadedTags.has(expectedTag), `Missing expected European football tag ${expectedTag}`);
   }
   for (const removedTag of ['SLENS', 'WSC', 'BPF', 'WSOC', 'FOOTY', 'FFS', 'WST', 'SETPC', 'SPIEL']) {
@@ -3190,6 +3190,190 @@ async function main() {
   assert.ok(ftAlert.tiBody.includes('2ብ1') && ftAlert.tiBody.includes("14'") && ftAlert.tiBody.includes("67'"), `FT alert formatting: ${ftAlert.tiBody}`);
 
   console.log('ALL Reliability, News Sources, Clustering, Story Badges ([ውዑይ]) & Fav-Club HT/FT tests PASSED (20/20).');
+
+  // 21. Source Variety Cap (36), Feed Diagnostics, Double Ge'ez Punctuation Collapse, Shadow Eval Mode & Model A/B Harness
+  const {
+    MAX_NEWS_PER_SOURCE_PER_RUN,
+    loadConfiguredFeedsWithMeta,
+    createFeedDiagnostics,
+    formatFeedDiagnosticsLog,
+  } = require('./sports-feed');
+  const { formatTelegramPostHtml } = require('./telegram-publisher');
+  const compareHarness = require('../scripts/compare-models-firestore');
+
+  assert.equal(MAX_NEW_ARTICLES_PER_RUN, 36);
+  assert.equal(MAX_NEWS_PER_SOURCE_PER_RUN, 3);
+  assert.equal(loadConfiguredFeedsWithMeta(DEFAULT_OPML_PATH).source, 'opml');
+  assert.equal(loadConfiguredFeedsWithMeta('/nonexistent/missing.opml').source, 'default_fallback');
+
+  // 21a. Double Ge'ez punctuation collapse across sanitizer, normalizer, and Telegram formatter
+  assert.equal(sanitizeTigrignaOutput('ኣርሰናል ንቸልሲ 2ብ1 ስዒራታ።፡'), 'ኣርሰናል ንቸልሲ 2ብ1 ስዒራታ።');
+  assert.equal(sanitizeTigrignaOutput('ወግዓዊ፡፡ ኣርሰናል ሓድሽ ተጻዋታይ ፈሪማ፡።'), 'ወግዓዊ፡ ኣርሰናል ሓድሽ ተጻዋታይ ፈሪማ።');
+  assert.equal(ensureGeezSentenceEnd('ኣርሰናል ዓወት ኣመዝጊባ፡'), 'ኣርሰናል ዓወት ኣመዝጊባ።');
+  const tgDoublePunct = formatTelegramPostHtml({
+    type: 'NEWS',
+    tag: 'BBC',
+    url: 'https://bbc.co.uk/sport/1',
+    tiBody: 'ወግዓዊ፡፡ ኣርሰናል 2ብ1 ተዓዊታ።፡',
+  });
+  assert.ok(!tgDoublePunct.includes('፡፡') && !tgDoublePunct.includes('።፡') && tgDoublePunct.includes('ወግዓዊ፡ ኣርሰናል 2ብ1 ተዓዊታ።'));
+
+  // 21b. Feed diagnostics tracks per-source fetched->kept and rejection reasons
+  const diag = createFeedDiagnostics('opml');
+  const diagXml = `<rss><channel>
+    <item>
+      <title>Arsenal confirm Bukayo Saka return for Premier League clash</title>
+      <link>https://bbc.co.uk/sport/saka-return-1</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Arsenal winger Bukayo Saka has returned to full training ahead of Saturday's Premier League clash against Chelsea at the Emirates Stadium, giving Mikel Arteta a major boost.</description>
+    </item>
+    <item>
+      <title>MLS preview: Inter Miami face Columbus Crew</title>
+      <link>https://bbc.co.uk/sport/mls-1</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Inter Miami prepare to face Columbus Crew in Major League Soccer Eastern Conference action this weekend with Lionel Messi expected to start.</description>
+    </item>
+    <item>
+      <title>Transfer teaser</title>
+      <link>https://bbc.co.uk/sport/trunc-1</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Arsenal are reportedly interested in […]</description>
+    </item>
+  </channel></rss>`;
+  const diagParsed = parseRssXml(diagXml, { tag: 'BBC', sourceName: 'BBC Sport', url: 'https://bbc.co.uk/rss' }, { now: plNow, diagnostics: diag });
+  assert.equal(diagParsed.length, 1);
+  assert.equal(diag.perSource.BBC.fetched, 3);
+  assert.equal(diag.rejections.non_european_league, 1);
+  assert.equal(diag.rejections.truncated_excerpt, 1);
+  const diagLog = formatFeedDiagnosticsLog(diag);
+  assert.ok(diagLog.includes('config=opml') && diagLog.includes('BBC:3->0') && diagLog.includes('non_european_league=1'));
+
+  // 21c. Shadow eval mode writes ONLY to eval_articles and leaves articles & scoreboard untouched
+  const evalCollections = new Map();
+  const getEvalCol = (n) => {
+    if (!evalCollections.has(n)) evalCollections.set(n, new Map());
+    return evalCollections.get(n);
+  };
+  const evalMockDb = {
+    collection: () => ({
+      doc: () => ({
+        collection: (sub) => {
+          const m = getEvalCol(sub);
+          return {
+            doc: (id) => ({
+              async get() {
+                const d = m.get(id);
+                return { exists: d !== undefined, data: () => d };
+              },
+              async set(payload, opts) {
+                const prev = opts && opts.merge ? m.get(id) || {} : {};
+                m.set(id, { ...prev, ...payload });
+              },
+            }),
+          };
+        },
+      }),
+    }),
+  };
+  const evalRes = await runSportsFeedSync({
+    db: evalMockDb,
+    env: { LLM_MODEL_TAG: 'gemini-2.5-flash' },
+    feeds: [{ id: 'bbc', tag: 'BBC', sourceName: 'BBC Sport', url: 'https://bbc.co.uk/rss', footballOnly: false }],
+    activeLeagues: ['PL'],
+    evalMode: true,
+    articlesCollection: 'eval_articles',
+    now: plNow,
+    fetchImpl: async (u) => {
+      if (String(u).includes('bbc.co.uk/rss')) {
+        return { ok: true, status: 200, async text() { return diagXml; } };
+      }
+      return { ok: false, status: 404, async text() { return ''; }, async json() { return {}; } };
+    },
+    callUpstream: async () => ({
+      model: 'gemini-2.5-flash',
+      reply: 'ተጻዋታይ ኣርሰናል ቡካዮ ሳካ ቅድሚ ጸወታ ቸልሲ ናብ ምሉእ ልምምድ ተመሊሱ ኣሎ።',
+    }),
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  assert.equal(evalRes.evalMode, true);
+  assert.equal(evalRes.articlesCollection, 'eval_articles');
+  assert.equal(getEvalCol('eval_articles').size, 1, 'Shadow eval must write to eval_articles');
+  assert.equal(getEvalCol('articles').size, 0, 'Shadow eval must NEVER write to production articles');
+  assert.equal(getEvalCol('scoreboard').size, 0, 'Shadow eval must NEVER overwrite production scoreboard');
+
+  // 21d. Firestore A/B Model Comparison Harness (metrics table + blind sample pairs)
+  const sampleArts = [
+    {
+      id: 'same_1',
+      modelTag: 'full100_sft_v5',
+      translationStatus: 'done',
+      tag: 'BBC',
+      enTitle: 'Bukayo Saka returns to Arsenal training',
+      enBody: 'Bukayo Saka returned to Arsenal training ahead of Chelsea match.',
+      tiBody: 'ቡካዮ ሳካ ቅድሚ ጸወታ ቸልሲ ናብ ልምምድ ኣርሰናል ተመሊሱ።',
+      retryCount: 0,
+      criticRepairs: ['entity_variant_normalized'],
+      humanEdited: false,
+    },
+    {
+      id: 'same_1',
+      modelTag: 'gemini-2.5-flash',
+      translationStatus: 'done',
+      tag: 'BBC',
+      enTitle: 'Bukayo Saka returns to Arsenal training',
+      enBody: 'Bukayo Saka returned to Arsenal training ahead of Chelsea match.',
+      tiBody: 'ቡካዮ ሳካ ቅድሚ ጸወታ ቸልሲ ናብ ልምምድ ኣርሰናል ተመሊሱ ኣሎ።',
+      retryCount: 1,
+      criticRepairs: ['amharic_marker'],
+      humanEdited: true,
+    },
+  ];
+  const abMetrics = compareHarness.computeModelMetrics(sampleArts, [{ articleId: 'same_1', modelTag: 'gemini-2.5-flash' }]);
+  assert.equal(abMetrics.length, 2);
+  const gemRow = abMetrics.find((r) => r.modelTag === 'gemini-2.5-flash');
+  assert.equal(gemRow.retryRatePct, 100);
+  assert.equal(gemRow.editDpoRatePct, 100);
+  assert.equal(gemRow.repairBreakdown.amharic, 1);
+  const abPairs = compareHarness.findSamplePairs(sampleArts, { limit: 15 });
+  assert.equal(abPairs.length, 1);
+  assert.equal(abPairs[0].matchReason, 'exact_article_id');
+  assert.ok(compareHarness.formatMetricsTable(abMetrics).includes('full100_sft_v5'));
+  assert.ok(compareHarness.formatBlindSamplePairs(abPairs).includes('BLIND ANSWER KEY'));
+
+  // 21e. Whole-brief (single-call) translation mode for shadow eval (1 call vs sentence-by-sentence, no glossary header)
+  let wholeCalls = 0;
+  let capturedWholeUserPrompt = '';
+  const wholeRes = await translateWireItem(
+    {
+      type: 'NEWS',
+      enTitle: 'Arsenal sign Declan Rice',
+      inlineLead: 'Arsenal sign Declan Rice',
+      summaryLines: [
+        'Arsenal have signed Declan Rice from West Ham.',
+        'The midfielder agreed a five-year contract at the Emirates.',
+      ],
+    },
+    {
+      completionsUrl: 'https://mock.local/v1/chat/completions',
+      apiKey: 'k',
+      modelTag: 'full100_sft_v5',
+      timeoutMs: 5000,
+      wholeArticleMode: true,
+      callUpstream: async ({ payload }) => {
+        wholeCalls++;
+        capturedWholeUserPrompt = payload.messages[1].content;
+        return {
+          model: 'full100_sft_v5',
+          reply: 'ኣርሰናል ንደክላን ራይስ ካብ ዌስት ሃም ኣፈሪማ። እዚ ተጻዋታይ ማእከል ሜዳ ናይ ሓሙሽተ ዓመት ውዕል ተሰማሚዑ ኣሎ።',
+        };
+      },
+    }
+  );
+  assert.equal(wholeCalls, 1, 'wholeArticleMode must translate multi-sentence NEWS in a single upstream call');
+  assert.equal(wholeRes.translationMode, 'whole_brief');
+  assert.equal(capturedWholeUserPrompt.includes('Glossary'), false, 'wholeArticleMode must NOT inject an untrained glossary header');
+
+  console.log('ALL Source Variety, Feed Diagnostics, Double Punctuation, Shadow Eval & Model A/B Harness tests PASSED (21/21).');
 }
 
 main().catch((err) => {

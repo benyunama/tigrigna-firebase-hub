@@ -133,6 +133,7 @@
     adminMsg: '',
     adminMsgKind: '',
     adminBusy: false,
+    adminUneditedFirst: false,
     dpoCount: null,
     editId: '',
     editTag: '',
@@ -664,7 +665,9 @@
       sourceType: srcType || (type === 'MATCH' ? 'leon-data' : 'rss'),
       tag,
       src,
-      publishedAt: String(fv(f, 'publishedAt') || doc.updateTime || ''),
+      publishedAt: String(fv(f, 'publishedAt') || fv(f, 'createdAt') || fv(f, 'updatedAt') || doc.updateTime || ''),
+      createdAt: String(fv(f, 'createdAt') || doc.createTime || ''),
+      updatedAt: String(fv(f, 'updatedAt') || doc.updateTime || ''),
       tiTitle,
       enTitle,
       tiBody,
@@ -1096,7 +1099,11 @@
   }
 
   function formatBodyHtml(text, allowLead, useEn) {
-    const s = String(text || '');
+    const s = String(text || '')
+      .replace(/[።፡]*።[።፡]*/g, '።')
+      .replace(/፡{2,}/g, '፡')
+      .replace(/\s+([።፣፤፡])/g, '$1')
+      .trim();
     if (!allowLead) return esc(s);
     const sep = useEn ? ': ' : '፡ ';
     const idx = s.indexOf(sep);
@@ -1232,9 +1239,16 @@
     }
 
     const cntTxt = typeof S.dpoCount === 'number' ? ' (' + S.dpoCount + ')' : '';
+    const totalCards = S.items.length;
+    const editedCards = S.items.filter((x) => x.humanEdited).length;
+    const uneditedCards = Math.max(0, totalCards - editedCards);
     bar.innerHTML =
       '<div class="adm-grp">' +
       '<span class="adm-dot">● ADMIN</span>' +
+      '<span class="adm-msg">EDITED ' + editedCards + '/' + totalCards + ' · UNEDITED ' + uneditedCards + '</span>' +
+      '<button id="admUneditedBtn" class="adm-btn' + (S.adminUneditedFirst ? ' pri' : '') + '" type="button">' +
+      (S.adminUneditedFirst ? '[UNEDITED FIRST ✓]' : '[UNEDITED FIRST]') +
+      '</button>' +
       '<button id="admExportBtn" class="adm-btn pri" type="button"' + (S.adminBusy ? ' disabled' : '') + '>' +
       '[EXPORT DPO JSONL' + cntTxt + ']' +
       '</button>' +
@@ -1556,6 +1570,12 @@
     );
   }
 
+  function itemSortMs(it) {
+    const raw = it && (it.publishedAt || it.createdAt || it.updatedAt);
+    const ms = raw ? new Date(raw).getTime() : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
   function renderArticles() {
     $('lgBar').classList.add('hide');
     let list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
@@ -1563,11 +1583,15 @@
     if (S.lang === 'ti') {
       list = list.filter((x) => hasGeez(x.tiBody));
     }
-    if (S.filter === 'ALL') {
-      list = orderAllFeedItems(list);
-    } else {
-      list = [...list].sort((a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime());
-    }
+    const adminOn = isAdminActive();
+    list = [...list].sort((a, b) => {
+      if (adminOn && S.adminUneditedFirst) {
+        const ae = a.humanEdited ? 1 : 0;
+        const be = b.humanEdited ? 1 : 0;
+        if (ae !== be) return ae - be;
+      }
+      return itemSortMs(b) - itemSortMs(a);
+    });
     $('meta').textContent = list.length + ' ITEMS';
 
     if (!list.length) {
@@ -1578,7 +1602,7 @@
       return;
     }
 
-    const adminOn = isAdminActive();
+    if (adminOn) renderAdminBar();
     $('wire').innerHTML = list
       .map((it) => {
         const lang = S.itemLang[it.id] || S.lang;
@@ -2634,8 +2658,6 @@
   function render() {
     syncLiveBadge();
     renderGlossary();
-    scorePendingPredictions();
-    renderRetentionBar();
     if (S.filter === 'TABLES') {
       renderTables();
     } else if (S.filter === 'PL_STATS') {
@@ -3047,6 +3069,12 @@
         S.adminPrompt = false;
         S.adminMsg = '';
         renderAdminBar();
+        return;
+      }
+      if (e.target.closest('#admUneditedBtn')) {
+        S.adminUneditedFirst = !S.adminUneditedFirst;
+        renderAdminBar();
+        renderArticles();
         return;
       }
       if (e.target.closest('#admExportBtn')) {

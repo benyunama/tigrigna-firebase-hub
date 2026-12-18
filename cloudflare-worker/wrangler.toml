@@ -8,8 +8,8 @@ LLM_TIMEOUT_MS = "95000"
 GITHUB_REPO = "benyunama/tigrigna-firebase-hub"
 
 [triggers]
-# Reliable Cloudflare Cron Triggers (optional GitHub workflow_dispatch when GITHUB_DISPATCH_TOKEN secret is set)
-crons = ["7,37 * * * *", "17 */2 * * *"]
+# $0 3-Minute Breaking-News & Favorite-Club Match-Whistle Radar (triggers GitHub Actions on unseen signals)
+crons = ["*/3 * * * *"]
 
 # Set secrets via Wrangler CLI before deploying (never commit real secrets):
 #   npx wrangler secret put LLM_ENDPOINT_URL

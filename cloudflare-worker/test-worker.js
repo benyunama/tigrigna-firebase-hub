@@ -632,6 +632,7 @@ async function main() {
   assert.equal(edit1Json.dpo.errorTag, 'GRAMMAR');
   assert.equal(fsArticles.get('art1').humanEdited.booleanValue, true);
   assert.equal(fsArticles.get('art1').tiSummary.stringValue, 'ኣርሰናል ኣብ ሜዳኣ ንቸልሲ 2ብ1 ስዒራታ።');
+  assert.equal(fsArticles.get('art1').originalTiBody.stringValue, 'ኣርሰናል ንቸልሲ 2-1 ብምስዓር ዓወት ኣመዝጊባ።');
   assert.equal(oauthCalls, 1);
 
   // 12b. Repeat edit preserves original rejectedTiBody & createdAt AND reuses cached OAuth token
@@ -656,6 +657,7 @@ async function main() {
   assert.equal(edit2Json.dpo.chosenTiBody, 'ኣርሰናል ኣብ ስታድዮም ኤምሬትስ ንቸልሲ 2ብ1 ስዒራታ።');
   assert.equal(edit2Json.dpo.createdAt, origCreatedAt);
   assert.equal(edit2Json.dpo.errorTag, 'TONE');
+  assert.equal(fsArticles.get('art1').originalTiBody.stringValue, 'ኣርሰናል ንቸልሲ 2-1 ብምስዓር ዓወት ኣመዝጊባ።');
   assert.equal(oauthCalls, 1, 'OAuth2 access token must be cached in-memory');
 
   // 12c. Hide article sets hidden: true and translationStatus: 'hidden_by_admin'
@@ -710,7 +712,7 @@ async function main() {
   assert.equal(expRes.headers.get('X-Dpo-Count'), '2');
   const expLines = (await expRes.text()).trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(expLines.length, 2);
-  assert.ok(expLines.some((r) => r.articleId === 'art1' && r.chosenTiBody.includes('ኤምሬትስ')));
+  assert.ok(expLines.some((r) => r.articleId === 'art1' && r.chosen.includes('ኤምሬትስ') && r.rejected.includes('2-1') && r.prompt.includes('Arsenal')));
   assert.ok(expLines.some((r) => r.articleId === 'art2' && r.errorTag === 'ENTITY'));
 
   console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (12/12).');

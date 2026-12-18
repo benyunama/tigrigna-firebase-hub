@@ -253,7 +253,7 @@ function normalizeErrorTag(raw) {
   return ALLOWED_ERROR_TAGS.has(cleaned) ? cleaned : 'OTHER';
 }
 
-async function fsGetDoc(projectId, accessToken, docPath, fetchImpl) {
+export async function fsGetDoc(projectId, accessToken, docPath, fetchImpl) {
   const resp = await fetchImpl(firestoreDocUrl(projectId, docPath), {
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -267,7 +267,7 @@ async function fsGetDoc(projectId, accessToken, docPath, fetchImpl) {
   return decodeFsFields(doc.fields || {});
 }
 
-async function fsPatchDoc(projectId, accessToken, docPath, dataObj, updateMaskPaths, fetchImpl, opts = {}) {
+export async function fsPatchDoc(projectId, accessToken, docPath, dataObj, updateMaskPaths, fetchImpl, opts = {}) {
   const params = new URLSearchParams();
   if (Array.isArray(updateMaskPaths)) {
     for (const fieldPath of updateMaskPaths) {
@@ -385,6 +385,15 @@ export async function handleAdminRequest(request, pathname, env = {}, fetchImpl 
         return json({ ok: false, error: `Article '${articleId}' not found.` }, 404);
       }
 
+      const origArticleTiBody = String(
+        existingArticle.originalTiBody ??
+          existingArticle.tiBody ??
+          existingArticle.tiSummary ??
+          existingArticle.tiBrief ??
+          existingArticle.tiTitle ??
+          ''
+      ).trim();
+
       const nowIso = new Date().toISOString();
       const articlePatch = {
         tiBody,
@@ -394,6 +403,10 @@ export async function handleAdminRequest(request, pathname, env = {}, fetchImpl 
         editedAt: nowIso,
       };
       const articleMask = ['tiBody', 'tiSummary', 'tiBrief', 'humanEdited', 'editedAt'];
+      if (!existingArticle.originalTiBody && origArticleTiBody) {
+        articlePatch.originalTiBody = origArticleTiBody;
+        articleMask.push('originalTiBody');
+      }
       if (tiTitle) {
         articlePatch.tiTitle = tiTitle;
         articleMask.push('tiTitle');
@@ -522,8 +535,14 @@ export async function handleAdminRequest(request, pathname, env = {}, fetchImpl 
       }
 
       const ndjson = rows
-        .map((r) =>
-          JSON.stringify({
+        .map((r) => {
+          const enRef = r.enSnippet || r.enTitle || '';
+          return JSON.stringify({
+            prompt: enRef
+              ? `Translate this football news brief accurately into natural Eritrean Tigrigna:\n\n${enRef}`
+              : '',
+            chosen: r.chosenTiBody || '',
+            rejected: r.rejectedTiBody || '',
             articleId: r.articleId || r.id || '',
             enTitle: r.enTitle || '',
             enSnippet: r.enSnippet || '',
@@ -538,8 +557,8 @@ export async function handleAdminRequest(request, pathname, env = {}, fetchImpl 
             sourceType: r.sourceType || '',
             createdAt: r.createdAt || '',
             updatedAt: r.updatedAt || '',
-          })
-        )
+          });
+        })
         .join('\n');
 
       return new Response(ndjson ? `${ndjson}\n` : '', {

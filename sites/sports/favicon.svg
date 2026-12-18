@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="LEON Football Whistle Icon">
+  <rect width="512" height="512" rx="112" fill="#000000"/>
+  <!-- Minimalist lanyard ring -->
+  <circle cx="96" cy="272" r="24" fill="none" stroke="#94A3B8" stroke-width="14"/>
+  <!-- Minimalist referee whistle body -->
+  <path d="M236 184
+           C165.3 184 108 241.3 108 312
+           C108 382.7 165.3 440 236 440
+           C296.4 440 347.1 398.1 360.5 341.8
+           L422 292
+           C431.5 284.3 436 272.2 433.6 260.2
+           L425.2 218.5
+           C422.5 205.2 410.8 195.6 397.2 195.6
+           L314 195.6
+           L302 222
+           L264 222
+           L254 185.6
+           C248.1 184.5 242.1 184 236 184 Z"
+        fill="#F8FAFC"/>
+  <!-- Inner dark cutout + broadcast-red pea dot -->
+  <circle cx="228" cy="314" r="54" fill="#000000"/>
+  <circle cx="228" cy="314" r="24" fill="#FF1E1E"/>
+  <!-- Minimal terminal-green whistle sound ticks -->
+  <line x1="274" y1="142" x2="262" y2="96" stroke="#34D399" stroke-width="16" stroke-linecap="round"/>
+  <line x1="316" y1="146" x2="342" y2="108" stroke="#34D399" stroke-width="16" stroke-linecap="round"/>
+</svg>
