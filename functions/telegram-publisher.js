@@ -23,6 +23,7 @@ const {
   checkGenericOverviewBoilerplate,
   checkRankRevenueHallucination,
 } = require('./entities-normalizer');
+const { runPrePublishGuard, resolveMatchWhistleCue, DEFAULT_MERGE_WINDOW_MS } = require('./pre-publish-guard');
 
 const DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN = 50;
 const MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN = 100;
@@ -365,7 +366,15 @@ function formatTelegramPostHtml(article, { brandHandle = '' } = {}) {
  * Evaluates an article against Telegram publishing + Critic safety gates.
  * Returns `{ pass: true }` or `{ pass: false, reason, detail? }`.
  */
-function evaluateTelegramCandidate(article, { now = new Date(), maxArticleAgeHours = DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS } = {}) {
+function evaluateTelegramCandidate(
+  article,
+  {
+    now = new Date(),
+    maxArticleAgeHours = DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS,
+    existingAlerts = [],
+    mergeWindowMs = DEFAULT_MERGE_WINDOW_MS,
+  } = {}
+) {
   if (!article || !article.id) {
     return { pass: false, reason: 'missing_id' };
   }
@@ -434,7 +443,21 @@ function evaluateTelegramCandidate(article, { now = new Date(), maxArticleAgeHou
     return { pass: false, reason: 'below_editorial_priority', detail: String(article.editorialPriority) };
   }
 
-  return { pass: true };
+  // Watcher Guru-style Pre-Publish Guard: speculation strip/flag, 15-30m event dedup, fact-lock
+  const guard = runPrePublishGuard(article, { existingAlerts, mergeWindowMs, stripSpeculation: true });
+  if (!guard.ok) {
+    return {
+      pass: false,
+      reason: 'critic_pre_publish_guard',
+      detail: guard.reasons.join(','),
+    };
+  }
+
+  return {
+    pass: true,
+    cleanedTi: guard.action === 'strip' ? guard.cleanedTi : '',
+    eventKey: guard.eventKey || '',
+  };
 }
 
 /**
@@ -485,8 +508,11 @@ function selectTelegramCandidates(
   const skippedDetails = [];
   const passedAll = [];
 
-  for (const art of Array.isArray(articles) ? articles : []) {
-    const verdict = evaluateTelegramCandidate(art, { now, maxArticleAgeHours });
+  const allList = Array.isArray(articles) ? articles : [];
+  const acceptedAlerts = allList.filter((a) => a && (a.telegramPostedAt || a.telegramMessageId));
+
+  for (const art of allList) {
+    const verdict = evaluateTelegramCandidate(art, { now, maxArticleAgeHours, existingAlerts: acceptedAlerts });
     if (!verdict.pass) {
       skippedByReason[verdict.reason] = (skippedByReason[verdict.reason] || 0) + 1;
       if (verdict.reason.startsWith('critic_')) {
@@ -494,7 +520,13 @@ function selectTelegramCandidates(
       }
       continue;
     }
-    passedAll.push(art);
+    const finalArt = verdict.cleanedTi
+      ? { ...art, tiBody: verdict.cleanedTi, eventKey: verdict.eventKey }
+      : verdict.eventKey
+        ? { ...art, eventKey: verdict.eventKey }
+        : art;
+    acceptedAlerts.push(finalArt);
+    passedAll.push(finalArt);
   }
 
   const byPubDesc = (a, b) => (toEpochMs(b.publishedAt) || 0) - (toEpochMs(a.publishedAt) || 0);
@@ -715,6 +747,8 @@ async function publishArticlesToTelegram({
   newlyProcessedArticles = [],
   now = new Date(),
   dryRun = false,
+  evalMode = false,
+  shadowMode = false,
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
   logger = console,
@@ -741,9 +775,9 @@ async function publishArticlesToTelegram({
     newestPublishedAtMs: null,
   };
 
-  if (dryRun) {
-    baseSummary.skippedReason = 'dry_run';
-    if (logger?.info) logger.info('[LEON Telegram] Skipped publishing (dry-run mode).');
+  if (dryRun || evalMode || shadowMode) {
+    baseSummary.skippedReason = evalMode || shadowMode ? 'eval_shadow_mode' : 'dry_run';
+    if (logger?.info) logger.info(`[LEON Telegram] Skipped publishing (${baseSummary.skippedReason}).`);
     return baseSummary;
   }
 

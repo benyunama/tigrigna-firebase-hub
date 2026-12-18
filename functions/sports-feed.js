@@ -773,7 +773,7 @@ function isEditorialClickbaitOrFluff(rawTitle, rawSnippet) {
 }
 
 const DEPENDENT_SUBJECT_START_RE =
-  /^(?:(?:The\s+)?(?:Striker|Forward|Winger|Midfielder|Defender|Goalkeeper|Keeper|Manager|Boss|Coach|Captain|Player|Star|Teenager|Club|Side|Team|Hosts|Visitors|Champions|Leaders)\b|(?:He|She|They|His|Her|Their|It|Its|This|That)\b)/i;
+  /^(?:(?:The\s+)?(?:Striker|Forward|Winger|Midfielder|Defender|Goalkeeper|Keeper|Manager|Boss|Coach|Captain|Player|Star|Teenager|Club|Side|Team|Hosts|Visitors|Champions|Leaders)\b|(?:He|She|They|His|Her|Their|It|Its|This|That)\b|(?:After\s+the\s+(?:match|game|win|defeat|loss|draw)|Following\s+the\s+(?:match|game|win|defeat)|Speaking\s+(?:after|following)|In\s+(?:his|her|their|an)\s+(?:post-match|interview|remarks|comments)|Post-match|Having\s+said)\b|["'“‘])/i;
 
 const TITLE_NON_ENTITY_CAPS = new Set([
   'the', 'a', 'an', 'and', 'but', 'for', 'with', 'from', 'into', 'onto', 'over', 'under', 'after', 'before',

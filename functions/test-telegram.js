@@ -155,10 +155,10 @@ async function runTests() {
       tiBody: 'ንኹለን ጋንታታት ሻምፕዮንስ ሊግ ዝገልጽ ትሕዝቶ ብዛዕባ ኣብ ወቕቲ 2026/27 ዝሳተፋ 36 ጋንታታት ዝርዝራዊ ሓበሬታ።',
       publishedAt: recentIso(17),
     },
-    { id: 'news_1', type: 'NEWS', tag: 'BBC', src: 'BBC Sport', url: 'https://bbc.co.uk/sport/1', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(30) },
-    { id: 'news_2', type: 'NEWS', tag: 'ESPN', src: 'ESPN', url: 'https://espn.com/2', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(20) },
-    { id: 'news_3', type: 'NEWS', tag: 'GDN', src: 'Guardian', url: 'https://theguardian.com/3', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(10) },
-    { id: 'match_1', type: 'MATCH', tag: 'MATCH·PL', src: 'Premier League', url: '', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(15) },
+    { id: 'news_1', type: 'NEWS', tag: 'BBC', src: 'BBC Sport', url: 'https://bbc.co.uk/sport/1', translationStatus: 'done', tiBody: 'ሊቨርፑል ኣብ ጸወታ ፕሪምየር ሊግ ንቶተንሃም 3ብ1 ስዒራ ዓቢ ዓወት ኣመዝጊባ።', publishedAt: recentIso(30) },
+    { id: 'news_2', type: 'NEWS', tag: 'ESPN', src: 'ESPN', url: 'https://espn.com/2', translationStatus: 'done', tiBody: 'ማንቸስተር ሲቲ ኣብ ጸወታ ፕሪምየር ሊግ ንኤቨርተን 2ብ0 ስዒራ ዓቢ ዓወት ኣመዝጊባ።', publishedAt: recentIso(20) },
+    { id: 'news_3', type: 'NEWS', tag: 'GDN', src: 'Guardian', url: 'https://theguardian.com/3', translationStatus: 'done', tiBody: 'ባርሴሎና ኣብ ጸወታ ላ ሊጋ ንሪያል ማድሪድ 1ብ0 ስዒራ ዓቢ ዓወት ኣመዝጊባ።', publishedAt: recentIso(10) },
+    { id: 'match_1', type: 'MATCH', tag: 'MATCH·PL', src: 'Premier League', url: '', translationStatus: 'done', tiBody: 'ጁቬንቱስ ኣብ ጸወታ ሰሪ ኣ ንናፖሊ 2ብ1 ስዒራ ዓቢ ዓወት ኣመዝጊባ።', publishedAt: recentIso(15) },
   ];
 
   const sel = selectTelegramCandidates(candidates, { now, maxPostsPerRun: 3, maxArticleAgeHours: 48 });
@@ -235,7 +235,7 @@ async function runTests() {
   // 5. End-to-end publish existing unsent Firestore articles + idempotency on second run
   const db = createMockFirestore({
     art_a: { type: 'NEWS', tag: 'BBC', src: 'BBC', url: 'https://bbc.co.uk/a', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(25) },
-    art_b: { type: 'MATCH', tag: 'TABLE·PL', src: 'Premier League', url: '', translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(5) },
+    art_b: { type: 'MATCH', tag: 'TABLE·PL', src: 'Premier League', url: '', translationStatus: 'done', tiBody: 'ሊቨርፑል ኣብ ጸወታ ፕሪምየር ሊግ ንቶተንሃም 3ብ1 ስዒራ ዓቢ ዓወት ኣመዝጊባ።', publishedAt: recentIso(5) },
   });
   const sentPayloads = [];
   let nextMsgId = 100;
@@ -443,7 +443,106 @@ async function runTests() {
   assert.deepEqual(retrySleeps, [1500, 4000], 'Expected exact 1500ms -> 4000ms exponential backoff delays');
 
   console.log('PASS [8/8] Telegram 3-attempt exponential backoff (1500ms -> 4000ms) on network/5xx blips');
-  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (8/8 + future fixture check).');
+
+  // 9. Watcher Guru-style Pre-Publish Guard: speculation strip/flag, 25m event dedup, fact-lock
+  const {
+    checkAndStripUnverifiedSpeculation,
+    computeDeterministicEventKey,
+    checkFactLock,
+    runPrePublishGuard,
+  } = require('./pre-publish-guard');
+
+  // 9a. Strip trailing TI speculation clause while keeping factual core; flag unverified EN rumor
+  const stripRes = checkAndStripUnverifiedSpeculation(
+    'Arsenal beat Chelsea 2-1 in the Premier League.',
+    'ኣርሰናል ንቸልሲ 2ብ1 ስዒራ። ብወረ ድማ ሓድሽ ኣሰልጣኒ ክትቆጽር ትኽእል እያ።'
+  );
+  assert.equal(stripRes.stripped, true);
+  assert.equal(stripRes.block, false);
+  assert.ok(stripRes.cleanedTi.includes('ኣርሰናል ንቸልሲ 2ብ1 ስዒራ'));
+  assert.ok(!stripRes.cleanedTi.includes('ብወረ'));
+
+  const rumorRes = checkAndStripUnverifiedSpeculation(
+    'Arsenal reportedly linked with a move for a new striker according to reports.',
+    'ኣርሰናል ሓድሽ ኣጥቃዓይ ክትገዝእ ከምዝበሃል ተገሊጹ።'
+  );
+  assert.equal(rumorRes.block, true);
+  assert.equal(rumorRes.reason, 'unverified_speculation');
+
+  // 9b. Deterministic event/entity ID + 25-min merge window deduplication for match & transfer alerts
+  const matchA = {
+    id: 'rss_bbc_match',
+    type: 'NEWS',
+    translationStatus: 'done',
+    enTitle: 'Arsenal beat Chelsea 2-1 in London derby',
+    tiBody: 'ኣርሰናል ኣብ ጸወታ ፕሪምየር ሊግ ንቸልሲ 2ብ1 ስዒራ ዓቢ ዓወት ኣመዝጊባ።',
+    publishedAt: recentIso(10),
+  };
+  const matchB = {
+    id: 'rss_sky_match_dup',
+    type: 'NEWS',
+    translationStatus: 'done',
+    enTitle: 'Chelsea beaten 2-1 by Arsenal at Emirates',
+    tiBody: 'ኣርሰናል ኣብ ጸወታ ፕሪምየር ሊግ ንቸልሲ 2ብ1 ስዒራ ዓቢ ዓወት ኣመዝጊባ።',
+    publishedAt: recentIso(22), // 12 min apart -> inside 25-min merge window
+  };
+  assert.equal(computeDeterministicEventKey(matchA), computeDeterministicEventKey(matchB));
+
+  const dedupSel = selectTelegramCandidates([matchA, matchB], { now, maxPostsPerRun: 5 });
+  assert.equal(dedupSel.selected.length, 1, 'Duplicate match alert inside 25-min window must be merged');
+  assert.equal(dedupSel.skippedByReason.critic_pre_publish_guard, 1);
+
+  // 9c. Fact-lock: catch score drift, minute drift, and Aston Villa vs. Valencia club substitution
+  const driftClub = checkFactLock(
+    'Aston Villa beat Chelsea 2-1 with an 88th minute goal.',
+    'ቫለንስያ ንቸልሲ 2ብ1 ኣብ መበል 88 ደቒቕ ብዝተመዝገበ ሸቶ ስዒራ።'
+  );
+  assert.equal(driftClub.pass, false);
+  assert.ok(driftClub.errors.some((e) => e.includes('club_substitution_ungrounded:ቫለንስያ')));
+  assert.ok(driftClub.errors.some((e) => e.includes('club_missing:aston villa')));
+
+  const driftScoreMin = checkFactLock(
+    'Arsenal beat Chelsea 2-1 after a 74th minute penalty.',
+    'ኣርሰናል ንቸልሲ 3ብ0 ኣብ መበል 60 ደቒቕ ስዒራ።'
+  );
+  assert.equal(driftScoreMin.pass, false);
+  assert.ok(driftScoreMin.errors.includes('score_drift:2-1'));
+  assert.ok(driftScoreMin.errors.includes('minute_drift:74'));
+
+  const cleanGuard = runPrePublishGuard({
+    id: 'clean_1',
+    enTitle: 'Aston Villa beat Chelsea 2-1 after 88th minute winner.',
+    tiBody: 'ኣስቶን ቪላ ንቸልሲ 2ብ1 ኣብ መበል 88 ደቒቕ ብዝተመዝገበ ሸቶ ስዒራ።',
+    publishedAt: recentIso(5),
+  });
+  assert.equal(cleanGuard.ok, true);
+  assert.equal(cleanGuard.action, 'pass');
+
+  // 9d. Whistle cue states (KICKOFF/HT/FT/RED_CARD/VAR), per-match cooldown, evalMode block & missing-subject guard
+  const { resolveMatchWhistleCue, checkMissingSubjectLead } = require('./pre-publish-guard');
+  const whistleMap = new Map();
+  const w1 = resolveMatchWhistleCue({ id: 'm1', matchId: 'pl_101', formula: 'FAV_CLUB_FT' }, { recentWhistles: whistleMap, nowMs: 1000000 });
+  assert.equal(w1.trigger, true);
+  assert.equal(w1.state, 'FT');
+  const w1Dup = resolveMatchWhistleCue({ id: 'm2', matchId: 'pl_101', formula: 'FAV_CLUB_FT' }, { recentWhistles: whistleMap, nowMs: 1060000 });
+  assert.equal(w1Dup.trigger, false);
+  assert.equal(w1Dup.cooldownActive, true);
+  const wRed = resolveMatchWhistleCue({ id: 'm3', matchId: 'pl_101', enTitle: 'Red card shown in 65th minute' }, { recentWhistles: whistleMap, nowMs: 1060000 });
+  assert.equal(wRed.trigger, true);
+  assert.equal(wRed.state, 'RED_CARD');
+
+  const evalSkip = await publishArticlesToTelegram({ db: createMockFirestore(), env: { TELEGRAM_BOT_TOKEN: 'x', TELEGRAM_CHANNEL_ID: '@y' }, evalMode: true, now, logger: noopLogger });
+  assert.equal(evalSkip.skippedReason, 'eval_shadow_mode');
+  assert.equal(evalSkip.posted, 0);
+
+  const noSubj = checkMissingSubjectLead(
+    'ድሕሪ እቲ ጸወታ ዘስመዖ መግለጺ፡ ኣብ መስኮት ምስግጋር ጥሪ ናብ ካልእ ክለብ ክሰጋገር ድሌቱ ብግልጺ ምግላጹን ንሪያል ማድሪድ ብዙሕ ኣሻቒሉዋ ነይሩ።'
+  );
+  assert.equal(noSubj.pass, false);
+  assert.equal(noSubj.reason, 'missing_subject_lead');
+
+  console.log('PASS [9/9] Watcher Guru Pre-Publish Guard (speculation, 25m dedup, fact-lock, whistle cooldown, evalMode & missing-subject)');
+  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (9/9 + future fixture check).');
 }
 
 runTests().catch((err) => {

@@ -960,7 +960,7 @@
     const all = mode === 'RESULTS' ? S.scoreboard.results : S.scoreboard.fixtures;
     renderLeagueBar(all);
     const list = S.league === 'ALL' ? all : all.filter((m) => m.comp === S.league);
-    $('meta').textContent = list.length + ' ' + mode;
+    if ($('meta')) $('meta').textContent = '';
 
     if (!list.length) {
       $('wire').innerHTML =
@@ -1592,7 +1592,7 @@
       }
       return itemSortMs(b) - itemSortMs(a);
     });
-    $('meta').textContent = list.length + ' ITEMS';
+    if ($('meta')) $('meta').textContent = '';
 
     if (!list.length) {
       $('wire').innerHTML =
@@ -3203,6 +3203,71 @@
     if (S.filter === 'TABLES') loadTables(true);
     if (S.filter === 'PL_STATS') loadFpl(true);
   }, AUTO_POLL_MS);
+
+  // Persisted referee whistle mute/toggle + per-match cooldown for KICKOFF/HT/FT/RED_CARD/VAR
+  const WHISTLE_MUTE_KEY = 'leon_whistle_muted';
+  const WHISTLE_COOLDOWN_MS = 5 * 60 * 1000;
+  const WHISTLE_STATES = new Set(['KICKOFF', 'HT', 'FT', 'RED_CARD', 'VAR']);
+  const whistleCooldowns = new Map();
+  let whistleMuted = false;
+  try {
+    whistleMuted = localStorage.getItem(WHISTLE_MUTE_KEY) === '1';
+  } catch (_) {}
+
+  function syncWhistleBtn() {
+    const btn = $('btnWhistle');
+    if (!btn) return;
+    btn.textContent = whistleMuted ? '[MUTED]' : '[SFX ON]';
+    btn.setAttribute('aria-pressed', whistleMuted ? 'false' : 'true');
+    btn.classList.toggle('on', !whistleMuted);
+  }
+
+  function playWhistleTone() {
+    if (whistleMuted) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(2850, ctx.currentTime);
+      osc.frequency.linearRampToValueAtTime(3150, ctx.currentTime + 0.08);
+      osc.frequency.linearRampToValueAtTime(2800, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.23);
+    } catch (_) {}
+  }
+
+  function triggerWhistleForMatchState(matchId, state) {
+    const st = String(state || '').toUpperCase();
+    if (whistleMuted || !WHISTLE_STATES.has(st)) return false;
+    const key = String(matchId || 'match') + ':' + st;
+    const now = Date.now();
+    const last = whistleCooldowns.get(key) || 0;
+    if (now - last < WHISTLE_COOLDOWN_MS) return false;
+    whistleCooldowns.set(key, now);
+    playWhistleTone();
+    return true;
+  }
+
+  if ($('btnWhistle')) {
+    syncWhistleBtn();
+    $('btnWhistle').addEventListener('click', () => {
+      whistleMuted = !whistleMuted;
+      try {
+        localStorage.setItem(WHISTLE_MUTE_KEY, whistleMuted ? '1' : '0');
+      } catch (_) {}
+      syncWhistleBtn();
+      if (!whistleMuted) playWhistleTone();
+    });
+  }
+  window.__leonTriggerWhistle = triggerWhistleForMatchState;
 
   initAdminMode();
   loadAll(false);
