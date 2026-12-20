@@ -1067,6 +1067,30 @@ function getOutletPriority(tagOrSrc) {
   return 50;
 }
 
+/**
+ * Cycling anti-override guard: prevents non-Eritrean cycling items from drifting
+ * into default Eritrean-rider/country priors (e.g., Biniam Girmay, Natnael Tesfatsion,
+ * Eritrea) when not present in the English source brief.
+ */
+function checkCyclingPriorDrift(enText, tiText) {
+  const en = String(enText || '');
+  const ti = String(tiText || '');
+  if (!en || !ti) return { drifted: false, matchedTokens: [] };
+
+  const checks = [
+    { tiRe: /ቢንያም\s+ግርማይ|ቢንያም/u, enRe: /\b(?:biniam|girmay)\b/i, label: 'ቢንያም ግርማይ' },
+    { tiRe: /ናትናኤል\s+ተስፋጽዮን/u, enRe: /\b(?:natnael|tesfatsion)\b/i, label: 'ናትናኤል ተስፋጽዮን' },
+    { tiRe: /ኤርትራ(?:ዊ|ውያን|ዊት)?/u, enRe: /\beritrea(?:n|ns)?\b/i, label: 'ኤርትራ' },
+  ];
+  const matchedTokens = [];
+  for (const c of checks) {
+    if (c.tiRe.test(ti) && !c.enRe.test(en)) {
+      matchedTokens.push(c.label);
+    }
+  }
+  return { drifted: matchedTokens.length > 0, matchedTokens };
+}
+
 module.exports = {
   ENTITIES_JSON_PATH,
   ENTITIES_TI,
@@ -1096,6 +1120,7 @@ module.exports = {
   checkHallucinatedGarbleTokens,
   checkMixedGeezLatinToken,
   checkUnmentionedEntityHallucination,
+  checkCyclingPriorDrift,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,

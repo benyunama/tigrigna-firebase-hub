@@ -1254,6 +1254,222 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       break;
     }
 
+    case 'H2H_CURSE_WATCH': {
+      const compTi = trCompTi(v.comp || 'PL');
+      const homeTi = trClubTi(v.home);
+      const awayTi = trClubTi(v.away);
+      const streak = Number(v.h2h?.winlessStreak || 0);
+      const yrs = Number(v.h2h?.yearsSinceLastWin || 0);
+      const lastSc = String(v.h2h?.lastMeetingScore || '').replace('-', 'ብ');
+      if (v.format === 'STAT_BRIEF') {
+        const lines = [
+          `${homeTi} ኣብ ጸወታ ${compTi} ኣንጻር ${awayTi} ንነዊሕ እዋን ዝጸንሐ ዓወት ዘይምርካብ ታሪኽ ክትሰብር ትፍትን።`,
+          `• ን${streak} ተኸታተልቲ ግጥማት${yrs > 0 ? ` (${yrs} ዓመታት)` : ''} ኣብ ልዕሊ ${awayTi} ዓወት ኣይረኸበትን።`,
+          `• ናይ መወዳእታ ርክብ ክልቲአን ጋንታታት${lastSc ? ` ብ${lastSc}` : ''} ተዛዚሙ ነይሩ።`,
+        ].map((ln) => normalizeTigrignaCanonical(ln).text);
+        return { text: lines.join('\n'), skeletonId: 'H2H_CURSE_WATCH:STAT_BRIEF', variantIndices: [0] };
+      }
+      const hooks = [
+        `${homeTi} ኣብ ጸወታ ${compTi} ምስ ${awayTi} ክትጋጠም እንከላ፡ ን${streak} ተኸታተልቲ ጸወታታት ዝቐጸለ ዓወት ዘይምርካብ ታሪኽ ክትሰብር ትፍትን።`,
+        `ኣብ መንጎ ${homeTi}ን ${awayTi}ን ዝካየድ ጸወታ ${compTi}፡ ${homeTi} ን${streak} ጸወታታት ኣብ ልዕሊ ${awayTi} ከይተዓወተት ትኣቱ ኣላ።`,
+        `${homeTi} ኣንጻር ${awayTi} ኣብ ${compTi} ን${streak} ተኸታተልቲ ግጥማት ዓወት ኣይረኸበትን።`,
+      ];
+      const evidence = [
+        yrs > 0
+          ? `${homeTi} ን${yrs} ዓመታት ኣብ ልዕሊ ${awayTi} ዓወት ኣይረኸበትን${lastSc ? `፣ ናይ መወዳእታ ግጥመን ድማ ብ${lastSc} ተዛዚሙ ነይሩ` : ''}።`
+          : `ኣብ ናይ ቀረባ እዋን ግጥማተን ${awayTi} ብዓብላሊ ውጽኢት ትመርሕ ኣላ${lastSc ? `፣ ናይ መወዳእታ ጸወታ ድማ ብ${lastSc} ተዛዚሙ` : ''}።`,
+        `${awayTi} ኣብ ዝሓለፉ ${streak} ግጥማት ኣብ ልዕሊ ${homeTi} ኣይተሳዕረትን${yrs > 0 ? `፣ እዚ ጉዕዞ ን${yrs} ዓመታት ቀጺሉ ኣሎ` : ''}።`,
+        `ታሪኽ ርክብ ክልቲአን ጋንታታት ን${awayTi} ይድግፍ${lastSc ? `፣ ኣብ ዝሓለፈ ርክበን ${lastSc} ተመዝጊቡ ነይሩ` : ''}።`,
+      ];
+      const consequences = [
+        `እዚ ጸወታ ${homeTi} ንነዊሕ እዋን ዝጸንሐ ጽልዋ ${awayTi} ክትሰብር ወሳኒ ዕድል ይፈጥረላ።`,
+        `ሎሚ ${homeTi} ዓወት እንተ ኣመዝጊባ፡ ኣብ ${compTi} ሓድሽ መንፈስ ክትረክብ እያ።`,
+        `ክልቲአን ጋንታታት ኣብ ሰሌዳ ${compTi} ቦታአን ንምምሕያሽ ነዚ ጸወታ ብዓቢ ትኹረት ይጽበያኦ ኣለዋ።`,
+      ];
+      return composeThreeBlocks(seed, 'H2H_CURSE_WATCH', hooks, evidence, consequences, { avoidSkeletonId });
+    }
+
+    case 'KEY_ABSENCE_SHOCK': {
+      const compTi = trCompTi(v.comp || 'PL');
+      const clubTi = trClubTi(v.team || v.home);
+      const oppTi = trClubTi(v.opponent || v.away);
+      const playerTi = transliterateNameToTi(v.player || '');
+      if (v.format === 'STAT_BRIEF') {
+        const lines = [
+          `ን${clubTi} ዓቢ ስንባደ፡ ${playerTi} ካብቲ ምስ ${oppTi} ዝካየድ ጸወታ ${compTi} ወጻኢ ኮይኑ ኣሎ።`,
+          `• ጸብጻብ ጋንታ ${clubTi} ብሰንኪ መጉዳእቲ ኣብዚ ጸወታ ከም ዘይስለፍ ኣረጋጊጹ።`,
+          `• ${clubTi} ኣብ ኣሰላልፋኣ ቁልፊ ለውጢ ክትገብር ተገዲዳ ኣላ።`,
+        ].map((ln) => normalizeTigrignaCanonical(ln).text);
+        return { text: lines.join('\n'), skeletonId: 'KEY_ABSENCE_SHOCK:STAT_BRIEF', variantIndices: [0] };
+      }
+      const hooks = [
+        `ቅድሚ ጸወታ ${compTi} ምስ ${oppTi}፡ ኣገዳሲ ተጻዋታይ ${clubTi} ${playerTi} ብመጉዳእቲ ከም ዘይስለፍ ተረጋጊጹ።`,
+        `${clubTi} ኣብ ጸወታ ${compTi} ኣንጻር ${oppTi} ብዘይ ቁልፊ ተጻዋታያ ${playerTi} ክትጻወት ተገዲዳ ኣላ።`,
+        `ን${clubTi} ዓቢ ስንባደ፡ ${playerTi} ካብቲ ምስ ${oppTi} ዝካየድ ጸወታ ${compTi} ወጻኢ ኮይኑ ኣሎ።`,
+      ];
+      const evidence = [
+        `ጸብጻብ ጋንታ ${clubTi} ከም ዝሕብሮ፡ ${playerTi} ብሰንኪ መጉዳእቲ ኣብዚ ጸወታ ክሳተፍ ኣይክእልን እዩ።`,
+        `ብመሰረት ሓበሬታ ጋንታ ${clubTi}፡ ${playerTi} ገና ካብ መጉዳእቱ ስለ ዘይሓወየ ካብ ዝርዝር ተጻወትቲ ተኣልዩ ኣሎ።`,
+        `${clubTi} ኣብዚ ወሳኒ ጸወታ ን${playerTi} ብዘይ ምርካባ ኣብ ኣሰላልፋኣ ለውጢ ክትገብር ተገዲዳ ኣላ።`,
+      ];
+      const consequences = [
+        `ምትራፍ ${playerTi} ኣብ ጸወታ ኣንጻር ${oppTi} ንመስመር ${clubTi} ዓቢ ፈተና ክኸውን እዩ።`,
+        `ኣሰልጣኒ ${clubTi} ቦታ ${playerTi} ዝትክእ ተጻዋታይ ክመርጽ ኣብ ቅድሚ ዓቢ ውሳነ ይርከብ።`,
+        `${oppTi} ነዚ ናይ ${clubTi} ጉድለት ተጠቒማ ኣብ ${compTi} ነጥቢ ክትወስድ ክትፍትን እያ።`,
+      ];
+      return composeThreeBlocks(seed, 'KEY_ABSENCE_SHOCK', hooks, evidence, consequences, { avoidSkeletonId });
+    }
+
+    case 'SUPER_SUB_IMPACT': {
+      const compTi = trCompTi(v.comp || 'PL');
+      const homeTi = trClubTi(v.home);
+      const awayTi = trClubTi(v.away);
+      const scoreTi = `${v.homeScore}ብ${v.awayScore}`;
+      const playerTi = transliterateNameToTi(v.player || '');
+      const min = Number(v.minute || 0);
+      const teamTi = trClubTi(v.team || v.home);
+      const hooks = [
+        `ካብ ተጠባባቒ መንበር ዝኣተወ ተጻዋታይ ${teamTi} ${playerTi} ኣብ መበል ${min} ደቒቕ ወሳኒት ሸቶ ብምምዝጋብ ጸወታ ቀዪሩ።`,
+        `ኣብ ጸወታ ${compTi} ${homeTi} ምስ ${awayTi} (${scoreTi})፡ ተጠባባቒ ተጻዋታይ ${teamTi} ${playerTi} ኣብ መበል ${min} ደቒቕ ሸቶ ኣመዝጊቡ።`,
+        `ተጻዋታይ ${teamTi} ${playerTi} ካብ ተጠባባቒ መንበር ኣትዩ ኣብ መበል ${min} ደቒቕ ወሳኒ ጽልዋ ኣሕዲሩ።`,
+      ];
+      const evidence = [
+        `ኣብዚ ጸወታ ${homeTi}ን ${awayTi}ን ብ${scoreTi} ክዛዘም እንከሎ፡ ሸቶ ${playerTi} ንመልክዕ እቲ ጸወታ ቀዪራቶ።`,
+        `ቅያር ኣሰልጣኒ ${teamTi} ፍረ ኣፍርዩ፣ ${playerTi} ኣብ መበል ${min} ደቒቕ ንመርበብ ብምድፋር ውጽኢት ${scoreTi} ኣረጋጊጹ።`,
+        `ድሕሪ ምእታዉ ነዊሕ ከይጸንሐ ${playerTi} ኣብ መበል ${min} ደቒቕ ዘመዝገባ ሸቶ ን${teamTi} ኣገዳሲት ኮይና።`,
+      ];
+      const consequences = [
+        `እዚ ውጽኢት ን${teamTi} ኣብ ጉዕዞ ${compTi} ዓቢ ሞራልን ኣገደስቲ ነጥብታትን ኣምጺኡላ ኣሎ።`,
+        `ብቕዓት ${playerTi} ኣብ ዝመጽእ ጸወታ ${compTi} ኣብ ቀዳማይ ኣሰላልፋ ንኽኣቱ ዕድሉ ኣዕብዩዎ ኣሎ።`,
+        `ድሕሪ እዚ ውጽኢት ${teamTi} ኣብ ሰሌዳ ${compTi} ኣወንታዊ ስጉምቲ ወሲዳ ኣላ።`,
+      ];
+      return composeThreeBlocks(seed, 'SUPER_SUB_IMPACT', hooks, evidence, consequences, { avoidSkeletonId });
+    }
+
+    case 'COSTLY_PENALTY_MISS': {
+      const compTi = trCompTi(v.comp || 'PL');
+      const homeTi = trClubTi(v.home);
+      const awayTi = trClubTi(v.away);
+      const scoreTi = `${v.homeScore}ብ${v.awayScore}`;
+      const playerTi = transliterateNameToTi(v.player || '');
+      const min = Number(v.minute || 0);
+      const teamTi = trClubTi(v.team || v.home);
+      const hooks = [
+        `ኣብ ጸወታ ${compTi} ${homeTi} ምስ ${awayTi} (${scoreTi})፡ ተጻዋታይ ${teamTi} ${playerTi} ኣብ መበል ${min} ደቒቕ ፍጹም ቅላዕ ስሒቱ።`,
+        `ተጻዋታይ ${teamTi} ${playerTi} ኣብ መበል ${min} ደቒቕ ዝረኸቦ ወርቃዊ ፍጹም ቅላዕ ብዘይ ምዕዋቱ ንጋንታኡ ከቢድ ዋጋ ኣኽፊሉዋ።`,
+        `ኣብ መበል ${min} ደቒቕ ዝተሰሓተ ፍጹም ቅላዕ ${playerTi} ንጸወታ ${homeTi}ን ${awayTi}ን (${scoreTi}) ወሳኒ ኮይኑ።`,
+      ];
+      const evidence = [
+        `እቲ ጸወታ ብ${scoreTi} ክዛዘም እንከሎ፡ እታ ኣብ መበል ${min} ደቒቕ ዝተሰሓተት ፍጹም ቅላዕ ንውጽኢት ክትቅይር ትኽእል ነይራ።`,
+        `${teamTi} ኣብ መበል ${min} ደቒቕ ፍጹም ቅላዕ እኳ እንተ ረኸበት፡ ${playerTi} ናብ ሸቶ ክቕይራ ኣይከኣለን።`,
+        `ምስሓት ፍጹም ቅላዕ ${playerTi} ን${teamTi} ኣብዚ ጸወታ ዝረኸበቶ ዝዓበየ ዕድል ኣባኺኑዎ።`,
+      ];
+      const consequences = [
+        `ብሰንኪ እዚ ዝተሰሓተ ዕድል ${teamTi} ኣብ ሰሌዳ ${compTi} ኣገደስቲ ነጥብታት ኣጥፊኣ ኣላ።`,
+        `እዚ ውጽኢት ኣብ ጉዕዞ ${teamTi} ናይ ${compTi} ከቢድ ጸቕጢ ፈጢሩ ኣሎ።`,
+        `ድሕሪ እዚ ጸወታ ${teamTi} ነጥብታት ንምምላስ ኣብ ዝመጽእ ግጥም ዓወት ክትደሊ እያ።`,
+      ];
+      return composeThreeBlocks(seed, 'COSTLY_PENALTY_MISS', hooks, evidence, consequences, { avoidSkeletonId });
+    }
+
+    case 'DROUGHT_BROKEN': {
+      const compTi = trCompTi(v.comp || 'PL');
+      const teamTi = trClubTi(v.team || v.home);
+      const oppTi = trClubTi(v.opponent || v.away);
+      const scoreTi = `${v.homeScore}ብ${v.awayScore}`;
+      const games = Number(v.droughtGames || 0);
+      const hooks = [
+        `${teamTi} ን${games} ተኸታተልቲ ጸወታታት ዝጸንሐ ዓወት ዘይምርካብ ጉዕዞ ኣብቂዓ ን${oppTi} ${scoreTi} ስዒራ።`,
+        `ድሕሪ ${games} ጸወታታት ዓወት ዘይምርካብ፡ ${teamTi} ኣብ ${compTi} ን${oppTi} ${scoreTi} ብምስዓር ዕረፍቲ ረኺባ።`,
+        `${teamTi} ኣብ ጸወታ ${compTi} ን${oppTi} ${scoreTi} ብምስዓር ን${games} ጸወታታት ዝጸንሐ ሕማቕ ጉዕዞ ሰቢራቶ።`,
+      ];
+      const evidence = [
+        `እዛ ጋንታ ኣብ ዝሓለፉ ${games} ጸወታታት ዓወት ከይረኸበት ድሕሪ ምጽናሓ፡ ሎሚ ብ${scoreTi} ተዓዊታ ኣላ።`,
+        `${teamTi} ኣንጻር ${oppTi} ዘርኣየቶ ጽኑዕ ጸወታ ነቲ ን${games} ጸወታታት ዝቐጸለ ድርቂ ዓወት ኣብቂዑዎ።`,
+        `ብውጽኢት ${scoreTi} ዝተረኽበ ዓወት ን${teamTi} ድሕሪ ${games} ጸወታታት ናይ መጀመርታ ሙሉእ 3 ነጥቢ ኮይኑላ።`,
+      ];
+      const consequences = [
+        `እዚ ዓወት ን${teamTi} ኣብ ሰሌዳ ${compTi} ሓድሽ እምነትን ጽቡቕ መንፈስን ፈጢሩላ ኣሎ።`,
+        `ድሕሪ እዚ ዓቢ እፎይታ ${teamTi} ኣብ ዝመጽእ ጸወታታት ${compTi} ቦታኣ ከተመሓይሽ ትጽበ።`,
+        `ደገፍቲ ${teamTi} ድሕሪ ነዊሕ ትጽቢት በዚ ናይ ${scoreTi} ዓወት ዓቢ ሓጎስ ኣስተማቒሮም ኣለዉ።`,
+      ];
+      return composeThreeBlocks(seed, 'DROUGHT_BROKEN', hooks, evidence, consequences, { avoidSkeletonId });
+    }
+
+    case 'LATE_DAGGER_WINNER': {
+      const compTi = trCompTi(v.comp || 'PL');
+      const homeTi = trClubTi(v.home);
+      const awayTi = trClubTi(v.away);
+      const scoreTi = `${v.homeScore}ብ${v.awayScore}`;
+      const playerTi = transliterateNameToTi(v.player || '');
+      const min = Number(v.minute || 0);
+      const teamTi = trClubTi(v.team || v.home);
+      const oppTi = homeTi === teamTi ? awayTi : homeTi;
+      const droughtGames = Number(v.droughtGames || 0);
+      const hasDroughtSecondary = v.secondaryAngle === 'DROUGHT_BROKEN' && droughtGames > 0;
+      if (v.format === 'FLASH_2S' && !hasDroughtSecondary) {
+        const text = normalizeTigrignaCanonical(
+          `ኣብ መበል ${min} ደቒቕ ብሸቶ ${playerTi}፡ ${teamTi} ኣብ ጸወታ ${compTi} ን${oppTi} ${scoreTi} ስዒራ። እዚ ኣብ መወዳእታ ዝተረኽበ ዓወት ን${teamTi} ወሳኒ 3 ነጥቢ ኣረጋጊጹላ ኣሎ።`
+        ).text;
+        return { text, skeletonId: 'LATE_DAGGER_WINNER:FLASH_2S', variantIndices: [0] };
+      }
+      const hooks = [
+        `ኣብ ናይ መወዳእታ ደቓይቕ ድራማ፡ ተጻዋታይ ${teamTi} ${playerTi} ኣብ መበል ${min} ደቒቕ ብዘመዝገባ ወሳኒት ሸቶ ${teamTi} ን${oppTi} ${scoreTi} ስዒራ።`,
+        `${teamTi} ኣብ መበል ${min} ደቒቕ ብሸቶ ${playerTi} ኣብ ጸወታ ${compTi} ን${oppTi} ${scoreTi} ብምስዓር ድራማዊ ዓወት ኣመዝጊባ።`,
+        `ኣብ መበል ${min} ደቒቕ ዝተመዝገበት ሸቶ ${playerTi} ን${teamTi} ኣብ ጸወታ ${compTi} ኣብ ልዕሊ ${oppTi} (${scoreTi}) ሙሉእ 3 ነጥቢ ኣረጋጊጻትላ።`,
+      ];
+      const evidence = hasDroughtSecondary
+        ? [
+            `እዚ ዓወት ን${teamTi} ን${droughtGames} ጸወታታት ዝጸንሐ ዓወት ዘይምርካብ ጉዕዞ ኣብቂዑዎ።`,
+            `ድሕሪ ${droughtGames} ጸወታታት ዓወት ዘይምርካብ፡ ${teamTi} በዚ ድራማዊ ውጽኢት ነዊሕ ድርቂ ዓወት ሰቢራቶ።`,
+            `${teamTi} ን${droughtGames} ተኸታተልቲ ጸወታታት ዝቐጸለ ሕማቕ ጉዕዞኣ በዚ ናይ መወዳእታ ዓወት ኣብቂዓቶ።`,
+          ]
+        : [
+            `እቲ ጸወታ ብማዕረ ክዛዘም ኣብ ዝተቓረበሉ ሰዓት፡ ${playerTi} ኣብ መበል ${min} ደቒቕ ንመርበብ ደፊሩ ውጽኢት ${scoreTi} ገይሩዎ።`,
+            `ኣብ ጸወታ ${homeTi}ን ${awayTi}ን፡ እታ ኣብ መበል ${min} ደቒቕ ዝተመዝገበት ሸቶ ${playerTi} ንጸወታ ኣብ መወዳእታ ወሲናቶ።`,
+            `${teamTi} ክሳብ መወዳእታ ብዘይ ምሕላል ተቓሊሳ ኣብ መበል ${min} ደቒቕ ብ${playerTi} ዓወት ${scoreTi} ጨቢጣ።`,
+          ];
+      const consequences = [
+        `እዚ ኣብ መወዳእታ ዝተረኽበ ዓወት ን${teamTi} ኣብ ሰሌዳ ${compTi} ሓድሽ መንፈስ ፈጢሩላ ኣሎ።`,
+        `ድሕሪ እዚ ድራማዊ ውጽኢት ${teamTi} ኣብ ጉዕዞ ${compTi} ዓቢ ሞራል ረኺባ ኣላ።`,
+        `እዚ ናይ መወዳእታ ሸቶ ኣብ ቅድድም ${compTi} ዓቢ ጽልዋ ኣሕዲሩ ኣሎ።`,
+      ];
+      return composeThreeBlocks(seed, 'LATE_DAGGER_WINNER', hooks, evidence, consequences, { avoidSkeletonId });
+    }
+
+    case 'SMASH_AND_GRAB': {
+      const compTi = trCompTi(v.comp || 'PL');
+      const homeTi = trClubTi(v.home);
+      const awayTi = trClubTi(v.away);
+      const scoreTi = `${v.homeScore}ብ${v.awayScore}`;
+      const winPoss = Number(v.seasonRecord?.value || (v.homeScore > v.awayScore ? v.stats?.poss?.[0] : v.stats?.poss?.[1]) || 0);
+      const winnerTi = v.homeScore > v.awayScore ? homeTi : awayTi;
+      const loserTi = v.homeScore > v.awayScore ? awayTi : homeTi;
+      const hasLowestPossRec = v.seasonRecord?.metric === 'lowestWinningPossession';
+      const hooks = [
+        `${winnerTi} ኣብ ጸወታ ${compTi} ብ${winPoss}% ኩዕሶ ጥራይ ተቖጻጺራ ን${loserTi} ${scoreTi} ስዒራ።`,
+        `ኣብ ጸወታ ${compTi}፡ ${winnerTi} ብውሑድ ዋንነት ኩዕሶ (${winPoss}%) ን${loserTi} ${scoreTi} ብምስዓር ኣገራሚ ዓወት ኣመዝጊባ።`,
+        `${winnerTi} ኣንጻር ጸቕጢ ${loserTi} ብጽንዓት ተኸላኺላ ብ${winPoss}% ኩዕሶ ጥራይ ${scoreTi} ተዓዊታ።`,
+      ];
+      const evidence = hasLowestPossRec
+        ? [
+            `እዚ ናይ ${winPoss}% ዋንነት ኩዕሶ ኣብዚ ዓመተ-ስፖርት ${compTi} ብዝተሓተ ዋንነት ኩዕሶ ዝተረኽበ ዓወት ኮይኑ ተመዝጊቡ ኣሎ።`,
+            `ኣብዚ ዓመተ-ስፖርት ${compTi} ብ${winPoss}% ዋንነት ኩዕሶ ጥራይ ዝተረኽበ ዝተሓተ ዋንነት ዓወት ብምዃን ሓድሽ ክብረ-ወሰን ኣመዝጊባ።`,
+            `ብመሰረት ጸብጻብ ዓመተ-ስፖርት ${compTi}፡ እዚ ናይ ${winPoss}% ዓወት ብዝተሓተ ዋንነት ኩዕሶ ዝተረኽበ ዓወት ኮይኑ ተመዝጊቡ።`,
+          ]
+        : [
+            `${loserTi} ንጸወታ እኳ እንተ ተቖጻጸረቶ፡ ${winnerTi} ዕድላታ ብውጽኢታዊነት ተጠቒማ ${scoreTi} ኣረጋጊጻ።`,
+            `ዋላ እኳ ${winnerTi} ${winPoss}% ኩዕሶ ጥራይ እንተ ሓዘት፡ ኣብ ቅድሚ ሸቶ ብዝያዳ ጽርይቲ ኮይና ${scoreTi} ተዓዊታ።`,
+            `ብውጽኢት ${scoreTi} ዝተዛዘመ እዚ ጸወታ፡ ${winnerTi} ብ${winPoss}% ኩዕሶ ጥራይ ሙሉእ 3 ነጥቢ ክትወስድ ክኢላ።`,
+          ];
+      const consequences = [
+        `እዚ ዓወት ን${winnerTi} ኣብ ሰሌዳ ${compTi} ኣገዳሲ 3 ነጥቢ ወሲኹላ ኣሎ።`,
+        `ድሕሪ እዚ ውጽኢት ${winnerTi} ኣብ ጉዕዞ ${compTi} ዓቢ ሞራል ረኺባ ኣላ።`,
+        `${loserTi} ድሕሪ ዝፈጠረቶ ብዙሕ ዕድላት ብዘይ ነጥቢ ምውጻኣ ከቢድ ጣዕሳ ፈጢሩላ ኣሎ።`,
+      ];
+      return composeThreeBlocks(seed, 'SMASH_AND_GRAB', hooks, evidence, consequences, { avoidSkeletonId });
+    }
+
     default:
       return null;
   }

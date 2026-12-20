@@ -23,5 +23,11 @@
       <outline type="rss" text="Sky Sports Premier League" title="SKY" xmlUrl="https://www.skysports.com/rss/11661" htmlUrl="https://www.skysports.com/premier-league" />
       <outline type="rss" text="The Telegraph Football" title="TEL" xmlUrl="https://www.telegraph.co.uk/football/rss.xml" htmlUrl="https://www.telegraph.co.uk/football/" />
     </outline>
+    <outline text="Cycling" title="Cycling">
+      <outline type="rss" text="Cyclingnews" title="CYC" xmlUrl="https://www.cyclingnews.com/feeds.xml" htmlUrl="https://www.cyclingnews.com" />
+      <outline type="rss" text="Cycling Weekly" title="CYC" xmlUrl="https://www.cyclingweekly.com/feeds.xml" htmlUrl="https://www.cyclingweekly.com" />
+      <outline type="rss" text="Velowire" title="CYC" xmlUrl="https://www.velowire.com/rss.php?l=en" htmlUrl="https://www.velowire.com" />
+      <outline type="rss" text="BBC Sport Cycling" title="CYC" xmlUrl="https://feeds.bbci.co.uk/sport/cycling/rss.xml" htmlUrl="https://www.bbc.co.uk/sport/cycling" />
+    </outline>
   </body>
 </opml>

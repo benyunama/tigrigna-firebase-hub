@@ -1485,6 +1485,448 @@ function buildFavoriteClubMatchAlerts({
   return candidates;
 }
 
+// ---------------------------------------------------------------------------
+// Rolling Season-Extremes Tracker (< 4 KB per-league state)
+// ---------------------------------------------------------------------------
+
+function createSeasonExtremesState() {
+  const mkLeague = () => ({
+    matchesSeen: 0,
+    lowestWinningPossession: null,
+    biggestWinMargin: null,
+    mostShotsWithoutGoal: null,
+    longestWinlessBroken: null,
+  });
+  return { PL: mkLeague(), PD: mkLeague(), SA: mkLeague(), CL: mkLeague() };
+}
+
+function evaluateAndUpdateSeasonExtremes(state, payload = {}, { minSampleMatches = 5, dryRun = false } = {}) {
+  const comp = String(payload.competition || 'PL').toUpperCase();
+  if (!state || !state[comp]) return null;
+  const lg = state[comp];
+  lg.matchesSeen = Number(lg.matchesSeen || 0) + 1;
+
+  const hScore = Number(payload.homeScore);
+  const aScore = Number(payload.awayScore);
+  const hasScore = Number.isFinite(hScore) && Number.isFinite(aScore);
+  const canEmit = dryRun || lg.matchesSeen >= minSampleMatches;
+
+  let record = null;
+
+  // 1. Lowest winning possession
+  if (hasScore && hScore !== aScore && payload.stats && Array.isArray(payload.stats.poss)) {
+    const winPoss = hScore > aScore ? Number(payload.stats.poss[0]) : Number(payload.stats.poss[1]);
+    if (Number.isFinite(winPoss) && winPoss > 0 && winPoss <= 45) {
+      if (lg.lowestWinningPossession === null || winPoss <= lg.lowestWinningPossession) {
+        lg.lowestWinningPossession = winPoss;
+        if (canEmit) {
+          record = { metric: 'lowestWinningPossession', value: winPoss, competition: comp, isNewRecord: true };
+        }
+      }
+    }
+  }
+
+  // 2. Biggest win margin
+  if (!record && hasScore && Math.abs(hScore - aScore) >= 4) {
+    const margin = Math.abs(hScore - aScore);
+    if (lg.biggestWinMargin === null || margin >= lg.biggestWinMargin) {
+      lg.biggestWinMargin = margin;
+      if (canEmit) {
+        record = { metric: 'biggestWinMargin', value: margin, competition: comp, isNewRecord: true };
+      }
+    }
+  }
+
+  // 3. Most shots without a goal
+  if (!record && hasScore && payload.stats && Array.isArray(payload.stats.shots)) {
+    const zeroGoalShots = hScore === 0 ? Number(payload.stats.shots[0]) : aScore === 0 ? Number(payload.stats.shots[1]) : 0;
+    if (zeroGoalShots >= 15 && (lg.mostShotsWithoutGoal === null || zeroGoalShots >= lg.mostShotsWithoutGoal)) {
+      lg.mostShotsWithoutGoal = zeroGoalShots;
+      if (canEmit) {
+        record = { metric: 'mostShotsWithoutGoal', value: zeroGoalShots, competition: comp, isNewRecord: true };
+      }
+    }
+  }
+
+  // 4. Longest winless streak broken
+  const broken = Number(payload.droughtBrokenGames || 0);
+  if (!record && broken >= 6 && (lg.longestWinlessBroken === null || broken >= lg.longestWinlessBroken)) {
+    lg.longestWinlessBroken = broken;
+    if (canEmit) {
+      record = { metric: 'longestWinlessBroken', value: broken, competition: comp, isNewRecord: true };
+    }
+  }
+
+  return record;
+}
+
+// ---------------------------------------------------------------------------
+// Expanded Salience-Scored Multi-Angle Classifier, Anti-Repetition & Fact Briefs
+// ---------------------------------------------------------------------------
+
+/**
+ * Evaluates and scores ALL triggered angles (0-100) for a match/event, selecting:
+ *   - `primaryAngle` (highest score; `angle` aliased for backward compatibility)
+ *   - `secondaryAngle` (optional 2nd-highest distinct angle with score >= 72 and non-overlapping category)
+ *   - `seasonRecord` (optional Opta-style season extreme if `seasonExtremesState` is passed)
+ * Returns `null` for dull mid-table matches with no triggered angle.
+ */
+function classifyExpandedAngle(payload = {}, { seasonExtremesState = null, dryRun = false } = {}) {
+  const phase = String(payload.phase || '').toLowerCase(); // 'pre' | 'post' | 'table'
+  const hPos = Number(payload.homePos || 0);
+  const aPos = Number(payload.awayPos || 0);
+  const hScore = Number(payload.homeScore);
+  const aScore = Number(payload.awayScore);
+  const goalDiff = Number.isFinite(hScore) && Number.isFinite(aScore) ? Math.abs(hScore - aScore) : 0;
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  const h2h = payload.h2h || null;
+  const injuries = Array.isArray(payload.injuries) ? payload.injuries : [];
+  const stats = payload.stats || null;
+
+  const seasonRecord = seasonExtremesState
+    ? evaluateAndUpdateSeasonExtremes(seasonExtremesState, payload, { dryRun })
+    : payload.seasonRecord || null;
+
+  const scored = [];
+  const push = (angle, priority, category) => scored.push({ angle, priority, category });
+
+  if (phase === 'pre') {
+    if (h2h && (Number(h2h.winlessStreak) >= 5 || Number(h2h.yearsSinceLastWin) >= 4)) {
+      push('H2H_CURSE_WATCH', 93, 'record');
+    }
+    if (hPos > 0 && aPos > 0 && hPos <= 3 && aPos <= 3) {
+      push('TITLE_SIX_POINTER', 94, 'table');
+    }
+    if (hPos >= 16 && aPos >= 16) {
+      push('RELEGATION_SIX_POINTER', 88, 'table');
+    }
+    if (injuries.some((inj) => inj && (inj.isKeyPlayer || /missing|out|suspended/i.test(String(inj.type || inj.reason || ''))))) {
+      push('KEY_ABSENCE_SHOCK', 90, 'prematch');
+    }
+    if (payload.homeFormStreak >= 4 && payload.awayWinlessStreak >= 4) {
+      push('CONTRASTING_FORM_COLLISION', 84, 'tactical');
+    }
+    if (payload.isRematchRevenge || (h2h && h2h.lastMeetingScore && payload.lastMeetingMargin >= 3)) {
+      push('REMATCH_REVENGE_ANGLE', 85, 'record');
+    }
+  } else if (phase === 'table') {
+    if (payload.droughtBrokenGames >= 5 || payload.droughtBrokenYears >= 3) {
+      push('DROUGHT_BROKEN', 91, 'record');
+    }
+    if (payload.titleGapSwung) push('TITLE_RACE_SWING', 92, 'table');
+    if (payload.zoneBoundarySwapped) push('ZONE_BOUNDARY_SWAP', 86, 'table');
+    if (payload.extremeStreakCount >= 6) push('EXTREME_STREAK_ALERT', 85, 'record');
+  } else {
+    // Post-match: evaluate ALL angles so multi-angle blending can select primary + secondary
+    const isDraw = Number.isFinite(hScore) && Number.isFinite(aScore) && hScore === aScore;
+    const lateGoal = events.find((e) => String(e.type || '').toLowerCase() === 'goal' && !e.missedPen && Number(e.min) >= 85);
+    const redCardEv = events.find((e) => String(e.type || '').toLowerCase() === 'card' && /red/i.test(String(e.detail || '')));
+    const subGoalEv = events.find((e) => e.isSubGoal);
+    const missedPenEv = events.find((e) => e.missedPen);
+
+    const goalsByPlayer = new Map();
+    for (const e of events) {
+      if (String(e.type || '').toLowerCase() === 'goal' && !e.missedPen && e.player) {
+        goalsByPlayer.set(e.player, (goalsByPlayer.get(e.player) || 0) + 1);
+      }
+    }
+    const hasHatTrick = [...goalsByPlayer.values()].some((c) => c >= 3);
+
+    if (payload.wasTrailingAtHt && !isDraw && payload.winnerCameFromBehind) push('COMEBACK_TURNAROUND', 94, 'drama');
+    if (lateGoal && !isDraw && goalDiff === 1) push('LATE_DAGGER_WINNER', 95, 'drama');
+    if (lateGoal && isDraw) push('LATE_RESCUE_DRAW', 91, 'drama');
+    if (redCardEv && payload.redCardTeamWon) push('TEN_MAN_HEROICS', 93, 'discipline');
+    if (redCardEv && payload.redCardTeamCollapsed) push('RED_CARD_COLLAPSE', 90, 'discipline');
+    if (!isDraw && hPos > 0 && aPos > 0 && Math.abs(hPos - aPos) >= 10 && payload.underdogWon) push('SHOCK_UPSET', 92, 'table');
+    if (
+      !isDraw &&
+      stats &&
+      Array.isArray(stats.poss) &&
+      Array.isArray(stats.shots) &&
+      ((hScore > aScore && stats.poss[0] <= 38 && stats.shots[1] >= stats.shots[0] + 8) ||
+        (aScore > hScore && stats.poss[1] <= 38 && stats.shots[0] >= stats.shots[1] + 8))
+    ) {
+      push('SMASH_AND_GRAB', seasonRecord?.metric === 'lowestWinningPossession' ? 94 : 89, 'tactical');
+    }
+    if (hasHatTrick) push('HAT_TRICK_HERO', 91, 'individual');
+    if (subGoalEv) push('SUPER_SUB_IMPACT', 89, 'individual');
+    if (missedPenEv && goalDiff <= 1) push('COSTLY_PENALTY_MISS', 88, 'drama');
+    if (goalDiff >= 4 || (Number.isFinite(hScore) && Number.isFinite(aScore) && hScore + aScore >= 6)) {
+      push('GOAL_FEST_DEMOLITION', 87, 'tactical');
+    }
+    if (payload.droughtBrokenGames >= 5 || payload.droughtBrokenYears >= 3) {
+      push('DROUGHT_BROKEN', 88, 'record');
+    }
+    if (payload.isMarquee) push('MARQUEE_RESULT', 84, 'table');
+  }
+
+  if (scored.length === 0) return null;
+
+  // Boost top score if a season extreme record was set
+  scored.sort((a, b) => b.priority - a.priority);
+  const primary = { ...scored[0] };
+  if (seasonRecord) primary.priority = Math.min(100, primary.priority + 4);
+  if (primary.priority < 72) return null;
+
+  const secondary = scored.find(
+    (s) => s.angle !== primary.angle && s.category !== primary.category && s.priority >= 72
+  ) || null;
+
+  return {
+    angle: primary.angle,
+    primaryAngle: primary.angle,
+    secondaryAngle: secondary ? secondary.angle : null,
+    priority: primary.priority,
+    seasonRecord: seasonRecord || null,
+    allScoredAngles: scored,
+  };
+}
+
+function selectCardFormat(angle, { lastFormat = '' } = {}) {
+  const a = String(angle || '').toUpperCase();
+  if (a === 'H2H_CURSE_WATCH' || a === 'KEY_ABSENCE_SHOCK') return 'STAT_BRIEF';
+  if (a === 'LATE_DAGGER_WINNER' || a === 'RED_CARD_COLLAPSE' || a === 'TEN_MAN_HEROICS' || a === 'SHOCK_UPSET') {
+    return lastFormat === 'FLASH_2S' ? 'ANALYTICAL_3S' : 'FLASH_2S';
+  }
+  return 'ANALYTICAL_3S';
+}
+
+/**
+ * Builds a compact, deterministic Fact Brief JSON object for v6 SFT/DPO logging.
+ */
+function buildCompactFactBrief(angleResult, payload = {}) {
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  const keyEvents = events
+    .filter((e) => e && (String(e.type || '').toLowerCase() === 'goal' || e.missedPen || e.isSubGoal || /red/i.test(String(e.detail || ''))))
+    .slice(0, 6)
+    .map((e) => ({
+      min: Number(e.min) || 0,
+      type: e.missedPen ? 'MISSED_PEN' : e.isSubGoal ? 'SUB_GOAL' : String(e.type || '').toUpperCase(),
+      player: String(e.player || ''),
+      team: String(e.team || ''),
+    }));
+
+  const score =
+    Number.isFinite(Number(payload.homeScore)) && Number.isFinite(Number(payload.awayScore))
+      ? `${payload.homeScore}-${payload.awayScore}`
+      : '';
+
+  const firstInjuryTeam =
+    Array.isArray(payload.injuries) && payload.injuries[0]?.team ? String(payload.injuries[0].team).trim() : '';
+  const affectedTeam = String(payload.affectedTeam || payload.keyTeam || firstInjuryTeam || '').trim();
+
+  return {
+    angle: angleResult?.primaryAngle || angleResult?.angle || '',
+    primaryAngle: angleResult?.primaryAngle || angleResult?.angle || '',
+    secondaryAngle: angleResult?.secondaryAngle || null,
+    seasonRecord: angleResult?.seasonRecord || null,
+    format: String(payload.format || selectCardFormat(angleResult?.primaryAngle || angleResult?.angle)),
+    competition: String(payload.competition || 'PL').toUpperCase(),
+    teams: [String(payload.home || ''), String(payload.away || '')].filter(Boolean),
+    ...(affectedTeam ? { affectedTeam } : {}),
+    score,
+    keyEvents,
+    h2h: payload.h2h
+      ? {
+          total: Number(payload.h2h.total) || 0,
+          winlessStreak: Number(payload.h2h.winlessStreak) || 0,
+          yearsSinceLastWin: Number(payload.h2h.yearsSinceLastWin) || 0,
+          lastMeetingScore: String(payload.h2h.lastMeetingScore || ''),
+        }
+      : null,
+    consequence: String(payload.consequenceSummary || ''),
+    priority: Number(angleResult?.priority) || 80,
+  };
+}
+
+/**
+ * Applies anti-repetition penalties & dedup using `editorial_state`
+ * (`lastAngles`, `lastSkeletonIds`, `lastClubIds`, `publishedDeltaHashes`).
+ */
+function selectWithEditorialAntiRepetition(candidates = [], editorialState = {}, { maxStories = 8 } = {}) {
+  const lastAngles = new Set(Array.isArray(editorialState?.lastAngles) ? editorialState.lastAngles.slice(-6) : []);
+  const lastSkeletons = new Set(Array.isArray(editorialState?.lastSkeletonIds) ? editorialState.lastSkeletonIds.slice(-10) : []);
+  const lastClubs = new Set(Array.isArray(editorialState?.lastClubIds) ? editorialState.lastClubIds.slice(-6) : []);
+  const publishedHashes = new Set(Array.isArray(editorialState?.publishedDeltaHashes) ? editorialState.publishedDeltaHashes : []);
+
+  const scored = [];
+  for (const cand of Array.isArray(candidates) ? candidates : []) {
+    if (!cand) continue;
+    if (cand.deltaHash && publishedHashes.has(cand.deltaHash)) continue;
+
+    let score = Number(cand.priority || cand.editorialPriority || 80);
+    if (cand.angle && lastAngles.has(cand.angle)) score -= 8;
+    if (cand.skeletonId && lastSkeletons.has(cand.skeletonId)) score -= 12;
+    const clubs = Array.isArray(cand.factBrief?.teams) ? cand.factBrief.teams : [];
+    if (clubs.some((c) => lastClubs.has(String(c).toLowerCase()))) score -= 5;
+
+    scored.push({ ...cand, adjustedPriority: score });
+  }
+
+  scored.sort((a, b) => b.adjustedPriority - a.adjustedPriority);
+
+  const selected = [];
+  const usedAngles = new Set();
+  const usedSkeletons = new Set();
+  for (const item of scored) {
+    if (selected.length >= maxStories) break;
+    if (item.skeletonId && usedSkeletons.has(item.skeletonId)) continue;
+    if (item.angle && usedAngles.has(item.angle) && scored.length > maxStories) continue;
+    selected.push(item);
+    if (item.angle) usedAngles.add(item.angle);
+    if (item.skeletonId) usedSkeletons.add(item.skeletonId);
+  }
+  return selected;
+}
+
+function buildExpandedStructuredStory(
+  payload = {},
+  { editorialState = {}, seasonExtremesState = null, seedKey = '', dryRun = false } = {}
+) {
+  const angleRes = classifyExpandedAngle(payload, { seasonExtremesState, dryRun });
+  if (!angleRes) return null;
+
+  const format = payload.format || selectCardFormat(angleRes.primaryAngle, { lastFormat: editorialState?.lastFormat || '' });
+  const factBrief = buildCompactFactBrief(angleRes, { ...payload, format });
+  const avoidSkeletonId = Array.isArray(editorialState?.lastSkeletonIds) ? editorialState.lastSkeletonIds[editorialState.lastSkeletonIds.length - 1] || '' : '';
+  const nlgPayload = {
+    template: angleRes.primaryAngle,
+    vars: {
+      comp: factBrief.competition,
+      format,
+      secondaryAngle: angleRes.secondaryAngle,
+      seasonRecord: angleRes.seasonRecord,
+      home: payload.home || '',
+      away: payload.away || '',
+      homeScore: payload.homeScore,
+      awayScore: payload.awayScore,
+      homePos: payload.homePos,
+      awayPos: payload.awayPos,
+      homePts: payload.homePts,
+      awayPts: payload.awayPts,
+      player: payload.keyPlayer || '',
+      team: payload.keyTeam || payload.home || '',
+      opponent: payload.opponent || payload.away || '',
+      minute: payload.keyMinute || 0,
+      h2h: payload.h2h || null,
+      injuryReason: payload.injuryReason || '',
+      droughtGames: payload.droughtBrokenGames || 0,
+      droughtYears: payload.droughtBrokenYears || 0,
+      stats: payload.stats || null,
+    },
+  };
+
+  const rendered = renderDeterministicTigrignaWithMeta(nlgPayload, seedKey || `${angleRes.primaryAngle}:${payload.home}:${payload.away}`, {
+    avoidSkeletonId,
+  });
+
+  return {
+    type: 'MATCH',
+    url: '',
+    angle: angleRes.primaryAngle,
+    primaryAngle: angleRes.primaryAngle,
+    secondaryAngle: angleRes.secondaryAngle,
+    seasonRecord: angleRes.seasonRecord,
+    format,
+    editorialPriority: angleRes.priority,
+    skeletonId: rendered?.skeletonId || '',
+    tiBody: rendered?.text || '',
+    factBrief,
+    deltaHash: computeDeltaHash(angleRes.primaryAngle, [factBrief.competition, ...factBrief.teams, factBrief.score]),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Hybrid FactBrief -> LLM + Deterministic Verifier with Template Fallback
+// ---------------------------------------------------------------------------
+
+const { checkDialectPurity } = require('./entities-normalizer');
+const { trClubTi } = require('./tigrigna-nlg-templates');
+
+function verifyFactBriefTigrigna(factBrief, tiText) {
+  const failures = [];
+  const ti = String(tiText || '').trim();
+  const fb = factBrief || {};
+
+  // 1. Ge'ez coverage, zero ::, zero Amharic-only markers, no English consequence leak
+  const geezCount = (ti.match(/[\u1200-\u135A]/g) || []).length;
+  if (geezCount < 20) failures.push('insufficient_geez');
+  if (ti.includes('፡፡')) failures.push('double_geez_colon');
+
+  const dialect = checkDialectPurity(ti);
+  if (!dialect.clean && dialect.amharicHits.length > 0) {
+    failures.push(`amharic_markers:${dialect.amharicHits.join(',')}`);
+  }
+  if (fb.consequence && fb.consequence.length >= 12 && ti.toLowerCase().includes(fb.consequence.toLowerCase())) {
+    failures.push('english_consequence_leak');
+  }
+
+  // 2. Score / minute / seasonRecord digit parity (XብY normalized)
+  if (fb.score && /^\d+-\d+$/.test(fb.score)) {
+    const [a, b] = fb.score.split('-');
+    if (!ti.includes(`${a}ብ${b}`) && !ti.includes(`${a}-${b}`)) {
+      failures.push(`score_mismatch:${fb.score}`);
+    }
+  }
+  for (const ev of Array.isArray(fb.keyEvents) ? fb.keyEvents : []) {
+    const min = Number(ev?.min);
+    if (Number.isFinite(min) && min > 0) {
+      const re = new RegExp(`(?:^|[^\\d])${min}(?:$|[^\\d])`);
+      if (!re.test(ti)) failures.push(`minute_missing:${min}`);
+    }
+  }
+  if (fb.seasonRecord && Number.isFinite(Number(fb.seasonRecord.value))) {
+    const val = String(fb.seasonRecord.value);
+    const re = new RegExp(`(?:^|[^\\d])${val}(?:$|[^\\d])`);
+    if (!re.test(ti)) failures.push(`season_record_missing:${val}`);
+  }
+
+  // 3. Canonical club / affectedTeam presence
+  const requiredTeams = new Set([...(Array.isArray(fb.teams) ? fb.teams : []), ...(fb.affectedTeam ? [fb.affectedTeam] : [])]);
+  for (const t of requiredTeams) {
+    if (!t) continue;
+    const tiClub = trClubTi(t);
+    if (tiClub && !ti.includes(tiClub)) {
+      failures.push(`club_missing:${t}`);
+    }
+  }
+
+  return { ok: failures.length === 0, failures };
+}
+
+async function renderStructuredStoryHybrid(factBrief, { llmGenerator = null, fallbackTemplate = '' } = {}) {
+  if (typeof llmGenerator !== 'function') {
+    return {
+      text: String(fallbackTemplate || ''),
+      renderSource: 'template',
+      verifierFailures: [],
+    };
+  }
+
+  try {
+    const llmOut = String((await llmGenerator(factBrief)) || '').trim();
+    const check = verifyFactBriefTigrigna(factBrief, llmOut);
+    if (check.ok) {
+      return {
+        text: llmOut,
+        renderSource: 'llm',
+        verifierFailures: [],
+      };
+    }
+    return {
+      text: String(fallbackTemplate || ''),
+      renderSource: 'template_fallback',
+      verifierFailures: check.failures,
+    };
+  } catch (err) {
+    return {
+      text: String(fallbackTemplate || ''),
+      renderSource: 'template_fallback',
+      verifierFailures: [`llm_error:${err?.message || err}`],
+    };
+  }
+}
+
 module.exports = {
   BIG6_PL_CLUB_KEYS,
   DEFAULT_FAVORITE_CLUBS,
@@ -1502,4 +1944,13 @@ module.exports = {
   renderAndDeduplicateSkeletons,
   buildPlEditorialStories,
   buildFavoriteClubMatchAlerts,
+  createSeasonExtremesState,
+  evaluateAndUpdateSeasonExtremes,
+  selectCardFormat,
+  classifyExpandedAngle,
+  buildCompactFactBrief,
+  selectWithEditorialAntiRepetition,
+  buildExpandedStructuredStory,
+  verifyFactBriefTigrigna,
+  renderStructuredStoryHybrid,
 };

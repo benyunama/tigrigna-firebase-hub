@@ -245,7 +245,7 @@ async function main() {
     assert.equal(loadedTags.has(removedTag), false, `Pruned feed ${removedTag} must NOT remain in config/feeds.opml`);
   }
   for (const f of [...DEFAULT_FOOTBALL_FEEDS, ...SPORTS_RSS_FEEDS, ...loadedFeeds]) {
-    assert.equal(/cycling|athletics|nfl/i.test(`${f.id} ${f.url}`), false);
+    assert.equal(/athletics|nfl/i.test(`${f.id} ${f.url}`), false);
     assert.ok(f.tag && f.tag.length >= 2 && f.tag.length <= 5, `Tag out of 2-5 char range: ${f.tag}`);
   }
   assert.equal(deriveShortTag('Sky Sports Football', 'https://www.skysports.com/rss'), 'SKY');
@@ -3374,6 +3374,317 @@ async function main() {
   assert.equal(capturedWholeUserPrompt.includes('Glossary'), false, 'wholeArticleMode must NOT inject an untrained glossary header');
 
   console.log('ALL Source Variety, Feed Diagnostics, Double Punctuation, Shadow Eval & Model A/B Harness tests PASSED (21/21).');
+
+  // 22. API-Football secondary adapter, Expanded Angle Cascade, Anti-Repetition & 3-Block NLG Variants
+  const {
+    createApiFootballBudget,
+    fetchApiFootballH2H,
+    normalizeH2HFixtures,
+    normalizeFixtureDetails,
+    clearApiFootballMemoryCache,
+  } = require('./api-football');
+  const {
+    classifyExpandedAngle,
+    selectWithEditorialAntiRepetition,
+    buildExpandedStructuredStory,
+  } = require('./story-angle-engine');
+
+  clearApiFootballMemoryCache();
+  // 22a. Graceful no-key fallback & per-sync call budget
+  const noKeyH2H = await fetchApiFootballH2H(42, 49, 10, { env: {} });
+  assert.equal(noKeyH2H.total, 0);
+  const budgetCap = createApiFootballBudget(2);
+  budgetCap.recordCall('50');
+  budgetCap.recordCall('49');
+  assert.equal(budgetCap.canCall(), false, 'Hard per-sync call budget must stop further calls');
+
+  // 22b. H2H & Fixture details normalization
+  const normH2H = normalizeH2HFixtures(
+    [
+      { fixture: { date: '2026-05-01T15:00:00Z' }, teams: { home: { id: 42 }, away: { id: 49 } }, goals: { home: 1, away: 2 } },
+      { fixture: { date: '2025-11-01T15:00:00Z' }, teams: { home: { id: 49 }, away: { id: 42 } }, goals: { home: 1, away: 1 } },
+      { fixture: { date: '2020-02-01T15:00:00Z' }, teams: { home: { id: 42 }, away: { id: 49 } }, goals: { home: 2, away: 0 } },
+    ],
+    42,
+    49
+  );
+  assert.equal(normH2H.total, 3);
+  assert.equal(normH2H.winlessStreak, 2);
+  assert.equal(normH2H.lastMeetingScore, '1-2');
+
+  const normDet = normalizeFixtureDetails({
+    events: [
+      { time: { elapsed: 70 }, type: 'subst', team: { name: 'Arsenal' }, player: { name: 'Kai Havertz' }, assist: { name: 'Leandro Trossard' } },
+      { time: { elapsed: 88 }, type: 'Goal', detail: 'Normal Goal', team: { name: 'Arsenal' }, player: { name: 'Leandro Trossard' } },
+      { time: { elapsed: 64 }, type: 'Goal', detail: 'Missed Penalty', team: { name: 'Chelsea' }, player: { name: 'Cole Palmer' } },
+    ],
+    statistics: [
+      { statistics: [{ type: 'Ball Possession', value: '58%' }, { type: 'Total Shots', value: 14 }, { type: 'Shots on Goal', value: 6 }] },
+      { statistics: [{ type: 'Ball Possession', value: '42%' }, { type: 'Total Shots', value: 9 }, { type: 'Shots on Goal', value: 3 }] },
+    ],
+    lineups: [{ team: { name: 'Arsenal' }, formation: '4-3-3', startXI: [{ player: { name: 'David Raya' } }] }],
+  });
+  assert.equal(normDet.events[1].isSubGoal, true);
+  assert.equal(normDet.events[2].missedPen, true);
+  assert.deepEqual(normDet.stats.poss, [58, 42]);
+
+  // 22c. Dull mid-table suppression
+  assert.equal(
+    classifyExpandedAngle({ phase: 'post', home: 'Fulham', away: 'Bournemouth', homePos: 11, awayPos: 12, homeScore: 1, awayScore: 0, events: [] }),
+    null,
+    'Dull mid-table match with no triggered angle must return null'
+  );
+
+  // 22d. Build 6 varied structured stories + verify zero ::, url:'', digit parity, and factBrief schema
+  const samplePayloads = [
+    {
+      phase: 'pre', competition: 'PL', home: 'Everton', away: 'Liverpool', homePos: 14, awayPos: 2,
+      h2h: { total: 10, winlessStreak: 7, yearsSinceLastWin: 5, lastMeetingScore: '0-2' },
+      consequenceSummary: 'Everton seek first derby win in 5 years',
+    },
+    {
+      phase: 'pre', competition: 'CL', home: 'Real Madrid', away: 'Arsenal', homePos: 5, awayPos: 2,
+      injuries: [{ player: 'Bukayo Saka', team: 'Arsenal', type: 'Missing Fixture', isKeyPlayer: true }],
+      keyPlayer: 'Bukayo Saka', keyTeam: 'Arsenal', opponent: 'Real Madrid',
+      consequenceSummary: 'Arsenal forced to adjust right-wing lineup',
+    },
+    {
+      phase: 'post', competition: 'PL', home: 'Arsenal', away: 'Chelsea', homeScore: 2, awayScore: 1,
+      events: [{ min: 82, type: 'Goal', player: 'Leandro Trossard', team: 'Arsenal', isSubGoal: true }],
+      keyPlayer: 'Leandro Trossard', keyTeam: 'Arsenal', keyMinute: 82,
+      consequenceSummary: 'Arsenal move 3 points clear at the top',
+    },
+    {
+      phase: 'post', competition: 'SA', home: 'Inter Milan', away: 'AC Milan', homeScore: 1, awayScore: 1,
+      events: [{ min: 74, type: 'Goal', detail: 'Missed Penalty', player: 'Lautaro Martinez', team: 'Inter Milan', missedPen: true }],
+      keyPlayer: 'Lautaro Martinez', keyTeam: 'Inter Milan', keyMinute: 74,
+      consequenceSummary: 'Inter drop two points in Serie A title race',
+    },
+    {
+      phase: 'table', competition: 'PD', home: 'Valencia', away: 'Real Betis', homeScore: 2, awayScore: 0,
+      droughtBrokenGames: 8, keyTeam: 'Valencia', opponent: 'Real Betis',
+      consequenceSummary: 'Valencia end 8-match winless run',
+    },
+    {
+      phase: 'post', competition: 'PL', home: 'Liverpool', away: 'Manchester City', homeScore: 2, awayScore: 1,
+      events: [{ min: 89, type: 'Goal', player: 'Mohamed Salah', team: 'Liverpool' }],
+      keyPlayer: 'Mohamed Salah', keyTeam: 'Liverpool', keyMinute: 89,
+      consequenceSummary: 'Liverpool claim late 3 points in title race',
+    },
+  ];
+
+  const builtSamples = samplePayloads.map((p, idx) => buildExpandedStructuredStory(p, { seedKey: `sample_${idx}` }));
+  assert.equal(builtSamples.length, 6);
+  for (const st of builtSamples) {
+    assert.ok(st && st.tiBody && st.tiBody.length > 40, `Rendered Tigrigna body missing for ${st?.angle}`);
+    assert.equal(st.url, '', 'Structured NLG story must have empty url');
+    assert.ok(!st.tiBody.includes('፡፡'), `Double Ge'ez colon found in ${st.angle}: ${st.tiBody}`);
+    assert.ok(st.factBrief && st.factBrief.angle === st.angle && Array.isArray(st.factBrief.teams), 'Valid factBrief schema required');
+  }
+
+  // Anti-repetition rotation via editorial_state
+  const rotated = selectWithEditorialAntiRepetition(builtSamples, {
+    lastAngles: ['LATE_DAGGER_WINNER'],
+    lastSkeletonIds: [builtSamples[5].skeletonId],
+    publishedDeltaHashes: [builtSamples[0].deltaHash],
+  }, { maxStories: 5 });
+  assert.ok(!rotated.some((x) => x.deltaHash === builtSamples[0].deltaHash), 'Published delta hash must be excluded');
+  assert.ok(rotated.length === 5);
+
+  console.log('ALL API-Football, Expanded Angle Cascade, Anti-Repetition & 3-Block NLG tests PASSED (22/22).');
+
+  // 23. Cycling RSS feeds, gear/deal filter, cycling prior-drift guard & factBrief.affectedTeam
+  const { isCyclingGearOrPromoNoise } = require('./sports-feed');
+  const { checkCyclingPriorDrift } = require('./entities-normalizer');
+
+  // 23a. Gear/deal/promo filter drops noise and keeps real road/WorldTour news
+  assert.equal(isCyclingGearOrPromoNoise('Best road bikes 2026: Buying guide', 'We tested 12 carbon road bikes for our annual review and Black Friday deals.').reject, true);
+  assert.equal(isCyclingGearOrPromoNoise('Sponsored: Save 30% on cycling bibs', 'Check out our affiliate discount link for winter cycling gear.').reject, true);
+  assert.equal(
+    isCyclingGearOrPromoNoise(
+      'Tadej Pogacar wins Stage 14 of the Tour de France by 38 seconds',
+      'Tadej Pogacar attacked with 4.5 km remaining on Stage 14 to extend his UCI WorldTour GC lead by 38 seconds over Jonas Vingegaard.'
+    ).reject,
+    false
+  );
+
+  // 23b. parseRssXml tags cycling items with sport:'cycling' and tag:'CYC' while dropping gear/promo noise
+  const cycXml = `<?xml version="1.0"?><rss version="2.0"><channel>
+    <item>
+      <title>Tadej Pogacar extends GC lead on Stage 14 after 182 km mountain test</title>
+      <link>https://www.cyclingnews.com/news/pogacar-stage-14-gc</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Tadej Pogacar attacked inside the final 5 km of the 182 km Stage 14 mountain finish to gain 38 seconds in the UCI WorldTour general classification.</description>
+    </item>
+    <item>
+      <title>Best cycling computers 2026: Buying guide and Black Friday deals</title>
+      <link>https://www.cyclingnews.com/features/best-cycling-computers</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Our review team tested the top GPS bike computers with affiliate discount deals for riders.</description>
+    </item>
+    <item>
+      <title>Remco Evenepoel targets 32 km individual time trial at UCI World Championships</title>
+      <link>https://www.cyclingweekly.com/news/evenepoel-itt-worlds</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Remco Evenepoel confirmed his preparation for the 32 km UCI World Championships individual time trial after completing altitude training in Spain.</description>
+    </item>
+    <item>
+      <title>2026 UCI WorldTour Spring Classics calendar confirmed by Velowire</title>
+      <link>https://www.velowire.com/news/spring-classics-2026</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>The 2026 UCI WorldTour Spring Classics schedule opens with the 256 km Tour of Flanders and 259 km Paris-Roubaix across April.</description>
+    </item>
+  </channel></rss>`;
+  const cycParsed = parseRssXml(cycXml, { tag: 'CYC', sport: 'cycling', sourceName: 'Cyclingnews', url: 'https://www.cyclingnews.com/feeds.xml' }, { now: plNow });
+  assert.equal(cycParsed.length, 3, 'Cycling RSS parser must keep 3 road news items and drop 1 gear/deal item');
+  assert.ok(cycParsed.every((x) => x.sport === 'cycling' && x.tag === 'CYC'));
+
+  // 23c. Cycling anti-override prior-drift guard
+  const driftCyc = checkCyclingPriorDrift(
+    'Tadej Pogacar wins Stage 14 by 38 seconds in the Tour de France.',
+    'ቢንያም ግርማይ ኣብ መድረኽ 14 ብ38 ካልኢት ተዓዊቱ።'
+  );
+  assert.equal(driftCyc.drifted, true);
+  assert.ok(driftCyc.matchedTokens.includes('ቢንያም ግርማይ'));
+  const cleanCyc = checkCyclingPriorDrift(
+    'Tadej Pogacar wins Stage 14 by 38 seconds in the Tour de France.',
+    'ታደይ ፖጋቻር ኣብ መድረኽ 14 ብ38 ካልኢት ተዓዊቱ።'
+  );
+  assert.equal(cleanCyc.drifted, false);
+
+  // 23d. factBrief.affectedTeam on KEY_ABSENCE_SHOCK preserves teams ordering
+  const keyAbsSample = builtSamples.find((s) => s.angle === 'KEY_ABSENCE_SHOCK');
+  assert.ok(keyAbsSample && keyAbsSample.factBrief.affectedTeam === 'Arsenal', 'factBrief.affectedTeam must be explicitly Arsenal');
+  assert.deepEqual(keyAbsSample.factBrief.teams, ['Real Madrid', 'Arsenal'], 'factBrief.teams must preserve [home, away] ordering');
+
+  console.log('ALL Cycling RSS, Gear/Deal Filter, Prior-Drift Guard & factBrief.affectedTeam tests PASSED (23/23).');
+
+  // 24. Multi-Angle Blending, Season-Extremes Tracker, Format Jitter & Hybrid Verifier Fallback
+  const {
+    createSeasonExtremesState,
+    verifyFactBriefTigrigna,
+    renderStructuredStoryHybrid,
+  } = require('./story-angle-engine');
+
+  // 24a. Multi-angle scoring & blending (LATE_DAGGER_WINNER + DROUGHT_BROKEN on same match)
+  const multiAngleCard = buildExpandedStructuredStory(
+    {
+      phase: 'post',
+      competition: 'PL',
+      home: 'Everton',
+      away: 'Chelsea',
+      homeScore: 2,
+      awayScore: 1,
+      events: [{ min: 89, type: 'Goal', player: 'Dominic Calvert-Lewin', team: 'Everton' }],
+      keyPlayer: 'Dominic Calvert-Lewin',
+      keyTeam: 'Everton',
+      keyMinute: 89,
+      droughtBrokenGames: 7,
+      format: 'ANALYTICAL_3S',
+      consequenceSummary: 'Everton end 7-match winless streak with late winner',
+    },
+    { seedKey: 'multi_blend_1', dryRun: true }
+  );
+  assert.equal(multiAngleCard.primaryAngle, 'LATE_DAGGER_WINNER');
+  assert.equal(multiAngleCard.secondaryAngle, 'DROUGHT_BROKEN');
+  assert.ok(multiAngleCard.tiBody.includes('7') && multiAngleCard.tiBody.includes('89') && !multiAngleCard.tiBody.includes('፡፡'));
+
+  // 24b. Season-extremes tracker detecting a new lowestWinningPossession record (31%)
+  const extremes = createSeasonExtremesState();
+  const seasonRecCard = buildExpandedStructuredStory(
+    {
+      phase: 'post',
+      competition: 'PL',
+      home: 'Nottingham Forest',
+      away: 'Liverpool',
+      homeScore: 1,
+      awayScore: 0,
+      stats: { poss: [31, 69], shots: [6, 19] },
+      keyTeam: 'Nottingham Forest',
+      consequenceSummary: 'Forest win with 31% possession',
+    },
+    { seasonExtremesState: extremes, seedKey: 'season_rec_1', dryRun: true }
+  );
+  assert.equal(seasonRecCard.primaryAngle, 'SMASH_AND_GRAB');
+  assert.ok(seasonRecCard.seasonRecord && seasonRecCard.seasonRecord.metric === 'lowestWinningPossession' && seasonRecCard.seasonRecord.value === 31);
+  assert.ok(seasonRecCard.tiBody.includes('31%') && seasonRecCard.tiBody.includes('1ብ0') && !seasonRecCard.tiBody.includes('፡፡'));
+
+  // 24c. Format jitter: FLASH_2S & STAT_BRIEF
+  const flashCard = buildExpandedStructuredStory(
+    {
+      phase: 'post',
+      competition: 'PL',
+      home: 'Liverpool',
+      away: 'Manchester City',
+      homeScore: 2,
+      awayScore: 1,
+      events: [{ min: 89, type: 'Goal', player: 'Mohamed Salah', team: 'Liverpool' }],
+      keyPlayer: 'Mohamed Salah',
+      keyTeam: 'Liverpool',
+      keyMinute: 89,
+      consequenceSummary: 'Liverpool claim late 3 points',
+    },
+    { seedKey: 'flash_1', dryRun: true }
+  );
+  assert.equal(flashCard.format, 'FLASH_2S');
+  assert.ok(flashCard.tiBody.includes('89') && flashCard.tiBody.includes('2ብ1') && !flashCard.tiBody.includes('፡፡'));
+
+  const statBriefCard = buildExpandedStructuredStory(
+    {
+      phase: 'pre',
+      competition: 'PL',
+      home: 'Everton',
+      away: 'Liverpool',
+      h2h: { total: 10, winlessStreak: 7, yearsSinceLastWin: 5, lastMeetingScore: '0-2' },
+      consequenceSummary: 'Everton seek first derby win in 5 years',
+    },
+    { seedKey: 'stat_brief_1', dryRun: true }
+  );
+  assert.equal(statBriefCard.format, 'STAT_BRIEF');
+  assert.ok(statBriefCard.tiBody.includes('•') && !statBriefCard.tiBody.includes('፡፡'));
+
+  // 24d. Hybrid verifier: default $0 GPU template, clean mock LLM pass, and dirty mock LLM fallback
+  const defaultHybrid = await renderStructuredStoryHybrid(flashCard.factBrief, { fallbackTemplate: flashCard.tiBody });
+  assert.equal(defaultHybrid.renderSource, 'template');
+
+  const cleanHybrid = await renderStructuredStoryHybrid(flashCard.factBrief, {
+    fallbackTemplate: flashCard.tiBody,
+    llmGenerator: async () => flashCard.tiBody,
+  });
+  assert.equal(cleanHybrid.renderSource, 'llm');
+  assert.equal(cleanHybrid.verifierFailures.length, 0);
+
+  const badHybrid = await renderStructuredStoryHybrid(flashCard.factBrief, {
+    fallbackTemplate: flashCard.tiBody,
+    llmGenerator: async () => 'ሊቨርፑል ንማንቸስተር ሲቲ 3ብ0 ስዒራ፡፡ ዓቢ ዓወት ኣመዝጊባ።', // flipped score, dropped min 89, leaked ::
+  });
+  assert.equal(badHybrid.renderSource, 'template_fallback');
+  assert.equal(badHybrid.text, flashCard.tiBody);
+  assert.ok(badHybrid.verifierFailures.includes('double_geez_colon'));
+  assert.ok(badHybrid.verifierFailures.includes('score_mismatch:2-1'));
+  assert.ok(badHybrid.verifierFailures.includes('minute_missing:89'));
+
+  console.log('ALL Multi-Angle Blending, Season-Extremes, Format Jitter & Hybrid Verifier tests PASSED (24/24).');
+
+  if (process.env.PRINT_V6_HYBRID_SAMPLES === '1') {
+    console.log('\n=== 4 DRY-RUN SAMPLE CARDS + HYBRID FALLBACK TRACE ===');
+    console.log(`\n[1. MULTI-ANGLE BLEND (${multiAngleCard.primaryAngle} + ${multiAngleCard.secondaryAngle}) | ${multiAngleCard.format}]\n${multiAngleCard.tiBody}\nFACT_BRIEF: ${JSON.stringify(multiAngleCard.factBrief)}`);
+    console.log(`\n[2. SEASON RECORD (${seasonRecCard.primaryAngle} | ${seasonRecCard.seasonRecord.metric}=${seasonRecCard.seasonRecord.value}%) | ${seasonRecCard.format}]\n${seasonRecCard.tiBody}\nFACT_BRIEF: ${JSON.stringify(seasonRecCard.factBrief)}`);
+    console.log(`\n[3. FLASH_2S (${flashCard.primaryAngle})]\n${flashCard.tiBody}`);
+    console.log(`\n[4. STAT_BRIEF (${statBriefCard.primaryAngle})]\n${statBriefCard.tiBody}`);
+    console.log(`\n[5. HYBRID VERIFIER FALLBACK TRACE]\n${JSON.stringify({ renderSource: badHybrid.renderSource, verifierFailures: badHybrid.verifierFailures, fellBackToTemplate: badHybrid.text === flashCard.tiBody }, null, 2)}`);
+  }
+
+  if (process.env.PRINT_V6_SAMPLES === '1') {
+    console.log('\n=== FILTERED CYCLING RSS CANDIDATES (sport: cycling) ===');
+    for (const c of cycParsed) {
+      console.log(`- [${c.tag} | sport=${c.sport}] RAW: ${c.enTitle} -> CLEAN: ${c.enBody}`);
+    }
+    console.log('\n=== 6 VARIED $0 GPU SAMPLE TIGRIGNA CARDS + FACT BRIEFS ===');
+    for (const s of builtSamples) {
+      console.log(`\n[${s.angle}] (${s.skeletonId})\nTI: ${s.tiBody}\nFACT_BRIEF: ${JSON.stringify(s.factBrief)}`);
+    }
+  }
 }
 
 main().catch((err) => {

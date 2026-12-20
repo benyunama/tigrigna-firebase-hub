@@ -493,7 +493,32 @@ function loadConfiguredFeedsWithMeta(opmlPath = DEFAULT_OPML_PATH) {
   } catch {
     // Fall back to default curated football feeds
   }
-  return { feeds: [...DEFAULT_FOOTBALL_FEEDS], source: 'default_fallback', opmlPath };
+  return { feeds: [...DEFAULT_FOOTBALL_FEEDS, ...DEFAULT_CYCLING_FEEDS], source: 'default_fallback', opmlPath };
+}
+
+const DEFAULT_CYCLING_FEEDS = [
+  { tag: 'CYC', sport: 'cycling', sourceName: 'Cyclingnews', url: 'https://www.cyclingnews.com/feeds.xml' },
+  { tag: 'CYC', sport: 'cycling', sourceName: 'Cycling Weekly', url: 'https://www.cyclingweekly.com/feeds.xml' },
+  { tag: 'CYC', sport: 'cycling', sourceName: 'Velowire', url: 'https://www.velowire.com/rss.php?l=en' },
+  { tag: 'CYC', sport: 'cycling', sourceName: 'BBC Sport Cycling', url: 'https://feeds.bbci.co.uk/sport/cycling/rss.xml' },
+];
+
+const CYCLING_GEAR_PROMO_RE =
+  /\b(?:review|best\s+|buying\s+guide|deal|deals|black\s+friday|cyber\s+monday|discount|sponsored|affiliate|save\s+\d+%|buyer['’]?s\s+guide|tested|hands-?on)\b/i;
+
+function isCyclingGearOrPromoNoise(enTitle, enSnippet) {
+  const title = String(enTitle || '').trim();
+  const snippet = String(enSnippet || '').trim();
+  const combined = `${title} ${snippet}`;
+  if (CYCLING_GEAR_PROMO_RE.test(combined)) {
+    return { reject: true, reason: 'cycling_gear_or_promo' };
+  }
+  const cleanRes = cleanTruncatedExcerpt(snippet);
+  const body = cleanRes.text || snippet;
+  if (cleanRes.midSentenceTruncated || body.length < 60 || body.split(/\s+/).filter(Boolean).length < 10) {
+    return { reject: true, reason: 'cycling_truncated_or_stub' };
+  }
+  return { reject: false, reason: '' };
 }
 
 function loadConfiguredFeeds(opmlPath = DEFAULT_OPML_PATH) {
@@ -2151,15 +2176,30 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       continue;
     }
 
-    if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) {
-      bumpRejection(diagnostics, 'non_football');
-      continue;
-    }
+    const isCyclingFeed =
+      String(feedMeta?.sport || '').toLowerCase() === 'cycling' ||
+      String(tag || '').toUpperCase() === 'CYC' ||
+      /cyclingnews|cyclingweekly|velowire|sport\/cycling/i.test(String(feedMeta?.url || ''));
+    const sport = isCyclingFeed ? 'cycling' : 'football';
+    const itemTag = isCyclingFeed ? 'CYC' : tag;
 
-    const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
-    if (editorialCheck.reject) {
-      bumpRejection(diagnostics, editorialCheck.reason || 'editorial_fluff');
-      continue;
+    if (isCyclingFeed) {
+      const cycCheck = isCyclingGearOrPromoNoise(enTitle, enSnippet);
+      if (cycCheck.reject) {
+        bumpRejection(diagnostics, cycCheck.reason || 'cycling_noise');
+        continue;
+      }
+    } else {
+      if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) {
+        bumpRejection(diagnostics, 'non_football');
+        continue;
+      }
+
+      const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
+      if (editorialCheck.reject) {
+        bumpRejection(diagnostics, editorialCheck.reason || 'editorial_fluff');
+        continue;
+      }
     }
 
     const cleanSnippet = cleanTruncatedExcerpt(enSnippet).text || enSnippet;
@@ -2179,9 +2219,10 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
 
     items.push({
       articleId,
+      sport,
       type: 'NEWS',
-      tag,
-      src: feedMeta.sourceName || tag,
+      tag: itemTag,
+      src: feedMeta.sourceName || itemTag,
       url,
       publishedAt,
       enTitle: summarized.headline || enTitle,
@@ -4177,6 +4218,8 @@ module.exports = {
   STANDINGS_LEAGUES,
   TABLE_LEAGUES,
   DEFAULT_FOOTBALL_FEEDS,
+  DEFAULT_CYCLING_FEEDS,
+  isCyclingGearOrPromoNoise,
   SPORTS_RSS_FEEDS: DEFAULT_FOOTBALL_FEEDS,
   FOOTBALL_TI_GLOSSARY,
   MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT,

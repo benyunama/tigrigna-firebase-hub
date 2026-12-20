@@ -3785,6 +3785,64 @@ function buildPlUclFormulaStories({
   return selected.map(({ _priority, ...clean }) => clean);
 }
 
+const {
+  createApiFootballBudget,
+  fetchApiFootballH2H,
+  fetchApiFootballFixtureDetails,
+  fetchApiFootballInjuries,
+} = require('./api-football');
+
+/**
+ * Quota-safe secondary enrichment via API-Football:
+ * Called ONLY for high-priority/marquee matches or when ESPN /summary lacks
+ * events/stats/H2H. Returns empty map cleanly when `API_FOOTBALL_KEY` is unset.
+ */
+async function enrichMarqueeMatchesWithApiFootball({
+  matches = [],
+  env = process.env,
+  db = null,
+  maxCalls = 12,
+  fetchImpl = fetch,
+  logger = console,
+} = {}) {
+  const enrichedByMatchId = {};
+  if (!String(env?.API_FOOTBALL_KEY || '').trim()) {
+    return { enabled: false, callsUsed: 0, enrichedByMatchId };
+  }
+
+  const budget = createApiFootballBudget(maxCalls);
+  const opts = { env, db, budget, fetchImpl, logger };
+
+  for (const m of Array.isArray(matches) ? matches : []) {
+    if (!budget.canCall()) break;
+    const isMarquee = Boolean(m?.isMarquee || m?.priority >= 85);
+    const lacksEventsOrStats = !Array.isArray(m?.events) || m.events.length === 0 || !m?.stats;
+    if (!isMarquee && !lacksEventsOrStats) continue;
+
+    const entry = {};
+    if (m?.apiFootballFixtureId && lacksEventsOrStats && budget.canCall()) {
+      entry.details = await fetchApiFootballFixtureDetails(m.apiFootballFixtureId, opts);
+    }
+    if (m?.homeApiTeamId && m?.awayApiTeamId && !m?.h2h && budget.canCall()) {
+      entry.h2h = await fetchApiFootballH2H(m.homeApiTeamId, m.awayApiTeamId, 10, opts);
+    }
+    if (m?.apiFootballFixtureId && m?.isUpcomingPreview && isMarquee && budget.canCall()) {
+      entry.injuries = await fetchApiFootballInjuries(m.apiFootballFixtureId, opts);
+    }
+    if (Object.keys(entry).length > 0) {
+      enrichedByMatchId[String(m.id || m.apiFootballFixtureId)] = entry;
+    }
+  }
+
+  return {
+    enabled: true,
+    callsUsed: budget.used,
+    cacheHits: budget.cacheHits,
+    cacheMisses: budget.cacheMisses,
+    enrichedByMatchId,
+  };
+}
+
 module.exports = {
   DEFAULT_ADAPTER_TIMEOUT_MS,
   FPL_FIXTURES_TIMEOUT_MS,
@@ -3840,6 +3898,7 @@ module.exports = {
   fetchFotMobPlUcl,
   fetchFootballChartsPl,
   fetchHighlightlyPlUcl,
+  enrichMarqueeMatchesWithApiFootball,
   fetchAllPlUclSources,
   buildEspnBoxScoreStories,
   buildFplMatchScorersStories,
