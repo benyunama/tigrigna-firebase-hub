@@ -3709,6 +3709,54 @@ async function main() {
   }
   console.log(`ALL 100% Tigrigna Club Name checks PASSED (${mustBeTiClubs.length}/${mustBeTiClubs.length} clubs, 0 English fallback).`);
 
+  // 27. Google News cleanup, Anti-Politics filter & Horn of Africa Priority Boost
+  const { isPoliticalNoise, isHornPriorityMatch, cleanGoogleNewsTitle } = require('./sports-feed');
+  assert.equal(cleanGoogleNewsTitle('Biniam Girmay wins sprint finish - Cyclingnews'), 'Biniam Girmay wins sprint finish');
+  assert.equal(isPoliticalNoise('Abiy Ahmed warns Eritrea in parliament', 'Diplomatic tension'), true);
+  assert.equal(isHornPriorityMatch('NSN Cycling Team announces roster with Biniam Girmay', ''), true);
+  assert.equal(isHornPriorityMatch('Movistar Team confirms Natnael Tesfatsion for Giro', ''), true);
+  assert.equal(isHornPriorityMatch('Dawit Seare and Yomif Kejelcha set for 5000m clash', ''), true);
+
+  const gnewsXml = `<?xml version="1.0"?><rss version="2.0"><channel>
+    <item>
+      <title>Biniam Girmay leads NSN Cycling Team sprint train - Cyclingnews</title>
+      <link>https://news.google.com/rss/articles/biniam-nsn-1</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>&lt;a href="https://cyclingnews.com"&gt;Cyclingnews&lt;/a&gt;</description>
+    </item>
+    <item>
+      <title>Abiy Ahmed warns Eritrea in parliament - Reuters</title>
+      <link>https://news.google.com/rss/articles/politics-1</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Political speech in parliament regarding Eritrea.</description>
+    </item>
+    <item>
+      <title>Kaupo TIISLÄR - World Athletics</title>
+      <link>https://worldathletics.org/athletes/estonia/kaupo-tiislar</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Profile</description>
+    </item>
+    <item>
+      <title>TRIYANINGSIH - World Athletics</title>
+      <link>https://news.google.com/rss/articles/profile-short</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Profile</description>
+    </item>
+    <item>
+      <title>Yomif Kejelcha and Dawit Seare headline Diamond League 5000m - BBC Sport</title>
+      <link>https://news.google.com/rss/articles/kejelcha-seare-1</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>&lt;a href="https://bbc.co.uk"&gt;BBC Sport&lt;/a&gt;</description>
+    </item>
+  </channel></rss>`;
+  const gnewsParsed = parseRssXml(gnewsXml, { tag: 'CYC', sport: 'cycling', sourceType: 'google_news', sourceName: 'Google News', url: 'https://news.google.com/rss/search?q=biniam' }, { now: plNow });
+  assert.equal(gnewsParsed.length, 2, 'Google News parser must drop political & 1-2 word profile items and keep 2 Horn sports items');
+  assert.equal(gnewsParsed[0].hornHighlight, true);
+  assert.ok(gnewsParsed[0].editorialPriority >= 90, 'Horn highlight must receive +20 editorialPriority boost');
+  assert.ok(!gnewsParsed[0].enTitle.includes(' - Cyclingnews'), 'Google News publisher suffix must be stripped');
+  assert.equal(isHornPriorityMatch('World Athletics announces 2026 Diamond League schedule', ''), false, 'Generic World Athletics story must NOT trigger hornHighlight');
+  console.log('ALL Google News Cleanup, Profile Filter, Anti-Politics & Horn of Africa Priority Boost tests PASSED (27/27).');
+
   if (process.env.PRINT_V6_HYBRID_SAMPLES === '1') {
     console.log('\n=== 4 DRY-RUN SAMPLE CARDS + HYBRID FALLBACK TRACE ===');
     console.log(`\n[1. MULTI-ANGLE BLEND (${multiAngleCard.primaryAngle} + ${multiAngleCard.secondaryAngle}) | ${multiAngleCard.format}]\n${multiAngleCard.tiBody}\nFACT_BRIEF: ${JSON.stringify(multiAngleCard.factBrief)}`);

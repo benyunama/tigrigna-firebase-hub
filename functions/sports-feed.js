@@ -518,6 +518,32 @@ const CELEBRITY_FLUFF_RE =
 const ATHLETICS_GEAR_PROMO_RE =
   /\b(?:shoe\s+review|running\s+shoes?\s+review|best\s+running\s+shoes?|buying\s+guide|deal|deals|black\s+friday|discount|sponsored|affiliate|save\s+\d+%|tested|hands-?on)\b/i;
 
+const ANTI_POLITICS_RE =
+  /\b(?:parliament|president|prime\s+minister|military|diplomacy|war|sanctions|election|minister|embassy|abiy\s+ahmed|isaias\s+afwerki|geopolitics|armed\s+conflict)\b/i;
+
+const HORN_PRIORITY_PATTERNS =
+  /\b(?:biniam\s+girmay|natnael\s+tesfatsion|henok\s+mulubrhan|amanuel\s+ghebreigzabhier|merhawi\s+kudus|tsgabu\s+grmay|dawit\s+yemane|eritrea(?:n)?|ethiopia(?:n)?|nsn\s+cycling(?:\s+team)?|movistar\s+team|xds\s+astana|lidl-?trek|team\s+amani|dawit\s+seare|saymon\s+amanuel|yomif\s+kejelcha|selemon\s+barega|lamecha\s+girma|hagos\s+gebrhiwet|berihu\s+aregawi|tigst\s+assefa|gudaf\s+tsegay|likina\s+amebaw|hawi\s+feysa|aron\s+kifle|rahel\s+daniel|great\s+ethiopian\s+run)\b/i;
+
+const MAJOR_GLOBAL_MEET_PATTERNS =
+  /\b(?:diamond\s+league|world\s+athletics|world\s+marathon\s+majors|marathon|tour\s+de\s+france|giro\s+d['’]italia|vuelta\s+a\s+espana|worldtour)\b/i;
+
+const ATHLETE_PROFILE_URL_RE = /\/(?:athletes?|riders?|profiles?)\//i;
+
+function isPoliticalNoise(enTitle, enSnippet) {
+  return ANTI_POLITICS_RE.test(`${enTitle || ''} ${enSnippet || ''}`);
+}
+
+function isHornPriorityMatch(enTitle, enSnippet) {
+  return HORN_PRIORITY_PATTERNS.test(`${enTitle || ''} ${enSnippet || ''}`);
+}
+
+function cleanGoogleNewsTitle(rawTitle) {
+  return String(rawTitle || '')
+    .replace(/\s+[-–—|]\s+[A-Za-z0-9 .,'&/-]{2,45}$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isWomensFootballNoise(enTitle, enSnippet, url = '') {
   return WOMENS_FOOTBALL_HARD_BLOCK_RE.test(`${enTitle || ''} ${enSnippet || ''} ${url || ''}`);
 }
@@ -2208,17 +2234,44 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       bumpRejection(diagnostics, 'invalid_date');
       continue;
     }
-    if (nowMs - publishedAt.getTime() > maxAgeMs) {
+    const effectiveMaxAgeMs =
+      /news\.google\.com\/rss.*when:7d/i.test(String(feedMeta?.url || '')) ? 168 * 3600 * 1000 : maxAgeMs;
+    if (nowMs - publishedAt.getTime() > effectiveMaxAgeMs) {
       bumpRejection(diagnostics, 'too_old');
       continue;
     }
 
+    const isGoogleNews =
+      String(feedMeta?.sourceType || '').toLowerCase() === 'google_news' ||
+      /news\.google\.com\/rss/i.test(String(feedMeta?.url || ''));
+
+    let cleanTitle = enTitle;
+    let workingSnippet = enSnippet;
+    if (isGoogleNews) {
+      cleanTitle = cleanGoogleNewsTitle(enTitle);
+      // Reject 1-3 word athlete profile pages and non-news profile URLs
+      const titleWords = cleanTitle.split(/\s+/).filter(Boolean);
+      if (titleWords.length < 4 || ATHLETE_PROFILE_URL_RE.test(url)) {
+        bumpRejection(diagnostics, 'google_news_profile_or_short_title');
+        continue;
+      }
+      // Strip Google News HTML anchor boilerplate from description
+      workingSnippet = String(enSnippet || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (isPoliticalNoise(cleanTitle, workingSnippet)) {
+        bumpRejection(diagnostics, 'politics_blocked');
+        continue;
+      }
+    }
+
     // Hard global blocks: zero women's football, zero celebrity/Hollywood fluff
-    if (isWomensFootballNoise(enTitle, enSnippet, url)) {
+    if (isWomensFootballNoise(cleanTitle, workingSnippet, url)) {
       bumpRejection(diagnostics, 'womens_football_blocked');
       continue;
     }
-    if (isCelebrityFluff(enTitle, enSnippet)) {
+    if (isCelebrityFluff(cleanTitle, workingSnippet)) {
       bumpRejection(diagnostics, 'celebrity_fluff');
       continue;
     }
@@ -2226,40 +2279,48 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
     const isCyclingFeed =
       String(feedMeta?.sport || '').toLowerCase() === 'cycling' ||
       String(tag || '').toUpperCase() === 'CYC' ||
-      /cyclingnews|cyclingweekly|velowire|sport\/cycling/i.test(String(feedMeta?.url || ''));
+      /cyclingnews|cyclingweekly|velowire|sport\/cycling|biniam|movistar|astana|amani/i.test(String(feedMeta?.url || ''));
     const isAthleticsFeed =
       String(feedMeta?.sport || '').toLowerCase() === 'athletics' ||
       String(tag || '').toUpperCase() === 'ATHL' ||
-      /athleticsweekly|letsrun|worldathletics|sport\/athletics/i.test(String(feedMeta?.url || ''));
+      /athleticsweekly|letsrun|worldathletics|athletics\.africa|sport\/athletics|kejelcha|seare|diamond\+league/i.test(String(feedMeta?.url || ''));
     const sport = isCyclingFeed ? 'cycling' : isAthleticsFeed ? 'athletics' : 'football';
     const itemTag = isCyclingFeed ? 'CYC' : isAthleticsFeed ? 'ATHL' : tag;
+    const hornMatch = (isCyclingFeed || isAthleticsFeed) && isHornPriorityMatch(cleanTitle, workingSnippet);
+
+    if (isCyclingFeed || isAthleticsFeed) {
+      if (isPoliticalNoise(cleanTitle, workingSnippet)) {
+        bumpRejection(diagnostics, 'politics_blocked');
+        continue;
+      }
+    }
 
     if (isCyclingFeed) {
-      const cycCheck = isCyclingGearOrPromoNoise(enTitle, enSnippet);
-      if (cycCheck.reject) {
+      const cycCheck = isCyclingGearOrPromoNoise(cleanTitle, workingSnippet);
+      if (cycCheck.reject && !(isGoogleNews && hornMatch && cycCheck.reason === 'cycling_truncated_or_stub')) {
         bumpRejection(diagnostics, cycCheck.reason || 'cycling_noise');
         continue;
       }
     } else if (isAthleticsFeed) {
-      const athlCheck = isAthleticsGearOrPromoNoise(enTitle, enSnippet);
-      if (athlCheck.reject) {
+      const athlCheck = isAthleticsGearOrPromoNoise(cleanTitle, workingSnippet);
+      if (athlCheck.reject && !(isGoogleNews && hornMatch && athlCheck.reason === 'athletics_truncated_or_stub')) {
         bumpRejection(diagnostics, athlCheck.reason || 'athletics_noise');
         continue;
       }
     } else {
-      if (feedMeta.footballOnly && !isFootballStory(enTitle, enSnippet)) {
+      if (feedMeta.footballOnly && !isFootballStory(cleanTitle, workingSnippet)) {
         bumpRejection(diagnostics, 'non_football');
         continue;
       }
 
-      const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
+      const editorialCheck = isEditorialClickbaitOrFluff(cleanTitle, workingSnippet);
       if (editorialCheck.reject) {
         bumpRejection(diagnostics, editorialCheck.reason || 'editorial_fluff');
         continue;
       }
     }
 
-    const cleanSnippet = cleanTruncatedExcerpt(enSnippet).text || enSnippet;
+    const cleanSnippet = cleanTruncatedExcerpt(workingSnippet).text || workingSnippet || cleanTitle;
 
     const articleId = buildArticleId(url);
     if (seenIds.has(articleId)) {
@@ -2268,11 +2329,18 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
     }
     seenIds.add(articleId);
 
-    const summarized = summarizeEnglishForTranslation(enTitle, cleanSnippet, { maxSentences: 3 });
-    const leadCheck = needsInlineLead(enTitle, summarized.enBody);
+    const summarized = summarizeEnglishForTranslation(cleanTitle, cleanSnippet, { maxSentences: 3 });
+    const leadCheck = needsInlineLead(cleanTitle, summarized.enBody);
     const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
     const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
-    const badgeInfo = classifyStoryBadge(summarized.headline || enTitle, fullEnBody, { type: 'NEWS' });
+    const badgeInfo = classifyStoryBadge(summarized.headline || cleanTitle, fullEnBody, { type: 'NEWS' });
+    const basePrio = Number(badgeInfo?.editorialPriority) || 75;
+    const isMajorMeet = (isCyclingFeed || isAthleticsFeed) && !hornMatch && MAJOR_GLOBAL_MEET_PATTERNS.test(`${cleanTitle} ${workingSnippet}`);
+    const editorialPriority = hornMatch
+      ? Math.min(95, basePrio + 20)
+      : isMajorMeet
+        ? Math.min(82, basePrio + 5)
+        : basePrio;
 
     items.push({
       articleId,
@@ -2280,6 +2348,9 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       type: 'NEWS',
       tag: itemTag,
       src: feedMeta.sourceName || itemTag,
+      ...(isGoogleNews ? { sourceType: 'google_news' } : {}),
+      ...(hornMatch ? { hornHighlight: true } : {}),
+      editorialPriority,
       url,
       publishedAt,
       enTitle: summarized.headline || enTitle,
@@ -4281,6 +4352,10 @@ module.exports = {
   isAthleticsGearOrPromoNoise,
   isWomensFootballNoise,
   isCelebrityFluff,
+  HORN_PRIORITY_PATTERNS,
+  isPoliticalNoise,
+  isHornPriorityMatch,
+  cleanGoogleNewsTitle,
   SPORTS_RSS_FEEDS: DEFAULT_FOOTBALL_FEEDS,
   FOOTBALL_TI_GLOSSARY,
   MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT,

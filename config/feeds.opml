@@ -28,11 +28,18 @@
       <outline type="rss" text="Cycling Weekly" title="CYC" xmlUrl="https://www.cyclingweekly.com/feeds.xml" htmlUrl="https://www.cyclingweekly.com" />
       <outline type="rss" text="Velowire" title="CYC" xmlUrl="https://www.velowire.com/rss.php?l=en" htmlUrl="https://www.velowire.com" />
       <outline type="rss" text="BBC Sport Cycling" title="CYC" xmlUrl="https://feeds.bbci.co.uk/sport/cycling/rss.xml" htmlUrl="https://www.bbc.co.uk/sport/cycling" />
+      <outline type="rss" text="Escape Collective" title="CYC" xmlUrl="https://escapecollective.com/feed/" htmlUrl="https://escapecollective.com" />
+      <outline type="rss" text="Google News World Cycling" title="CYC" xmlUrl="https://news.google.com/rss/search?q=(%22Tour+de+France%22+OR+%22Giro+d%27Italia%22+OR+%22Vuelta+a+Espana%22+OR+%22WorldTour%22)+cycling+-women+-femmes+-politics+when:3d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" htmlUrl="https://news.google.com" />
+      <outline type="rss" text="Google News Horn Cycling Riders" title="CYC" xmlUrl="https://news.google.com/rss/search?q=(%22Biniam+Girmay%22+OR+%22Natnael+Tesfatsion%22+OR+%22Henok+Mulubrhan%22+OR+%22Amanuel+Ghebreigzabhier%22+OR+%22Merhawi+Kudus%22+OR+%22Tsgabu+Grmay%22+OR+%22Eritrea+cycling%22+OR+%22Ethiopia+cycling%22)+cycling+-politics+-war+when:7d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" htmlUrl="https://news.google.com" />
+      <outline type="rss" text="Google News Cycling Pro Teams" title="CYC" xmlUrl="https://news.google.com/rss/search?q=(%22NSN+Cycling+Team%22+OR+%22Movistar+Team%22+OR+%22XDS+Astana%22+OR+%22Lidl-Trek%22+OR+%22Team+Amani%22)+cycling+-women+-femmes+-politics+when:7d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" htmlUrl="https://news.google.com" />
     </outline>
     <outline text="Athletics" title="Athletics">
       <outline type="rss" text="BBC Sport Athletics" title="ATHL" xmlUrl="https://feeds.bbci.co.uk/sport/athletics/rss.xml" htmlUrl="https://www.bbc.co.uk/sport/athletics" />
       <outline type="rss" text="Athletics Weekly" title="ATHL" xmlUrl="https://athleticsweekly.com/feed/" htmlUrl="https://athleticsweekly.com" />
       <outline type="rss" text="LetsRun" title="ATHL" xmlUrl="https://www.letsrun.com/feed/" htmlUrl="https://www.letsrun.com" />
+      <outline type="rss" text="Athletics Africa" title="ATHL" xmlUrl="https://www.athletics.africa/feed" htmlUrl="https://www.athletics.africa" />
+      <outline type="rss" text="Google News World Athletics" title="ATHL" xmlUrl="https://news.google.com/rss/search?q=(%22Diamond+League%22+OR+%22World+Athletics%22+OR+%22World+Marathon+Majors%22)+athletics+-politics+when:3d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" htmlUrl="https://news.google.com" />
+      <outline type="rss" text="Google News Horn Athletics" title="ATHL" xmlUrl="https://news.google.com/rss/search?q=((Eritrea+OR+Eritrean+OR+Ethiopia+OR+Ethiopian+OR+%22Dawit+Seare%22+OR+%22Saymon+Amanuel%22+OR+%22Yomif+Kejelcha%22+OR+%22Selemon+Barega%22+OR+%22Lamecha+Girma%22+OR+%22Hagos+Gebrhiwet%22+OR+%22Tigst+Assefa%22+OR+%22Gudaf+Tsegay%22)+AND+(athletics+OR+marathon+OR+%22Diamond+League%22+OR+%22World+Athletics%22+OR+5000m+OR+10000m+OR+5km))+-politics+-war+-parliament+when:7d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" htmlUrl="https://news.google.com" />
     </outline>
   </body>
 </opml>
