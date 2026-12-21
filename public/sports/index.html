@@ -11,9 +11,9 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://leonfootball.web.app/">
 <meta name="twitter:card" content="summary">
-<title>LEON FOOTBALL</title>
-<link rel="icon" type="image/svg+xml" href="./favicon.svg?v=6.3">
-<link rel="stylesheet" href="./styles.css?v=6.3">
+<title>ሊዮን ስፖርት — LEON SPORTS</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg?v=6.4">
+<link rel="stylesheet" href="./styles.css?v=6.4">
 </head>
 <body>
 <header class="hdr">
@@ -40,8 +40,15 @@
     <button class="flt" data-f="NEWS" type="button">NEWS</button>
     <span id="meta" class="meta">LOADING...</span>
   </nav>
+  <div id="sportBar" class="bar sport-bar" role="tablist" aria-label="Sports filter">
+    <button class="sflt on" data-s="ALL" type="button">ኵሉ</button>
+    <button class="sflt" data-s="football" type="button">⚽ ኵዕሶ እግሪ</button>
+    <button class="sflt" data-s="cycling" type="button">🚴 ቅድድም ብሽክለታ</button>
+    <button class="sflt" data-s="athletics" type="button">🏃 ኣትለቲክስ</button>
+  </div>
   <div id="lgBar" class="bar lg-bar hide" role="tablist" aria-label="League filter"></div>
 </header>
+<section id="articleView" class="art-view hide" aria-label="Article reader"></section>
 <section id="adminBar" class="adm-bar hide" aria-label="Admin toolbar"></section>
 <section id="liveStrip" class="live-strip hide" aria-label="Live Premier League matches"></section>
 <section id="glossPanel" class="gloss hide" aria-label="Football glossary"></section>
@@ -50,6 +57,6 @@
   <span id="ftrBrand" class="ftr-brand">LEON FOOTBALL</span>
   <span>MATCH DATA: <a href="https://www.football-data.org/" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a> · NEWS VIA RSS LINKS</span>
 </footer>
-<script src="./app.js?v=6.3" defer></script>
+<script src="./app.js?v=6.4" defer></script>
 </body>
 </html>

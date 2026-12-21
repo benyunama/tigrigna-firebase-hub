@@ -29,5 +29,10 @@
       <outline type="rss" text="Velowire" title="CYC" xmlUrl="https://www.velowire.com/rss.php?l=en" htmlUrl="https://www.velowire.com" />
       <outline type="rss" text="BBC Sport Cycling" title="CYC" xmlUrl="https://feeds.bbci.co.uk/sport/cycling/rss.xml" htmlUrl="https://www.bbc.co.uk/sport/cycling" />
     </outline>
+    <outline text="Athletics" title="Athletics">
+      <outline type="rss" text="BBC Sport Athletics" title="ATHL" xmlUrl="https://feeds.bbci.co.uk/sport/athletics/rss.xml" htmlUrl="https://www.bbc.co.uk/sport/athletics" />
+      <outline type="rss" text="Athletics Weekly" title="ATHL" xmlUrl="https://athleticsweekly.com/feed/" htmlUrl="https://athleticsweekly.com" />
+      <outline type="rss" text="LetsRun" title="ATHL" xmlUrl="https://www.letsrun.com/feed/" htmlUrl="https://www.letsrun.com" />
+    </outline>
   </body>
 </opml>

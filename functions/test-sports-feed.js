@@ -245,7 +245,7 @@ async function main() {
     assert.equal(loadedTags.has(removedTag), false, `Pruned feed ${removedTag} must NOT remain in config/feeds.opml`);
   }
   for (const f of [...DEFAULT_FOOTBALL_FEEDS, ...SPORTS_RSS_FEEDS, ...loadedFeeds]) {
-    assert.equal(/athletics|nfl/i.test(`${f.id} ${f.url}`), false);
+    assert.equal(/\bnfl\b/i.test(`${f.id} ${f.url}`), false);
     assert.ok(f.tag && f.tag.length >= 2 && f.tag.length <= 5, `Tag out of 2-5 char range: ${f.tag}`);
   }
   assert.equal(deriveShortTag('Sky Sports Football', 'https://www.skysports.com/rss'), 'SKY');
@@ -3665,6 +3665,33 @@ async function main() {
   assert.ok(badHybrid.verifierFailures.includes('minute_missing:89'));
 
   console.log('ALL Multi-Angle Blending, Season-Extremes, Format Jitter & Hybrid Verifier tests PASSED (24/24).');
+
+  // 25. Hard Women's Football block, Celebrity fluff block & Athletics (ATHL) RSS + gear filter
+  const { isWomensFootballNoise, isCelebrityFluff, isAthleticsGearOrPromoNoise } = require('./sports-feed');
+  assert.equal(isWomensFootballNoise('Chelsea Women beat Arsenal in Barclays WSL', 'WSL title race heats up'), true);
+  assert.equal(isWomensFootballNoise('Arsenal beat Chelsea 2-1 in Premier League', 'Bukayo Saka scored late'), false);
+  assert.equal(isCelebrityFluff('Hollywood actor reveals football fandom at Dune Part Two premiere', 'Red carpet interview'), true);
+  assert.equal(isAthleticsGearOrPromoNoise('Best running shoes 2026: Buying guide & Black Friday deals', 'Our shoe review team tested 10 carbon shoes.').reject, true);
+
+  const athlXml = `<?xml version="1.0"?><rss version="2.0"><channel>
+    <item>
+      <title>Jakob Ingebrigtsen clocks 3:27.14 in 1500m Diamond League victory</title>
+      <link>https://www.bbc.co.uk/sport/athletics/ingebrigtsen-1500m</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Norway's Jakob Ingebrigtsen ran a blistering 3:27.14 to win the men's 1500m at the Diamond League meeting in Oslo ahead of the World Championships.</description>
+    </item>
+    <item>
+      <title>Best running shoes 2026: Shoe review and buying guide</title>
+      <link>https://athleticsweekly.com/best-running-shoes-2026</link>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+      <description>Our shoe review team tested the latest carbon-plated marathon shoes with affiliate discount deals.</description>
+    </item>
+  </channel></rss>`;
+  const athlParsed = parseRssXml(athlXml, { tag: 'ATHL', sport: 'athletics', sourceName: 'BBC Sport Athletics', url: 'https://feeds.bbci.co.uk/sport/athletics/rss.xml' }, { now: plNow });
+  assert.equal(athlParsed.length, 1, 'Athletics parser must keep 1 track news item and drop 1 shoe-review promo');
+  assert.equal(athlParsed[0].sport, 'athletics');
+  assert.equal(athlParsed[0].tag, 'ATHL');
+  console.log('ALL Hard Women\'s Football Block, Celebrity Filter & Athletics (ATHL) RSS tests PASSED (25/25).');
 
   if (process.env.PRINT_V6_HYBRID_SAMPLES === '1') {
     console.log('\n=== 4 DRY-RUN SAMPLE CARDS + HYBRID FALLBACK TRACE ===');

@@ -493,7 +493,7 @@ function loadConfiguredFeedsWithMeta(opmlPath = DEFAULT_OPML_PATH) {
   } catch {
     // Fall back to default curated football feeds
   }
-  return { feeds: [...DEFAULT_FOOTBALL_FEEDS, ...DEFAULT_CYCLING_FEEDS], source: 'default_fallback', opmlPath };
+  return { feeds: [...DEFAULT_FOOTBALL_FEEDS, ...DEFAULT_CYCLING_FEEDS, ...DEFAULT_ATHLETICS_FEEDS], source: 'default_fallback', opmlPath };
 }
 
 const DEFAULT_CYCLING_FEEDS = [
@@ -502,6 +502,43 @@ const DEFAULT_CYCLING_FEEDS = [
   { tag: 'CYC', sport: 'cycling', sourceName: 'Velowire', url: 'https://www.velowire.com/rss.php?l=en' },
   { tag: 'CYC', sport: 'cycling', sourceName: 'BBC Sport Cycling', url: 'https://feeds.bbci.co.uk/sport/cycling/rss.xml' },
 ];
+
+const DEFAULT_ATHLETICS_FEEDS = [
+  { tag: 'ATHL', sport: 'athletics', sourceName: 'BBC Sport Athletics', url: 'https://feeds.bbci.co.uk/sport/athletics/rss.xml' },
+  { tag: 'ATHL', sport: 'athletics', sourceName: 'Athletics Weekly', url: 'https://athleticsweekly.com/feed/' },
+  { tag: 'ATHL', sport: 'athletics', sourceName: 'LetsRun', url: 'https://www.letsrun.com/feed/' },
+];
+
+const WOMENS_FOOTBALL_HARD_BLOCK_RE =
+  /\b(?:wsl|barclays\s+wsl|women['’]?s\s+(?:super\s+league|premier\s+league|champions\s+league|world\s+cup|fa\s+cup|football|soccer|team|side|euro)|uwcl|lionesses|wfc|ladies\s+(?:fc|team|football)|female\s+football)\b/i;
+
+const CELEBRITY_FLUFF_RE =
+  /\b(?:hollywood|box\s+office|movie\s+premiere|red\s+carpet|dune\s+(?:part|actor|star)|oscar\s+nominee|grammy|pop\s+star|actor\s+reveals|celebrity\s+fan)\b/i;
+
+const ATHLETICS_GEAR_PROMO_RE =
+  /\b(?:shoe\s+review|running\s+shoes?\s+review|best\s+running\s+shoes?|buying\s+guide|deal|deals|black\s+friday|discount|sponsored|affiliate|save\s+\d+%|tested|hands-?on)\b/i;
+
+function isWomensFootballNoise(enTitle, enSnippet, url = '') {
+  return WOMENS_FOOTBALL_HARD_BLOCK_RE.test(`${enTitle || ''} ${enSnippet || ''} ${url || ''}`);
+}
+
+function isCelebrityFluff(enTitle, enSnippet) {
+  return CELEBRITY_FLUFF_RE.test(`${enTitle || ''} ${enSnippet || ''}`);
+}
+
+function isAthleticsGearOrPromoNoise(enTitle, enSnippet) {
+  const title = String(enTitle || '').trim();
+  const snippet = String(enSnippet || '').trim();
+  if (ATHLETICS_GEAR_PROMO_RE.test(`${title} ${snippet}`)) {
+    return { reject: true, reason: 'athletics_gear_or_promo' };
+  }
+  const cleanRes = cleanTruncatedExcerpt(snippet);
+  const body = cleanRes.text || snippet;
+  if (cleanRes.midSentenceTruncated || body.length < 60 || body.split(/\s+/).filter(Boolean).length < 10) {
+    return { reject: true, reason: 'athletics_truncated_or_stub' };
+  }
+  return { reject: false, reason: '' };
+}
 
 const CYCLING_GEAR_PROMO_RE =
   /\b(?:review|best\s+|buying\s+guide|deal|deals|black\s+friday|cyber\s+monday|discount|sponsored|affiliate|save\s+\d+%|buyer['’]?s\s+guide|tested|hands-?on)\b/i;
@@ -2176,17 +2213,37 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       continue;
     }
 
+    // Hard global blocks: zero women's football, zero celebrity/Hollywood fluff
+    if (isWomensFootballNoise(enTitle, enSnippet, url)) {
+      bumpRejection(diagnostics, 'womens_football_blocked');
+      continue;
+    }
+    if (isCelebrityFluff(enTitle, enSnippet)) {
+      bumpRejection(diagnostics, 'celebrity_fluff');
+      continue;
+    }
+
     const isCyclingFeed =
       String(feedMeta?.sport || '').toLowerCase() === 'cycling' ||
       String(tag || '').toUpperCase() === 'CYC' ||
       /cyclingnews|cyclingweekly|velowire|sport\/cycling/i.test(String(feedMeta?.url || ''));
-    const sport = isCyclingFeed ? 'cycling' : 'football';
-    const itemTag = isCyclingFeed ? 'CYC' : tag;
+    const isAthleticsFeed =
+      String(feedMeta?.sport || '').toLowerCase() === 'athletics' ||
+      String(tag || '').toUpperCase() === 'ATHL' ||
+      /athleticsweekly|letsrun|worldathletics|sport\/athletics/i.test(String(feedMeta?.url || ''));
+    const sport = isCyclingFeed ? 'cycling' : isAthleticsFeed ? 'athletics' : 'football';
+    const itemTag = isCyclingFeed ? 'CYC' : isAthleticsFeed ? 'ATHL' : tag;
 
     if (isCyclingFeed) {
       const cycCheck = isCyclingGearOrPromoNoise(enTitle, enSnippet);
       if (cycCheck.reject) {
         bumpRejection(diagnostics, cycCheck.reason || 'cycling_noise');
+        continue;
+      }
+    } else if (isAthleticsFeed) {
+      const athlCheck = isAthleticsGearOrPromoNoise(enTitle, enSnippet);
+      if (athlCheck.reject) {
+        bumpRejection(diagnostics, athlCheck.reason || 'athletics_noise');
         continue;
       }
     } else {
@@ -4219,7 +4276,11 @@ module.exports = {
   TABLE_LEAGUES,
   DEFAULT_FOOTBALL_FEEDS,
   DEFAULT_CYCLING_FEEDS,
+  DEFAULT_ATHLETICS_FEEDS,
   isCyclingGearOrPromoNoise,
+  isAthleticsGearOrPromoNoise,
+  isWomensFootballNoise,
+  isCelebrityFluff,
   SPORTS_RSS_FEEDS: DEFAULT_FOOTBALL_FEEDS,
   FOOTBALL_TI_GLOSSARY,
   MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT,

@@ -1768,10 +1768,21 @@ function selectWithEditorialAntiRepetition(candidates = [], editorialState = {},
   const selected = [];
   const usedAngles = new Set();
   const usedSkeletons = new Set();
-  for (const item of scored) {
-    if (selected.length >= maxStories) break;
-    if (item.skeletonId && usedSkeletons.has(item.skeletonId)) continue;
-    if (item.angle && usedAngles.has(item.angle) && scored.length > maxStories) continue;
+  const pool = [...scored];
+
+  while (pool.length > 0 && selected.length < maxStories) {
+    const prevSport = selected.length > 0 ? String(selected[selected.length - 1].sport || (selected[selected.length - 1].tag === 'CYC' ? 'cycling' : selected[selected.length - 1].tag === 'ATHL' ? 'athletics' : 'football')) : '';
+    let pickIdx = pool.findIndex((item) => {
+      if (item.skeletonId && usedSkeletons.has(item.skeletonId)) return false;
+      if (item.angle && usedAngles.has(item.angle) && pool.length > maxStories - selected.length) return false;
+      const sp = String(item.sport || (item.tag === 'CYC' ? 'cycling' : item.tag === 'ATHL' ? 'athletics' : 'football'));
+      return !prevSport || sp !== prevSport;
+    });
+    if (pickIdx < 0) {
+      pickIdx = pool.findIndex((item) => !(item.skeletonId && usedSkeletons.has(item.skeletonId)));
+    }
+    if (pickIdx < 0) break;
+    const [item] = pool.splice(pickIdx, 1);
     selected.push(item);
     if (item.angle) usedAngles.add(item.angle);
     if (item.skeletonId) usedSkeletons.add(item.skeletonId);

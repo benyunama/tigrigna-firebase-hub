@@ -710,8 +710,8 @@
 
   function hhmm(iso) {
     const d = iso ? new Date(iso) : new Date();
-    if (Number.isNaN(d.getTime())) return '--:--';
-    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (Number.isNaN(d.getTime())) return '--:-- GMT';
+    return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0') + ' GMT';
   }
 
   function localDayTime(iso) {
@@ -956,8 +956,11 @@
     );
   }
 
+  const ACTIVE_RESULTS_LEAGUES = new Set(['PL', 'PD', 'SA']);
+
   function renderScoreboard(mode) {
-    const all = mode === 'RESULTS' ? S.scoreboard.results : S.scoreboard.fixtures;
+    const rawAll = mode === 'RESULTS' ? S.scoreboard.results : S.scoreboard.fixtures;
+    const all = (Array.isArray(rawAll) ? rawAll : []).filter((m) => ACTIVE_RESULTS_LEAGUES.has(String(m?.comp || '').toUpperCase()));
     renderLeagueBar(all);
     const list = S.league === 'ALL' ? all : all.filter((m) => m.comp === S.league);
     if ($('meta')) $('meta').textContent = '';
@@ -3268,6 +3271,132 @@
     });
   }
   window.__leonTriggerWhistle = triggerWhistleForMatchState;
+
+  // 3-sport filter pills + dedicated clickable ?article=<id> reader with Related News (ተመሳሰልቲ ዜናታት)
+  S.sportFilter = 'ALL';
+  function detectItemSport(it) {
+    const sp = String(it?.sport || '').toLowerCase();
+    if (sp === 'cycling' || sp === 'athletics' || sp === 'football') return sp;
+    const tg = String(it?.tag || '').toUpperCase();
+    if (tg === 'CYC') return 'cycling';
+    if (tg === 'ATHL') return 'athletics';
+    return 'football';
+  }
+
+  function openArticlePage(articleId, { push = true } = {}) {
+    const view = $('articleView');
+    const wire = $('wire');
+    if (!view || !wire) return;
+    const art = (S.items || []).find((x) => x.id === articleId);
+    if (!art) return;
+
+    if (push && window.history && window.history.pushState) {
+      const u = new URL(window.location.href);
+      u.searchParams.set('article', articleId);
+      window.history.pushState({ articleId }, '', u.toString());
+    }
+
+    const bodyText = S.lang === 'en' ? art.enBody || art.tiBody : art.tiBody || art.enBody;
+    const titleText = S.lang === 'en' ? art.enTitle || '' : art.tiTitle || (bodyText.split(/[።!?]/)[0] || '');
+    const sp = detectItemSport(art);
+    const badge = sp === 'cycling' ? '🚴 CYC' : sp === 'athletics' ? '🏃 ATHL' : '⚽ ' + (art.tag || 'PL');
+
+    const related = (S.items || [])
+      .filter((x) => x.id !== art.id)
+      .sort((a, b) => {
+        const score = (item) => (detectItemSport(item) === sp ? 2 : 0) + (item.tag === art.tag ? 1 : 0);
+        return score(b) - score(a);
+      })
+      .slice(0, 4);
+
+    const relHtml = related.length
+      ? '<div class="rel-box"><div class="rel-hd">ተመሳሰልቲ ዜናታት</div>' +
+        related
+          .map((r) => {
+            const rTxt = r.tiTitle || (r.tiBody || r.enBody || '').slice(0, 95);
+            return '<button class="rel-item" type="button" data-open-art="' + esc(r.id) + '">' + esc(rTxt) + '</button>';
+          })
+          .join('') +
+        '</div>'
+      : '';
+
+    view.innerHTML =
+      '<div class="art-card">' +
+      '<div class="art-hd"><span>ሊዮን ስፖርት · ' + esc(badge) + '</span><span>' + esc(hhmm(art.publishedAt)) + '</span></div>' +
+      (titleText ? '<h1 class="art-title">' + esc(titleText) + '</h1>' : '') +
+      '<div class="art-body">' + esc(bodyText) + '</div>' +
+      '<div class="art-act">' +
+      '<button class="btn" type="button" id="btnBackFeed">[← ናብ ዜናታት]</button>' +
+      '<button class="btn" type="button" id="btnShareArt">[SHARE]</button>' +
+      '</div></div>' +
+      relHtml;
+
+    wire.classList.add('hide');
+    view.classList.remove('hide');
+
+    if ($('btnBackFeed')) $('btnBackFeed').addEventListener('click', () => closeArticlePage({ push: true }));
+    if ($('btnShareArt')) {
+      $('btnShareArt').addEventListener('click', () => {
+        const shareUrl = 'https://leonfootball.web.app/?article=' + encodeURIComponent(art.id);
+        const txt = (titleText ? titleText + '\n\n' : '') + bodyText + '\n\n' + shareUrl;
+        if (navigator.share) navigator.share({ title: 'ሊዮን ስፖርት', text: txt, url: shareUrl }).catch(() => {});
+        else if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+      });
+    }
+    view.querySelectorAll('[data-open-art]').forEach((el) => {
+      el.addEventListener('click', () => openArticlePage(el.getAttribute('data-open-art'), { push: true }));
+    });
+  }
+
+  function closeArticlePage({ push = true } = {}) {
+    const view = $('articleView');
+    const wire = $('wire');
+    if (view) view.classList.add('hide');
+    if (wire) wire.classList.remove('hide');
+    if (push && window.history && window.history.pushState) {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('article');
+      window.history.pushState({}, '', u.toString());
+    }
+  }
+
+  if ($('sportBar')) {
+    $('sportBar').querySelectorAll('.sflt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        S.sportFilter = btn.getAttribute('data-s') || 'ALL';
+        $('sportBar').querySelectorAll('.sflt').forEach((b) => b.classList.toggle('on', b === btn));
+        closeArticlePage({ push: false });
+        if (typeof render === 'function') render();
+      });
+    });
+  }
+
+  if ($('wire')) {
+    $('wire').addEventListener('click', (ev) => {
+      if (ev.target.closest('button, a, input, textarea, select')) return;
+      const row = ev.target.closest('[data-id]');
+      if (row && row.getAttribute('data-id')) {
+        openArticlePage(row.getAttribute('data-id'), { push: true });
+      }
+    });
+  }
+
+  window.addEventListener('popstate', () => {
+    const id = new URLSearchParams(window.location.search).get('article');
+    if (id) openArticlePage(id, { push: false });
+    else closeArticlePage({ push: false });
+  });
+
+  const initialArticleId = new URLSearchParams(window.location.search).get('article');
+  if (initialArticleId) {
+    const waitOpen = setInterval(() => {
+      if (S.items && S.items.length > 0) {
+        clearInterval(waitOpen);
+        openArticlePage(initialArticleId, { push: false });
+      }
+    }, 150);
+    setTimeout(() => clearInterval(waitOpen), 8000);
+  }
 
   initAdminMode();
   loadAll(false);

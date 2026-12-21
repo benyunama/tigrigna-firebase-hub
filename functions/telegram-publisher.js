@@ -267,15 +267,31 @@ const SOURCE_DISPLAY_NAMES = Object.freeze({
   COFF: 'CaughtOffside',
 });
 
-const DEFAULT_FISKA_WEB_LABEL = 'FiSKA ፊስካ';
+const DEFAULT_FISKA_BRAND_TI = 'ሊዮን ስፖርት';
+const DEFAULT_FISKA_HANDLE = '@LeonSports';
+
+const WOMENS_FOOTBALL_RE =
+  /\b(?:wsl|barclays\s+wsl|women['’]?s\s+(?:super\s+league|premier\s+league|champions\s+league|world\s+cup|fa\s+cup|football|soccer|team|side|euro)|uwcl|lionesses|wfc|ladies\s+(?:fc|team|football)|female\s+football)\b/i;
+
+function isWomensFootballItem(article) {
+  const hay = `${article?.enTitle || ''} ${article?.enBody || article?.enSummary || ''} ${article?.src || ''} ${article?.url || ''}`;
+  return WOMENS_FOOTBALL_RE.test(hay);
+}
 
 function resolveStoryEmoji(article) {
+  const sport = String(article?.sport || '').trim().toLowerCase();
+  const tag = String(article?.tag || '').trim().toUpperCase();
+  if (sport === 'cycling' || tag === 'CYC') return '🚴';
+  if (sport === 'athletics' || tag === 'ATHL') return '🏃';
+
   const stTag = String(article?.storyTag || '').trim().toUpperCase();
-  if (stTag && TELEGRAM_STORY_EMOJI[stTag]) return TELEGRAM_STORY_EMOJI[stTag];
-  const formula = String(article?.formula || '').trim().toUpperCase();
-  if (formula === 'FAV_CLUB_HT' || formula === 'FAV_CLUB_FT') return '⚽';
-  if (String(article?.type || 'NEWS').toUpperCase() === 'MATCH') return '⚽';
-  return '📰';
+  const angle = String(article?.primaryAngle || article?.angle || '').trim().toUpperCase();
+  const fmt = String(article?.format || '').trim().toUpperCase();
+
+  if (stTag === 'BREAKING' || stTag === 'OFFICIAL') return '🔴';
+  if (stTag === 'INJURY' || angle === 'KEY_ABSENCE_SHOCK') return '🩹';
+  if (fmt === 'STAT_BRIEF' || angle === 'H2H_CURSE_WATCH' || tag.startsWith('TABLE')) return '📊';
+  return '⚽';
 }
 
 function shouldSendLoudNotification(article) {
@@ -320,45 +336,43 @@ function resolveSourceCreditLabel(article) {
   return tag || '';
 }
 
-function formatTelegramPostHtml(article, { brandHandle = '' } = {}) {
-  const tiTitleRaw = String(article?.tiTitle || '')
+function normalizeTelegramTigrignaText(raw) {
+  return String(raw || '')
+    .replace(/፣/g, '፡')
     .replace(/[።፡]*።[።፡]*/g, '።')
     .replace(/፡{2,}/g, '፡')
-    .replace(/\s+/g, ' ')
+    .replace(/(?<!\d)(\d{1,2}:\d{2})(?!\.\d|\s*GMT)\b/gi, '$1 GMT')
+    .replace(/[ \t]+/g, ' ')
     .trim();
-  const bodyRaw = String(article?.tiBody || article?.tiSummary || '')
-    .replace(/[።፡]*።[።፡]*/g, '።')
-    .replace(/፡{2,}/g, '፡')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const { lead, body: splitBody } = splitLeadAndBody(tiTitleRaw, bodyRaw);
+}
+
+function formatTelegramPostHtml(article) {
+  const tiTitleRaw = normalizeTelegramTigrignaText(article?.tiTitle || '');
+  const bodyRaw = normalizeTelegramTigrignaText(article?.tiBody || article?.tiSummary || '');
+  let { lead, body: splitBody } = splitLeadAndBody(tiTitleRaw, bodyRaw);
+
+  // Never put an orphan emoji alone on line 1 — guarantee a crisp bold headline
+  if (!lead && splitBody) {
+    const words = splitBody.split(/\s+/).filter(Boolean);
+    lead = words.slice(0, Math.min(8, words.length)).join(' ').replace(/[።፡:.,]+$/, '').trim();
+  }
+  if (!lead) lead = DEFAULT_FISKA_BRAND_TI;
+
   const maxBodyChars = 3300;
   const body = splitBody.length > maxBodyChars ? `${splitBody.slice(0, maxBodyChars - 1).trim()}…` : splitBody;
 
   const emoji = resolveStoryEmoji(article);
-  const lines = [];
-  if (lead) {
-    lines.push(`${emoji} <b>${escapeTelegramHtml(lead)}</b>`);
-  } else {
-    lines.push(emoji);
-  }
-  if (body) {
+  const lines = [`<b>${DEFAULT_FISKA_BRAND_TI}</b> | ${emoji} <b>${escapeTelegramHtml(lead)}</b>`];
+  if (body && body !== lead) {
     lines.push('', escapeTelegramHtml(body));
   }
 
-  const sourceLabel = resolveSourceCreditLabel(article);
+  const artId = String(article?.id || article?.articleId || '').trim();
+  const deepLink = artId
+    ? `${LEON_FOOTBALL_WEB_URL}?article=${encodeURIComponent(artId)}`
+    : LEON_FOOTBALL_WEB_URL;
 
-  const footerParts = [];
-  if (sourceLabel) {
-    footerParts.push(`ምንጪ፡ ${escapeTelegramHtml(sourceLabel)}`);
-  }
-  const cleanHandle = String(brandHandle || '').trim();
-  const brandText = cleanHandle
-    ? `<a href="${LEON_FOOTBALL_WEB_URL}">${escapeTelegramHtml(DEFAULT_FISKA_WEB_LABEL)}</a> (${escapeTelegramHtml(cleanHandle.startsWith('@') ? cleanHandle : `@${cleanHandle}`)})`
-    : `<a href="${LEON_FOOTBALL_WEB_URL}">${escapeTelegramHtml(DEFAULT_FISKA_WEB_LABEL)}</a>`;
-  footerParts.push(brandText);
-
-  lines.push('', footerParts.join(' · '));
+  lines.push('', `<a href="${escapeTelegramHtml(deepLink)}">${DEFAULT_FISKA_HANDLE}</a>`);
   return lines.join('\n');
 }
 
@@ -380,6 +394,9 @@ function evaluateTelegramCandidate(
   }
   if (article.telegramPostedAt || article.telegramMessageId) {
     return { pass: false, reason: 'already_posted' };
+  }
+  if (isWomensFootballItem(article)) {
+    return { pass: false, reason: 'womens_football_blocked' };
   }
 
   const tiBody = String(article.tiBody || article.tiSummary || '').trim();

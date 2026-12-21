@@ -186,6 +186,7 @@ async function runTests() {
 
   // 3. HTML formatting, escaping, double-punctuation collapse & zero-link MATCH policy
   const newsHtml = formatTelegramPostHtml({
+    id: 'art_mail_1',
     type: 'NEWS',
     tag: 'MAIL',
     storyTag: 'RUMOR',
@@ -193,15 +194,16 @@ async function runTests() {
     src: 'Mail Online',
     url: 'https://dailymail.co.uk/sport/football/1',
     tiTitle: 'ኣርሰናል ዓቢ ዓወት ኣመዝጊባ፡፡',
-    tiBody: 'ኣርሰናል <2ብ1> ተዓዊታ።፡',
+    tiBody: 'ኣርሰናል <2ብ1> ኣብ 15:00 ተዓዊታ።፡',
   });
-  assert.ok(newsHtml.includes('<b>'));
-  assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ተዓዊታ።'));
-  assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡'), 'Double Ge\'ez punctuation must be collapsed');
+  assert.ok(newsHtml.startsWith('<b>ሊዮን ስፖርት</b> | ⚽ <b>'));
+  assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ኣብ 15:00 GMT ተዓዊታ።'));
+  assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡') && !newsHtml.includes('፣'), 'Double punctuation and Amharic comma must be normalized');
+  assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(newsHtml.includes('ምንጪ፡ Mail Sport'), 'Plain-text source credit should remain');
-  assert.ok(newsHtml.includes('https://leonfootball.web.app/'));
-  assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app link must be the ONLY link in Telegram posts');
+  assert.ok(newsHtml.includes('https://leonfootball.web.app/?article=art_mail_1'));
+  assert.ok(newsHtml.includes('@LeonSports'));
+  assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app deep link must be the ONLY link in Telegram posts');
 
   const breakingHtml = formatTelegramPostHtml({
     type: 'NEWS',
@@ -541,7 +543,19 @@ async function runTests() {
   assert.equal(noSubj.pass, false);
   assert.equal(noSubj.reason, 'missing_subject_lead');
 
-  console.log('PASS [9/9] Watcher Guru Pre-Publish Guard (speculation, 25m dedup, fact-lock, whistle cooldown, evalMode & missing-subject)');
+  // 9e. Hard women's football rejection in Telegram candidate gate
+  const wslCheck = evaluateTelegramCandidate({
+    id: 'wsl_1',
+    type: 'NEWS',
+    translationStatus: 'done',
+    enTitle: 'Arsenal Women win Barclays WSL clash 3-0',
+    tiBody: validTi,
+    publishedAt: recentIso(5),
+  });
+  assert.equal(wslCheck.pass, false);
+  assert.equal(wslCheck.reason, 'womens_football_blocked');
+
+  console.log('PASS [9/9] Watcher Guru Pre-Publish Guard (speculation, 25m dedup, fact-lock, whistle cooldown, evalMode, missing-subject & WSL block)');
   console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (9/9 + future fixture check).');
 }
 
