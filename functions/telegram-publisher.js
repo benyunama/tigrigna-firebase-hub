@@ -268,7 +268,7 @@ const SOURCE_DISPLAY_NAMES = Object.freeze({
 });
 
 const DEFAULT_FISKA_BRAND_TI = 'ሊዮን ስፖርት';
-const DEFAULT_FISKA_HANDLE = '@LeonSports';
+const DEFAULT_FISKA_HANDLE = '@LeonSport';
 
 const WOMENS_FOOTBALL_RE =
   /\b(?:wsl|barclays\s+wsl|women['’]?s\s+(?:super\s+league|premier\s+league|champions\s+league|world\s+cup|fa\s+cup|football|soccer|team|side|euro)|uwcl|lionesses|wfc|ladies\s+(?:fc|team|football)|female\s+football)\b/i;

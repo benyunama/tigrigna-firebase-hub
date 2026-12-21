@@ -3693,6 +3693,22 @@ async function main() {
   assert.equal(athlParsed[0].tag, 'ATHL');
   console.log('ALL Hard Women\'s Football Block, Celebrity Filter & Athletics (ATHL) RSS tests PASSED (25/25).');
 
+  // 26. 100% Tigrigna club names check across PL, La Liga & Serie A clubs (zero raw English fallback)
+  const mustBeTiClubs = [
+    'Deportivo', 'Alavés', 'Deportivo Alavés', 'Elche', 'Getafe', 'Levante', 'Celta', 'Celta Vigo',
+    'Rayo Vallecano', 'Málaga', 'Osasuna', 'Mallorca', 'Girona', 'Espanyol', 'Las Palmas', 'Leganés',
+    'Valladolid', 'Valencia', 'Sevilla', 'Real Betis', 'Athletic Club', 'Oviedo',
+    'Genoa', 'Udinese', 'Venezia FC', 'Venezia', 'Monza', 'Torino', 'Cagliari', 'Como 1907', 'Como',
+    'Empoli', 'Lecce', 'Parma', 'Hellas Verona', 'Sassuolo', 'Pisa', 'Cremonese', 'Spezia', 'Salernitana', 'Frosinone',
+    'Sunderland', 'Ipswich Town', 'Leicester', 'Southampton', 'Leeds', 'Burnley', 'Sheffield United',
+    'Bournemouth', 'Brentford', 'Fulham', 'Wolves', 'West Ham', 'Nottingham Forest', 'Newcastle', 'Aston Villa',
+  ];
+  for (const club of mustBeTiClubs) {
+    const out = trClubTi(club);
+    assert.ok(/[\u1200-\u135A]/.test(out) && !/[A-Za-z]/.test(out), `Club "${club}" must render strictly in Tigrigna, got "${out}"`);
+  }
+  console.log(`ALL 100% Tigrigna Club Name checks PASSED (${mustBeTiClubs.length}/${mustBeTiClubs.length} clubs, 0 English fallback).`);
+
   if (process.env.PRINT_V6_HYBRID_SAMPLES === '1') {
     console.log('\n=== 4 DRY-RUN SAMPLE CARDS + HYBRID FALLBACK TRACE ===');
     console.log(`\n[1. MULTI-ANGLE BLEND (${multiAngleCard.primaryAngle} + ${multiAngleCard.secondaryAngle}) | ${multiAngleCard.format}]\n${multiAngleCard.tiBody}\nFACT_BRIEF: ${JSON.stringify(multiAngleCard.factBrief)}`);

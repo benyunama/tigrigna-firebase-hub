@@ -682,14 +682,90 @@
     };
   }
 
+  const EXTRA_CLUBS_TI = {
+    // La Liga
+    deportivo: 'ደፖርቲቮ',
+    alaves: 'ኣላቬስ',
+    'deportivo alaves': 'ኣላቬስ',
+    elche: 'ኤልቸ',
+    getafe: 'ጌታፈ',
+    levante: 'ለቫንተ',
+    celta: 'ሴልታ ቪጎ',
+    'celta vigo': 'ሴልታ ቪጎ',
+    'celta de vigo': 'ሴልታ ቪጎ',
+    'rayo vallecano': 'ራዮ ቫየካኖ',
+    malaga: 'ማላጋ',
+    osasuna: 'ኦሳሱና',
+    mallorca: 'ማዮርካ',
+    girona: 'ጂሮና',
+    espanyol: 'ኤስፓኞል',
+    'las palmas': 'ላስ ፓልማስ',
+    leganes: 'ለጋነስ',
+    valladolid: 'ቫያዶሊድ',
+    'real valladolid': 'ቫያዶሊድ',
+    valencia: 'ቫለንስያ',
+    sevilla: 'ሰቪያ',
+    'real betis': 'ሪያል ቤቲስ',
+    betis: 'ሪያል ቤቲስ',
+    'athletic club': 'ኣትለቲክ ቢልባኦ',
+    'athletic bilbao': 'ኣትለቲክ ቢልባኦ',
+    oviedo: 'ኦቭየዶ',
+    'real oviedo': 'ኦቭየዶ',
+    // Serie A
+    genoa: 'ጀኖዋ',
+    udinese: 'ኡዲነዘ',
+    venezia: 'ቨነዝያ',
+    monza: 'ሞንዛ',
+    torino: 'ቶሪኖ',
+    cagliari: 'ካልያሪ',
+    como: 'ኮሞ',
+    empoli: 'ኤምፖሊ',
+    lecce: 'ለቸ',
+    parma: 'ፓርማ',
+    verona: 'ቨሮና',
+    'hellas verona': 'ቨሮና',
+    sassuolo: 'ሳሱዎሎ',
+    pisa: 'ፒሳ',
+    cremonese: 'ክረሞነዘ',
+    spezia: 'ስፐዝያ',
+    salernitana: 'ሳለርኒታና',
+    frosinone: 'ፍሮሲኖነ',
+    // Premier League
+    sunderland: 'ሳንደርላንድ',
+    'ipswich town': 'ኢፕስዊች ታውን',
+    ipswich: 'ኢፕስዊች ታውን',
+    leicester: 'ለስተር ሲቲ',
+    'leicester city': 'ለስተር ሲቲ',
+    southampton: 'ሳውዝሃምፕተን',
+    leeds: 'ሊድስ ዩናይትድ',
+    'leeds united': 'ሊድስ ዩናይትድ',
+    burnley: 'በርንሊ',
+    'sheffield united': 'ሸፊልድ ዩናይትድ',
+    bournemouth: 'ቦርንማውዝ',
+    brentford: 'ብረንትፎርድ',
+    fulham: 'ፉልሃም',
+    wolves: 'ዎልቭስ',
+    wolverhampton: 'ዎልቭስ',
+    'west ham': 'ወስት ሃም',
+    'west ham united': 'ወስት ሃም',
+    'nottingham forest': 'ኖቲንግሃም ፎረስት',
+    newcastle: 'ኒውካስል',
+    'newcastle united': 'ኒውካስል',
+    'aston villa': 'ኣስቶን ቪላ',
+  };
+
   function trClub(name) {
     if (S.lang !== 'ti') return name;
-    const norm = String(name || '')
-      .toLowerCase()
-      .replace(/\b(?:fc|cf|sc|ac|afc|bc|sv|tsg|vfb|vfl|sl|1\.)\b/g, ' ')
+    const raw = String(name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    const norm = raw
+      .replace(/\b(?:fc|cf|cd|ud|rcd|rc|sc|ac|afc|bc|sv|tsg|vfb|vfl|sl|1907|1899|1\.)\b/g, ' ')
+      .replace(/[^a-z0-9\s-]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return CLUBS[norm] || CLUBS[String(name || '').toLowerCase()] || name;
+    return EXTRA_CLUBS_TI[norm] || CLUBS[norm] || EXTRA_CLUBS_TI[raw.trim()] || CLUBS[raw.trim()] || name;
   }
 
   function lgCode(comp) {
@@ -1582,6 +1658,10 @@
   function renderArticles() {
     $('lgBar').classList.add('hide');
     let list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
+    const activeSport = String(S.sportFilter || 'ALL').toLowerCase();
+    if (activeSport !== 'all') {
+      list = list.filter((x) => detectItemSport(x) === activeSport);
+    }
     // In TI mode, strictly show only translated Tigrigna items (never leak untranslated English pending docs)
     if (S.lang === 'ti') {
       list = list.filter((x) => hasGeez(x.tiBody));
@@ -1598,9 +1678,15 @@
     if ($('meta')) $('meta').textContent = '';
 
     if (!list.length) {
+      const emptyTi =
+        activeSport === 'cycling'
+          ? 'ኣብዚ እዋን ዜና ቅድድም ብሽክለታ የለን — ድሕሪ ቁሩብ ደቓይቕ ዳግማይ ፈትኑ'
+          : activeSport === 'athletics'
+            ? 'ኣብዚ እዋን ዜና ኣትለቲክስ የለን — ድሕሪ ቁሩብ ደቓይቕ ዳግማይ ፈትኑ'
+            : 'ዜናታት ብትግርኛ ይዳለዉ ኣለዉ… (Switch to EN or refresh shortly)';
       $('wire').innerHTML =
         S.lang === 'ti'
-          ? '<div class="empty">ዜናታት ብትግርኛ ይዳለዉ ኣለዉ… (Switch to EN or refresh shortly)</div>'
+          ? '<div class="empty">' + emptyTi + '</div>'
           : '<div class="empty">NO ARTICLES IN THIS VIEW</div>';
       return;
     }
@@ -3363,8 +3449,16 @@
   if ($('sportBar')) {
     $('sportBar').querySelectorAll('.sflt').forEach((btn) => {
       btn.addEventListener('click', () => {
-        S.sportFilter = btn.getAttribute('data-s') || 'ALL';
+        const nextSport = btn.getAttribute('data-s') || 'ALL';
+        S.sportFilter = nextSport;
         $('sportBar').querySelectorAll('.sflt').forEach((b) => b.classList.toggle('on', b === btn));
+        const isFootballOnlyTab =
+          S.filter === 'RESULTS' || S.filter === 'FIXTURES' || S.filter === 'TABLES' || S.filter === 'PL_STATS' || S.filter === 'MATCH';
+        if ((nextSport === 'cycling' || nextSport === 'athletics') && isFootballOnlyTab) {
+          S.filter = 'NEWS';
+          document.querySelectorAll('.flt').forEach((tb) => tb.classList.toggle('on', tb.getAttribute('data-f') === 'NEWS'));
+          if ($('lgBar')) $('lgBar').classList.add('hide');
+        }
         closeArticlePage({ push: false });
         if (typeof render === 'function') render();
       });

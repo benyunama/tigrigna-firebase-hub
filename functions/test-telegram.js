@@ -202,7 +202,7 @@ async function runTests() {
   assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
   assert.ok(newsHtml.includes('https://leonfootball.web.app/?article=art_mail_1'));
-  assert.ok(newsHtml.includes('@LeonSports'));
+  assert.ok(newsHtml.includes('@LeonSport'));
   assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app deep link must be the ONLY link in Telegram posts');
 
   const breakingHtml = formatTelegramPostHtml({
