@@ -36,7 +36,7 @@ const BURST_TELEGRAM_POST_DELAY_MS = 3100;
 const DEFAULT_TELEGRAM_TIMEOUT_MS = 15000;
 const DEFAULT_TELEGRAM_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
-const LEON_FOOTBALL_WEB_URL = 'https://leonfootball.web.app/';
+const LEON_FOOTBALL_WEB_URL = 'https://fiskasport.web.app/';
 const TELEGRAM_STATE_COLLECTION = 'internal';
 const TELEGRAM_STATE_DOC_ID = 'telegram_state';
 
@@ -267,8 +267,8 @@ const SOURCE_DISPLAY_NAMES = Object.freeze({
   COFF: 'CaughtOffside',
 });
 
-const DEFAULT_FISKA_BRAND_TI = 'ሊዮን ስፖርት';
-const DEFAULT_FISKA_HANDLE = '@LeonSport';
+const DEFAULT_FISKA_BRAND_TI = 'ፊስካ ስፖርት';
+const DEFAULT_FISKA_HANDLE = '@FiskaSport';
 
 const WOMENS_FOOTBALL_RE =
   /\b(?:wsl|barclays\s+wsl|women['’]?s\s+(?:super\s+league|premier\s+league|champions\s+league|world\s+cup|fa\s+cup|football|soccer|team|side|euro)|uwcl|lionesses|wfc|ladies\s+(?:fc|team|football)|female\s+football)\b/i;
@@ -1139,6 +1139,149 @@ async function checkAndNotifyDeadManSwitch({
   };
 }
 
+async function sendTelegramPhoto({
+  botToken,
+  channelId,
+  pngBuffer,
+  filename = 'fiska-stat-card.png',
+  caption = '',
+  parseMode = 'HTML',
+  timeoutMs = DEFAULT_TELEGRAM_TIMEOUT_MS,
+  fetchImpl = fetch,
+} = {}) {
+  const token = stripSurroundingQuotes(botToken);
+  const target = normalizeTelegramChatId(channelId);
+  if (!token || !target || !pngBuffer) {
+    return { ok: false, status: 0, description: 'missing_photo_params' };
+  }
+
+  const url = `${TELEGRAM_API_BASE}/bot${token}/sendPhoto`;
+  const form = new FormData();
+  form.append('chat_id', target);
+  form.append('parse_mode', parseMode);
+  if (caption) form.append('caption', caption);
+  form.append('photo', new Blob([pngBuffer], { type: 'image/png' }), filename);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetchImpl(url, { method: 'POST', body: form, signal: controller.signal });
+    let payload = null;
+    try {
+      payload = await resp.json();
+    } catch {
+      payload = null;
+    }
+    if (resp.ok && payload && payload.ok === true) {
+      return { ok: true, status: resp.status, messageId: payload?.result?.message_id ?? null, description: '' };
+    }
+    return {
+      ok: false,
+      status: resp.status,
+      description: String(payload?.description || `HTTP ${resp.status}`).replace(token, '[REDACTED]'),
+    };
+  } catch (err) {
+    return { ok: false, status: 0, description: String(err?.message || err).replace(token, '[REDACTED]') };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function publishMatchStatCardsToTelegram({
+  db = null,
+  matches = [],
+  env = process.env,
+  dryRun = false,
+  evalMode = false,
+  shadowMode = false,
+  fetchImpl = fetch,
+  renderPngImpl = null,
+  logger = console,
+} = {}) {
+  const enabledFlag = String(env?.ENABLE_TELEGRAM_STAT_CARDS ?? 'true').trim().toLowerCase() !== 'false';
+  const envDryRun = String(env?.TELEGRAM_DRY_RUN || '').trim() === '1';
+  if (!enabledFlag || dryRun || evalMode || shadowMode || envDryRun) {
+    return { enabled: false, posted: 0, skipped: matches.length, reason: 'disabled_or_dry_run' };
+  }
+
+  const cfg = resolveTelegramConfig(env);
+  if (!cfg.botTokenConfigured || !cfg.channelIdConfigured) {
+    return { enabled: false, posted: 0, skipped: matches.length, reason: 'missing_env' };
+  }
+
+  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
+  const renderPng = renderPngImpl || require('./match-card-renderer').renderMatchStatCardPng;
+  const ALLOWED_LEAGUES = new Set(['PL', 'PD', 'SA']);
+
+  let postedFixtureIds = new Set();
+  const stateRef = db ? db.collection('apps').doc('sports').collection('editorial_state').doc('stat_cards') : null;
+  if (stateRef) {
+    try {
+      const snap = await stateRef.get();
+      const arr = snap && snap.exists ? snap.data()?.postedFixtureIds : [];
+      if (Array.isArray(arr)) postedFixtureIds = new Set(arr.map(String));
+    } catch (_) {}
+  }
+
+  let posted = 0;
+  let skipped = 0;
+  const newlyPosted = [];
+
+  for (const m of Array.isArray(matches) ? matches : []) {
+    const comp = String(m?.comp || m?.competition || '').toUpperCase();
+    const fid = String(m?.fixtureId || m?.id || '').trim();
+    if (!fid || !ALLOWED_LEAGUES.has(comp) || !m?.stats || postedFixtureIds.has(fid)) {
+      skipped++;
+      continue;
+    }
+
+    const homeTi = trClubTi(m.home || '');
+    const awayTi = trClubTi(m.away || '');
+    const compTi = trCompTi(comp);
+    const scorersStr = (Array.isArray(m.scorers) ? m.scorers : [])
+      .slice(0, 5)
+      .map((s) => `${s.min ? `${s.min}' ` : ''}${s.player || ''}`)
+      .filter(Boolean)
+      .join(' · ');
+
+    const captionLines = [
+      `<b>${DEFAULT_FISKA_BRAND_TI}</b> | 📊 <b>${escapeTelegramHtml(homeTi)} ${m.homeScore}ብ${m.awayScore} ${escapeTelegramHtml(awayTi)}</b>`,
+      scorersStr ? `${escapeTelegramHtml(compTi)} · ${escapeTelegramHtml(scorersStr)}` : escapeTelegramHtml(compTi),
+      `<a href="${LEON_FOOTBALL_WEB_URL}?tab=results">${DEFAULT_FISKA_HANDLE}</a>`,
+    ];
+
+    const pngBuffer = renderPng(m);
+    const res = await sendTelegramPhoto({
+      botToken: cfg.botToken,
+      channelId: cfg.channelId,
+      pngBuffer,
+      filename: `fiska-${fid}.png`,
+      caption: captionLines.join('\n'),
+      fetchImpl,
+    });
+
+    if (res.ok) {
+      posted++;
+      postedFixtureIds.add(fid);
+      newlyPosted.push(fid);
+    } else {
+      skipped++;
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Stat card sendPhoto failed for ${fid}: ${res.description}`);
+    }
+  }
+
+  if (stateRef && newlyPosted.length > 0) {
+    try {
+      await stateRef.set(
+        { postedFixtureIds: [...postedFixtureIds].slice(-300), updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (_) {}
+  }
+
+  return { enabled: true, posted, skipped, newlyPosted };
+}
+
 module.exports = {
   DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
   MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN,
@@ -1161,7 +1304,9 @@ module.exports = {
   evaluateTelegramCandidate,
   selectTelegramCandidates,
   sendTelegramMessage,
+  sendTelegramPhoto,
   fetchRecentFirestoreArticles,
   publishArticlesToTelegram,
+  publishMatchStatCardsToTelegram,
   checkAndNotifyDeadManSwitch,
 };

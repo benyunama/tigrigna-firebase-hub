@@ -576,5 +576,131 @@ export async function handleAdminRequest(request, pathname, env = {}, fetchImpl 
     }
   }
 
+  // 4. POST /api/admin/chat-log
+  if (pathname === '/api/admin/chat-log' && request.method === 'POST') {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ ok: false, error: 'Invalid JSON body.' }, 400);
+    }
+
+    const sessionId = String(body?.sessionId || '').trim();
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    const modelTag = String(body?.modelTag || 'full100_sft_v5').trim();
+    if (!sessionId || !/^[a-zA-Z0-9_-]{4,80}$/.test(sessionId)) {
+      return json({ ok: false, error: 'Invalid sessionId.' }, 400);
+    }
+
+    try {
+      const { token, projectId } = await getGoogleAccessToken(env, fetchImpl);
+      const nowIso = new Date().toISOString();
+
+      await firestorePatchDoc(
+        projectId,
+        token,
+        `apps/chat/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          sessionId,
+          messagesJson: JSON.stringify(messages),
+          turnCount: messages.length,
+          modelTag,
+          updatedAt: nowIso,
+        },
+        null,
+        fetchImpl
+      );
+
+      let dpoWritten = false;
+      const editedTurnIndex = body?.editedTurnIndex;
+      const rejectedReply = String(body?.rejectedReply || '').trim();
+      const chosenReply = String(body?.chosenReply || '').trim();
+      if (Number.isInteger(editedTurnIndex) && editedTurnIndex >= 0 && rejectedReply && chosenReply && rejectedReply !== chosenReply) {
+        const dpoDocId = `${sessionId}_${editedTurnIndex}`;
+        const existingDpo = await firestoreGetDoc(
+          projectId,
+          token,
+          `apps/chat/dpo_pairs/${encodeURIComponent(dpoDocId)}`,
+          fetchImpl
+        );
+        const origRejected = existingDpo ? String(existingDpo.rejectedReply || rejectedReply) : rejectedReply;
+        const contextMsgs = messages.slice(0, editedTurnIndex);
+        const prevUser = [...contextMsgs].reverse().find((m) => m.role === 'user');
+
+        await firestorePatchDoc(
+          projectId,
+          token,
+          `apps/chat/dpo_pairs/${encodeURIComponent(dpoDocId)}`,
+          {
+            sessionId,
+            turnIndex: editedTurnIndex,
+            messagesContextJson: JSON.stringify(contextMsgs),
+            rejectedReply: origRejected,
+            chosenReply,
+            userRawTigrignizi: String(prevUser?.rawInput || ''),
+            modelTag,
+            updatedAt: nowIso,
+          },
+          null,
+          fetchImpl
+        );
+        dpoWritten = true;
+      }
+
+      return json({ ok: true, sessionId, dpoWritten, updatedAt: nowIso });
+    } catch (err) {
+      return json({ ok: false, error: err?.message || 'Failed to log chat session.' }, 502);
+    }
+  }
+
+  // 5. GET /api/admin/export-chat?format=sft|dpo
+  if (pathname === '/api/admin/export-chat' && request.method === 'GET') {
+    const reqUrl = new URL(request.url);
+    const fmt = String(reqUrl.searchParams.get('format') || 'dpo').toLowerCase();
+    try {
+      const { token, projectId } = await getGoogleAccessToken(env, fetchImpl);
+      const colPath = fmt === 'sft' ? 'apps/chat/sessions' : 'apps/chat/dpo_pairs';
+      const rows = await firestoreListDocs(projectId, token, colPath, fetchImpl);
+      const ndjson = rows
+        .map((r) => {
+          if (fmt === 'sft') {
+            let msgs = [];
+            try { msgs = JSON.parse(r.messagesJson || '[]'); } catch { msgs = []; }
+            return JSON.stringify({
+              sessionId: r.sessionId || r.id || '',
+              modelTag: r.modelTag || 'full100_sft_v5',
+              messages: msgs.map((m) => ({ role: m.role, content: m.content })),
+              updatedAt: r.updatedAt || '',
+            });
+          }
+          let ctx = [];
+          try { ctx = JSON.parse(r.messagesContextJson || '[]'); } catch { ctx = []; }
+          return JSON.stringify({
+            sessionId: r.sessionId || '',
+            turnIndex: Number(r.turnIndex || 0),
+            messagesContext: ctx,
+            rejected: r.rejectedReply || '',
+            chosen: r.chosenReply || '',
+            userRawTigrignizi: r.userRawTigrignizi || '',
+            modelTag: r.modelTag || 'full100_sft_v5',
+            updatedAt: r.updatedAt || '',
+          });
+        })
+        .join('\n');
+
+      return new Response(ndjson ? `${ndjson}\n` : '', {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Content-Disposition': `attachment; filename="fiska_chat_${fmt}.jsonl"`,
+          'Cache-Control': 'no-store',
+          ...corsHeaders,
+        },
+      });
+    } catch (err) {
+      return json({ ok: false, error: err?.message || 'Failed to export chat data.' }, 502);
+    }
+  }
+
   return json({ ok: false, error: 'Admin endpoint not found.' }, 404);
 }

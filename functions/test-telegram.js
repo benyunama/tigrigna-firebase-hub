@@ -196,13 +196,13 @@ async function runTests() {
     tiTitle: 'ኣርሰናል ዓቢ ዓወት ኣመዝጊባ፡፡',
     tiBody: 'ኣርሰናል <2ብ1> ኣብ 15:00 ተዓዊታ።፡',
   });
-  assert.ok(newsHtml.startsWith('<b>ሊዮን ስፖርት</b> | ⚽ <b>'));
+  assert.ok(newsHtml.startsWith('<b>ፊስካ ስፖርት</b> | ⚽ <b>'));
   assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ኣብ 15:00 GMT ተዓዊታ።'));
   assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡') && !newsHtml.includes('፣'), 'Double punctuation and Amharic comma must be normalized');
   assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(newsHtml.includes('https://leonfootball.web.app/?article=art_mail_1'));
-  assert.ok(newsHtml.includes('@LeonSport'));
+  assert.ok(newsHtml.includes('https://fiskasport.web.app/?article=art_mail_1'));
+  assert.ok(newsHtml.includes('@FiskaSport'));
   assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app deep link must be the ONLY link in Telegram posts');
 
   const breakingHtml = formatTelegramPostHtml({
@@ -213,7 +213,7 @@ async function runTests() {
     tiBody: validTi,
   });
   assert.ok(!breakingHtml.includes('bbc.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(breakingHtml.includes('https://leonfootball.web.app/'));
+  assert.ok(breakingHtml.includes('https://fiskasport.web.app/'));
   assert.equal((breakingHtml.match(/<a href=/g) || []).length, 1, 'Web app link must be the ONLY link in Telegram posts');
 
   const matchHtml = formatTelegramPostHtml({
@@ -224,7 +224,7 @@ async function runTests() {
     url: 'https://should-not-appear.example',
     tiBody: validTi,
   });
-  assert.ok(matchHtml.includes('https://leonfootball.web.app/'));
+  assert.ok(matchHtml.includes('https://fiskasport.web.app/'));
   assert.ok(!matchHtml.includes('should-not-appear.example'));
   console.log('PASS [3/6] Telegram HTML formatting, double-punctuation collapse, escaping & zero-link MATCH policy');
 
@@ -556,7 +556,97 @@ async function runTests() {
   assert.equal(wslCheck.reason, 'womens_football_blocked');
 
   console.log('PASS [9/9] Watcher Guru Pre-Publish Guard (speculation, 25m dedup, fact-lock, whistle cooldown, evalMode, missing-subject & WSL block)');
-  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (9/9 + future fixture check).');
+
+  // 10. Fiska Sport Post-Match Stat Card PNG Renderer + sendTelegramPhoto + fixtureId dedup
+  const { buildMatchStatCardSvg, renderMatchStatCardPng } = require('./match-card-renderer');
+  const { publishMatchStatCardsToTelegram } = require('./telegram-publisher');
+
+  const sampleMatch = {
+    fixtureId: 'pd_dep_rma_17',
+    comp: 'PD',
+    matchday: 17,
+    dateLabel: '20 ታሕሳስ 2026',
+    home: 'Deportivo',
+    away: 'Real Madrid',
+    homeTla: 'DEP',
+    awayTla: 'RMA',
+    homeScore: 0,
+    awayScore: 3,
+    htHomeScore: 0,
+    htAwayScore: 1,
+    scorers: [
+      { min: 24, player: 'Vinícius Jr', assist: 'Bellingham' },
+      { min: 58, player: 'Mbappé', penalty: true },
+      { min: 81, player: 'Rodrygo', assist: 'Valverde' },
+    ],
+    stats: {
+      poss: [34, 66],
+      shots: [7, 19],
+      sot: [2, 8],
+      passes: [284, 592],
+      corners: [3, 9],
+      fouls: [14, 8],
+      saves: [5, 2],
+    },
+    homeFormation: '4-4-2',
+    awayFormation: '4-2-3-1',
+    homeXI: ['Helton', 'Navarro', 'Vázquez', 'Barcia', 'Escudero', 'Mella', 'Villares', 'José Ángel', 'Soriano', 'Lucas', 'Barbero'],
+    awayXI: ['Courtois', 'Carvajal', 'Rüdiger', 'Militão', 'Mendy', 'Valverde', 'Tchouaméni', 'Rodrygo', 'Bellingham', 'Vinícius Jr', 'Mbappé'],
+  };
+
+  const svgStr = buildMatchStatCardSvg(sampleMatch);
+  assert.ok(svgStr.includes('ፊስካ ስፖርት') && svgStr.includes('@FiskaSport'));
+  assert.ok(svgStr.includes('ዋንነት ኩዕሶ') && !svgStr.includes('(Possession)'), 'Stat labels must be pure Tigrigna with zero English parentheses');
+
+  const pngBuf = renderMatchStatCardPng(sampleMatch);
+  assert.ok(Buffer.isBuffer(pngBuf) && pngBuf.length > 20000, `PNG must be > 20 KB, got ${pngBuf.length}`);
+  assert.equal(pngBuf[0], 0x89);
+  assert.equal(pngBuf[1], 0x50); // P
+  assert.equal(pngBuf[2], 0x4e); // N
+  assert.equal(pngBuf[3], 0x47); // G
+
+  // Mocked sendTelegramPhoto + fixtureId dedup across 2 consecutive calls
+  let photoCalls = 0;
+  const mockPhotoFetch = async (url, opts) => {
+    photoCalls++;
+    assert.ok(String(url).includes('/sendPhoto'));
+    return { ok: true, status: 200, async json() { return { ok: true, result: { message_id: 777 } }; } };
+  };
+  const statStateStore = { postedFixtureIds: [] };
+  const mockStatDb = {
+    collection: () => ({
+      doc: () => ({
+        collection: () => ({
+          doc: () => ({
+            async get() { return { exists: true, data: () => ({ ...statStateStore }) }; },
+            async set(d) { if (d.postedFixtureIds) statStateStore.postedFixtureIds = d.postedFixtureIds; },
+          }),
+        }),
+      }),
+    }),
+  };
+  const p1 = await publishMatchStatCardsToTelegram({
+    db: mockStatDb,
+    matches: [sampleMatch],
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
+    fetchImpl: mockPhotoFetch,
+    renderPngImpl: () => pngBuf,
+    logger: noopLogger,
+  });
+  const p2 = await publishMatchStatCardsToTelegram({
+    db: mockStatDb,
+    matches: [sampleMatch],
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
+    fetchImpl: mockPhotoFetch,
+    renderPngImpl: () => pngBuf,
+    logger: noopLogger,
+  });
+  assert.equal(p1.posted, 1);
+  assert.equal(p2.posted, 0, 'Duplicate fixtureId must be deduped on second run');
+  assert.equal(photoCalls, 1);
+
+  console.log(`PASS [10/10] Fiska Sport Stat Card PNG (${(pngBuf.length / 1024).toFixed(1)} KB), pure Tigrigna labels, sendPhoto & fixtureId dedup`);
+  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (10/10 + future fixture check).');
 }
 
 runTests().catch((err) => {

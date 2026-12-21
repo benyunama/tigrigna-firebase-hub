@@ -3408,7 +3408,7 @@
 
     view.innerHTML =
       '<div class="art-card">' +
-      '<div class="art-hd"><span>ሊዮን ስፖርት · ' + esc(badge) + '</span><span>' + esc(hhmm(art.publishedAt)) + '</span></div>' +
+      '<div class="art-hd"><span>ፊስካ ስፖርት · ' + esc(badge) + '</span><span>' + esc(hhmm(art.publishedAt)) + '</span></div>' +
       (titleText ? '<h1 class="art-title">' + esc(titleText) + '</h1>' : '') +
       '<div class="art-body">' + esc(bodyText) + '</div>' +
       '<div class="art-act">' +
@@ -3423,9 +3423,9 @@
     if ($('btnBackFeed')) $('btnBackFeed').addEventListener('click', () => closeArticlePage({ push: true }));
     if ($('btnShareArt')) {
       $('btnShareArt').addEventListener('click', () => {
-        const shareUrl = 'https://leonfootball.web.app/?article=' + encodeURIComponent(art.id);
+        const shareUrl = 'https://fiskasport.web.app/?article=' + encodeURIComponent(art.id);
         const txt = (titleText ? titleText + '\n\n' : '') + bodyText + '\n\n' + shareUrl;
-        if (navigator.share) navigator.share({ title: 'ሊዮን ስፖርት', text: txt, url: shareUrl }).catch(() => {});
+        if (navigator.share) navigator.share({ title: 'ፊስካ ስፖርት', text: txt, url: shareUrl }).catch(() => {});
         else if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
       });
     }

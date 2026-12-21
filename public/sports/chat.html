@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ti">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex,nofollow">
+<title>ፊስካ Chat — Private Eritrean Tigrigna Playground</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg?v=6.6">
+<style>
+:root{--bg:#000;--sf:#0b0f14;--sf2:#111822;--ln:#1e293b;--tx:#f3f6f9;--mt:#8b9bb0;--gn:#10b981;--gd:#fbbf24;--rd:#ef4444;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--geez:"Noto Sans Ethiopic","Kefa","Ebrima",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--tx);font-family:var(--geez);-webkit-font-smoothing:antialiased}
+body{display:flex;flex-direction:column;max-width:760px;margin:0 auto}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.hide{display:none!important}
+.hdr{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 12px;border-bottom:1px solid var(--ln);background:var(--bg);position:sticky;top:0;z-index:10;flex-wrap:wrap}
+.brand{font:700 13px/1 var(--mono);color:var(--gd);display:flex;align-items:center;gap:6px}
+.ctrls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.btn{font:700 11px/1 var(--mono);padding:6px 8px;border:1px solid var(--ln);border-radius:6px;color:var(--tx);background:var(--sf)}
+.btn:hover{border-color:var(--gn)}
+.btn-gn{border-color:var(--gn);color:var(--gn)}
+.btn-gd{border-color:var(--gd);color:var(--gd)}
+.cheat{padding:8px 12px;background:var(--sf2);border-bottom:1px solid var(--ln);font:600 12px/1.6 var(--mono);color:#cbd5e1}
+.cheat b{color:var(--gd)}
+.auth-box{padding:24px 16px;display:flex;flex-direction:column;gap:10px;max-width:420px;margin:40px auto;background:var(--sf);border:1px solid var(--ln);border-radius:12px}
+.auth-box input{padding:10px 12px;background:#000;border:1px solid var(--ln);border-radius:8px;color:var(--tx);font:14px var(--mono)}
+.msgs{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:90%;padding:10px 12px;border-radius:12px;font:400 15px/1.6 var(--geez);white-space:pre-wrap;word-break:break-word}
+.msg.user{align-self:flex-end;background:#0f2920;border:1px solid #14532d;color:#ecfdf5}
+.msg.assistant{align-self:flex-start;background:var(--sf);border:1px solid var(--ln);color:var(--tx)}
+.msg-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,.15);font:600 10.5px/1 var(--mono);color:var(--mt)}
+.ed-box{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.ed-prev{padding:6px 8px;background:#000;border:1px dashed var(--gn);border-radius:6px;font:14px/1.5 var(--geez);color:var(--gn)}
+.ed-ta{width:100%;min-height:76px;padding:8px;background:#000;border:1px solid var(--ln);border-radius:8px;color:var(--tx);font:14px/1.5 var(--geez)}
+.comp{border-top:1px solid var(--ln);background:var(--bg);padding:8px 10px 12px;display:flex;flex-direction:column;gap:6px}
+.prev-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--sf2);border:1px solid var(--ln);border-radius:8px;min-height:34px}
+.prev-txt{font:500 14.5px/1.4 var(--geez);color:var(--gn);flex:1;word-break:break-word}
+.inp-row{display:flex;gap:6px;align-items:flex-end}
+.inp-row textarea{flex:1;min-height:42px;max-height:120px;padding:9px 10px;background:var(--sf);border:1px solid var(--ln);border-radius:8px;color:var(--tx);font:15px/1.4 var(--geez);resize:none}
+.status{font:600 11px/1 var(--mono);color:var(--mt);padding:0 2px}
+</style>
+</head>
+<body>
+<header class="hdr">
+  <span class="brand">ፊስካ CHAT</span>
+  <div class="ctrls">
+    <button id="btnCheat" class="btn" type="button" title="Tigrignizi 1-9 Cheat Sheet">[?]</button>
+    <button id="btnNew" class="btn" type="button">[NEW CHAT]</button>
+    <button id="btnExpSft" class="btn btn-gn" type="button">[EXPORT SFT]</button>
+    <button id="btnExpDpo" class="btn btn-gd" type="button">[EXPORT DPO (0)]</button>
+  </div>
+</header>
+
+<section id="cheatSheet" class="cheat hide">
+  <b>1</b>=ጨ (1ew→ጨው) · <b>2</b>=ኣ/አ (2ade→ኣደ, se2an→ሰኣን) · <b>3</b>=ዓ/ዐ (3adi→ዓዲ) · <b>4</b>=ጸ (4bu8→ጽቡቕ) · <b>5</b>=ኸ (5e2a→ኸኣ) · <b>6</b>=ጠ (63um→ጥዑም) · <b>7</b>=ሐ (7ji→ሕጂ) · <b>8</b>=ቐ (8ey7→ቐይሕ) · <b>9</b>=ቀ (9u4ri→ቁጽሪ) · Vowels: e/u/i/a/ie/bare(ሳድስ)/o
+</section>
+
+<section id="authGate" class="auth-box hide">
+  <div style="font:700 14px var(--mono);color:var(--gd)">PRIVATE ADMIN LOGIN</div>
+  <div style="font-size:13px;color:var(--mt)">Enter your ADMIN_API_KEY (shared with ?admin=1 on this device).</div>
+  <input id="adminKeyInp" type="password" placeholder="ADMIN_API_KEY" autocomplete="current-password">
+  <button id="btnLogin" class="btn btn-gn" type="button">UNLOCK PLAYGROUND</button>
+</section>
+
+<main id="msgs" class="msgs"></main>
+
+<footer id="composer" class="comp hide">
+  <div class="prev-bar">
+    <span id="livePrev" class="prev-txt">Ge'ez preview…</span>
+    <button id="btnMode" class="btn btn-gn" type="button">[1-9 ON]</button>
+  </div>
+  <div class="inp-row">
+    <textarea id="chatInp" rows="1" placeholder="Type Tigrignizi (e.g. selam kemey 7iji)..."></textarea>
+    <button id="btnSend" class="btn btn-gn" type="button" style="height:42px;padding:0 14px">SEND</button>
+  </div>
+  <div id="statusBar" class="status">READY</div>
+</footer>
+
+<script src="./tigrignizi.js?v=1.1"></script>
+<script src="./chat.js?v=1.1"></script>
+</body>
+</html>

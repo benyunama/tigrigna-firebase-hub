@@ -242,6 +242,15 @@ rules_version = '2';
 //       clients (accessed exclusively via authenticated Service Account / Admin SDK
 //       from the Cloudflare Worker admin API and local export CLI)
 //
+// Collection: apps/chat/{document=**} (sessions/{sessionId}, dpo_pairs/{id})
+//   Path Constraints:
+//     - apps/chat/sessions/{sessionId} — private Chat-and-Correct sessions
+//     - apps/chat/dpo_pairs/{id} — private Chat-and-Correct DPO preference pairs
+//   Access Pattern:
+//     - read / write (get, list, create, update, delete): strictly denied for all
+//       public and client SDK callers (accessed and written exclusively via the
+//       service-account Cloudflare Worker / Admin SDK)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -817,6 +826,14 @@ service cloud.firestore {
       // Strictly denied to all public and client SDK callers (accessed exclusively
       // via authenticated Service Account / Admin SDK from the Cloudflare Worker
       // admin API and local export CLI)
+      allow read, write: if false;
+    }
+
+    match /apps/chat/{document=**} {
+      // Strictly denied to all public and client SDK callers (private Chat-and-Correct
+      // sessions under apps/chat/sessions/{sessionId} and DPO preference pairs under
+      // apps/chat/dpo_pairs/{id} are writable/readable exclusively via the
+      // service-account Cloudflare Worker / Admin SDK)
       allow read, write: if false;
     }
 
