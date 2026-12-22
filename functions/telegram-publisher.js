@@ -309,12 +309,39 @@ function resolveStoryEmoji(article) {
 
   const stTag = String(article?.storyTag || '').trim().toUpperCase();
   const angle = String(article?.primaryAngle || article?.angle || '').trim().toUpperCase();
+  const formula = String(article?.formula || '').trim().toUpperCase();
   const fmt = String(article?.format || '').trim().toUpperCase();
 
-  if (stTag === 'BREAKING' || stTag === 'OFFICIAL') return '🔴';
-  if (stTag === 'INJURY' || angle === 'KEY_ABSENCE_SHOCK') return '🩹';
-  if (fmt === 'STAT_BRIEF' || angle === 'H2H_CURSE_WATCH' || tag.startsWith('TABLE')) return '📊';
+  if (formula === 'FAV_CLUB_FT' || formula === 'PL_RESULT_ANGLE' || stTag === 'FT' || stTag === 'RESULT') return '✅';
+  if (angle === 'FT_UPSET' || angle === 'FT_LATE_WINNER' || angle === 'FT_COMEBACK_BIG' || angle === 'SHOCK_UPSET') return '🔥';
+  if (stTag === 'INJURY' || angle === 'KEY_ABSENCE_SHOCK' || angle === 'PRE_KEY_ABSENCE') return '🚑';
+  if (stTag === 'RUMOR') return '🔁';
+  if (stTag === 'CONTRACT' || stTag === 'OFFICIAL') return '✍️';
+  if (angle === 'FT_RED_CARD' || stTag === 'DISCIPLINE') return '🟥';
+  if (stTag === 'STATEMENT') return '🎙️';
+  if (stTag === 'COACH' || stTag === 'MANAGER_CHANGE') return '📋';
+  if (fmt === 'STAT_BRIEF' || angle === 'H2H_CURSE_WATCH' || tag.startsWith('TABLE') || tag.startsWith('PROJ') || tag.startsWith('XG')) return '📊';
+  if (tag.startsWith('FIXT') || tag.startsWith('MATCH')) return '📅';
   return '⚽';
+}
+
+const LEAGUE_META_TG = Object.freeze({
+  PL: { flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', nameTi: 'ፕሪምየር ሊግ', hashtag: '#ፕሪምየር_ሊግ' },
+  PD: { flag: '🇪🇸', nameTi: 'ላ ሊጋ', hashtag: '#ላ_ሊጋ' },
+  LIGA: { flag: '🇪🇸', nameTi: 'ላ ሊጋ', hashtag: '#ላ_ሊጋ' },
+  SA: { flag: '🇮🇹', nameTi: 'ሰሪ ኣ', hashtag: '#ሰሪ_ኣ' },
+  SERA: { flag: '🇮🇹', nameTi: 'ሰሪ ኣ', hashtag: '#ሰሪ_ኣ' },
+  CL: { flag: '⭐', nameTi: 'ሻምፒዮንስ ሊግ', hashtag: '#ሻምፒዮንስ_ሊግ' },
+});
+
+function resolveLeagueMetaForTelegram(article) {
+  const comp = String(article?.comp || article?.competition || '').trim().toUpperCase();
+  if (LEAGUE_META_TG[comp]) return LEAGUE_META_TG[comp];
+  const tag = String(article?.tag || '').trim().toUpperCase();
+  for (const k of Object.keys(LEAGUE_META_TG)) {
+    if (tag.includes(k)) return LEAGUE_META_TG[k];
+  }
+  return { flag: '⚽', nameTi: 'ኩዕሶ እግሪ', hashtag: '' };
 }
 
 function shouldSendLoudNotification(article) {
@@ -369,20 +396,28 @@ function normalizeTelegramTigrignaText(raw) {
     .trim();
 }
 
+/**
+ * Part 17.1–17.3: Clean Telegram Post Format (no channel prefix, merged lead, fiskasport.com/n/{id}).
+ */
 function formatTelegramPostHtml(article, { includeReviewHeader = false, adminEditLink = false } = {}) {
   const tiTitleRaw = normalizeTelegramTigrignaText(article?.tiTitle || '');
   const bodyRaw = normalizeTelegramTigrignaText(article?.tiBody || article?.tiSummary || '');
   let { lead, body: splitBody } = splitLeadAndBody(tiTitleRaw, bodyRaw);
 
-  // Never put an orphan emoji alone on line 1 — guarantee a crisp bold headline
   if (!lead && splitBody) {
     const words = splitBody.split(/\s+/).filter(Boolean);
-    lead = words.slice(0, Math.min(8, words.length)).join(' ').replace(/[።፡:.,]+$/, '').trim();
+    lead = words.slice(0, Math.min(18, words.length)).join(' ').replace(/[፡:.,]+$/, '').trim();
   }
   if (!lead) lead = DEFAULT_FISKA_BRAND_TI;
 
-  const maxBodyChars = 3300;
-  const body = splitBody.length > maxBodyChars ? `${splitBody.slice(0, maxBodyChars - 1).trim()}…` : splitBody;
+  // Never repeat the lead sentence in the body; keep context to 1 crisp sentence
+  let contextLine = '';
+  if (splitBody && splitBody !== lead) {
+    const cleanRest = splitBody.startsWith(lead) ? splitBody.slice(lead.length).replace(/^[።፡:.,\s]+/, '').trim() : splitBody;
+    const firstEnd = cleanRest.search(/[።!?](?:\s+|$)/);
+    contextLine = firstEnd > 0 ? cleanRest.slice(0, firstEnd + 1).trim() : cleanRest;
+    if (contextLine.length > 180) contextLine = `${contextLine.slice(0, 179).trim()}…`;
+  }
 
   const emoji = resolveStoryEmoji(article);
   const lines = [];
@@ -391,22 +426,99 @@ function formatTelegramPostHtml(article, { includeReviewHeader = false, adminEdi
     const retryCount = Number.isFinite(Number(article?.retryCount)) ? Number(article.retryCount) : 0;
     lines.push(`🔎 REVIEW · ${escapeTelegramHtml(srcLabel)} · retry=${retryCount}`);
   }
-  lines.push(`<b>${DEFAULT_FISKA_BRAND_TI}</b> | ${emoji} <b>${escapeTelegramHtml(lead)}</b>`);
-  if (body && body !== lead) {
-    lines.push('', escapeTelegramHtml(body));
+
+  // Line 1: emoji + bold lead sentence (no channel prefix)
+  lines.push(`${emoji} <b>${escapeTelegramHtml(lead)}</b>`);
+
+  // Line 2 (optional): one context sentence
+  if (contextLine) {
+    lines.push(escapeTelegramHtml(contextLine));
   }
 
+  // Line 3: meta (league flag + league name · badge · full outlet name)
+  const lgMeta = resolveLeagueMetaForTelegram(article);
+  const stTag = String(article?.storyTag || '').trim().toUpperCase();
+  const badgePart =
+    stTag === 'RUMOR' ? '🟡 ወረ' : stTag === 'OFFICIAL' ? '✅ ወግዓዊ' : stTag === 'INJURY' ? '🚑 መጉዳእቲ' : '';
+  const outletFull = resolveSourceCreditLabel(article);
+  const metaParts = [`${lgMeta.flag} ${lgMeta.nameTi}`];
+  if (badgePart) metaParts.push(badgePart);
+  if (outletFull && isRssNewsArticle(article)) metaParts.push(outletFull);
+  lines.push(escapeTelegramHtml(metaParts.join(' · ')));
+
+  // Line 4: fiskasport.com/n/{id} (or /m/{fixtureId}) — no @FiskaSport
   const artId = String(article?.id || article?.articleId || '').trim();
-  const deepLink = artId
-    ? `${LEON_FOOTBALL_WEB_URL}?article=${encodeURIComponent(artId)}`
-    : LEON_FOOTBALL_WEB_URL;
+  const isMatch = String(article?.type || '').toUpperCase() === 'MATCH' && article?.fixtureId;
+  const pageUrl = isMatch
+    ? `${LEON_FOOTBALL_WEB_URL}m/${encodeURIComponent(article.fixtureId)}`
+    : artId
+      ? `${LEON_FOOTBALL_WEB_URL}n/${encodeURIComponent(artId)}`
+      : LEON_FOOTBALL_WEB_URL;
+  const displayUrl = pageUrl.replace(/^https?:\/\//, '');
 
   if (adminEditLink && artId) {
     const editUrl = `${LEON_FOOTBALL_WEB_URL}?admin=1&article=${encodeURIComponent(artId)}`;
-    lines.push('', `<a href="${escapeTelegramHtml(editUrl)}">✏️ Edit in Admin</a> · <a href="${escapeTelegramHtml(deepLink)}">${DEFAULT_FISKA_HANDLE}</a>`);
+    lines.push(`🌐 <a href="${escapeTelegramHtml(pageUrl)}">${escapeTelegramHtml(displayUrl)}</a> · <a href="${escapeTelegramHtml(editUrl)}">✏️ Edit</a>`);
   } else {
-    lines.push('', `<a href="${escapeTelegramHtml(deepLink)}">${DEFAULT_FISKA_HANDLE}</a>`);
+    lines.push(`🌐 <a href="${escapeTelegramHtml(pageUrl)}">${escapeTelegramHtml(displayUrl)}</a>`);
   }
+
+  if (lgMeta.hashtag) {
+    lines.push(lgMeta.hashtag);
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Part 17.5: Silent vs Loud notification budget (15 loud/day UTC+3, quiet hours 00:00–07:00 UTC+3,
+ * 20-min spacing, reserve 4 loud slots for 18:00–24:00 UTC+3).
+ */
+function decideNotificationLoudness({
+  score = 0,
+  alwaysLoud = false,
+  isNationalTeamOrFinal = false,
+  loudUsedToday = 0,
+  lastLoudAtMs = 0,
+  nowMs = Date.now(),
+} = {}) {
+  const MAX_LOUD_PER_DAY = 15;
+  const RESERVE_EVENING_SLOTS = 4;
+  const MIN_SPACING_MS = 20 * 60 * 1000;
+
+  // UTC+3 (Eritrea / Ethiopia time)
+  const utc3Hour = new Date(nowMs + 3 * 3600 * 1000).getUTCHours();
+  const isQuietHours = utc3Hour >= 0 && utc3Hour < 7;
+
+  if (loudUsedToday >= MAX_LOUD_PER_DAY) return { loud: false, reason: 'daily_loud_budget_exhausted' };
+  if (isQuietHours && !isNationalTeamOrFinal) return { loud: false, reason: 'quiet_hours_utc3' };
+  if (alwaysLoud) return { loud: true, reason: 'always_loud' };
+  if (Number(score) < 6) return { loud: false, reason: 'score_below_6' };
+  if (lastLoudAtMs > 0 && nowMs - lastLoudAtMs < MIN_SPACING_MS) return { loud: false, reason: 'loud_spacing_20m' };
+  if (utc3Hour < 18 && MAX_LOUD_PER_DAY - loudUsedToday <= RESERVE_EVENING_SLOTS) {
+    return { loud: false, reason: 'reserved_evening_slots' };
+  }
+  return { loud: true, reason: 'score_and_budget_ok' };
+}
+
+function formatMorningDigestHtml(items = []) {
+  const top5 = (Array.isArray(items) ? items : []).slice(0, 5);
+  const lines = ['📅 <b>ናይ ንግሆ ጽማቝ ዜናታት</b>', ''];
+  for (const it of top5) {
+    const id = encodeURIComponent(it.id || it.articleId || '');
+    const lead = escapeTelegramHtml(String(it.tiTitle || it.tiBody || '').slice(0, 90));
+    lines.push(`• ${lead} — <a href="${LEON_FOOTBALL_WEB_URL}n/${id}">ኣንብብ</a>`);
+  }
+  lines.push('', `🌐 <a href="${LEON_FOOTBALL_WEB_URL}">fiskasport.com</a>`);
+  return lines.join('\n');
+}
+
+function formatNightDigestHtml(results = []) {
+  const lines = ['✅ <b>ውጽኢታት ሎሚ</b>', ''];
+  for (const r of (Array.isArray(results) ? results : []).slice(0, 10)) {
+    lines.push(`• ${escapeTelegramHtml(r.homeTi || r.home)} <b>${r.homeScore}–${r.awayScore}</b> ${escapeTelegramHtml(r.awayTi || r.away)}`);
+  }
+  lines.push('', `🌐 <a href="${LEON_FOOTBALL_WEB_URL}?tab=results">fiskasport.com</a>`);
   return lines.join('\n');
 }
 
@@ -1593,5 +1705,8 @@ module.exports = {
   formatScorersTableCaptionHtml,
   publishPlayerCardsToTelegram,
   publishScorersTableToTelegram,
+  decideNotificationLoudness,
+  formatMorningDigestHtml,
+  formatNightDigestHtml,
   checkAndNotifyDeadManSwitch,
 };

@@ -85,7 +85,7 @@ function runTests() {
   }
 
   // 2. Angle Engine v2: Priority-5, High-Priority & Horn angles (24/136)
-  assert.equal(IMPLEMENTED_ANGLES_V2.length, 24);
+  assert.equal(IMPLEMENTED_ANGLES_V2.length, 23);
 
   // PRE_RELEGATION_SIXPOINTER, PRE_STREAK_ON_LINE, PRE_KEY_ABSENCE
   assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Ipswich', away: 'Southampton' }, status: 'NS', standingsBefore: { homeRank: 18, awayRank: 20 }, events: [] }).fired.some((x) => x.code === 'PRE_RELEGATION_SIXPOINTER'));
@@ -125,9 +125,7 @@ function runTests() {
   const cbFire = detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Chelsea', htHome: 0, htAway: 2, homeScore: 3, awayScore: 2 }, status: 'FT', events: [] });
   assert.ok(cbFire.fired.some((x) => x.code === 'FT_COMEBACK_BIG'));
 
-  // HR_LOCAL_LEAGUE_RESULT & HR_PLAYER_SCORED
-  const hrLoc = detectMatchAnglesV2({ fixture: { league: 'Ethiopian Premier League', home: 'Saint George', away: 'Ethiopian Coffee', homeScore: 2, awayScore: 1 }, status: 'FT', events: [] });
-  assert.ok(hrLoc.fired.some((x) => x.code === 'HR_LOCAL_LEAGUE_RESULT'));
+  // HR_PLAYER_SCORED
   const hrPl = detectMatchAnglesV2(
     { fixture: { league: 'Premier League', home: 'Newcastle', away: 'Everton', homeScore: 2, awayScore: 0 }, status: 'FT', events: [{ type: 'Goal', min: 34, player: 'Alexander Isak' }] },
     { hornPlayers: new Set(['alexander isak']) }

@@ -142,6 +142,15 @@ function isMostlyQuotation(title, snippet) {
   return false;
 }
 
+const CONNECTIVE_OPENER_WORD_RE = /^(?:ይኹን\s*እምበር|ግን|እንተኾነ|however\b|but\b|meanwhile\b)/i;
+const LOWERCASE_OPENER_RE = /^[a-z]/;
+
+function hasConnectiveOrMidSentenceOpener(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return CONNECTIVE_OPENER_WORD_RE.test(s) || LOWERCASE_OPENER_RE.test(s);
+}
+
 /**
  * G2: Shared ingestion filter called by EVERY ingestion path (RSS, ESPN JSON, Google News).
  * Returns `{ reject: boolean, reason: string, evidence: string, cleanedSnippet: string }`.
@@ -212,6 +221,16 @@ function shouldRejectSource({ title = '', snippet = '', url = '', categories = [
       reject: true,
       reason: 'mostly_quotation_junk',
       evidence: combined.slice(0, 80),
+      cleanedSnippet,
+    };
+  }
+
+  // 6b. Connective / mid-sentence opener (Part 18.5)
+  if (hasConnectiveOrMidSentenceOpener(t)) {
+    return {
+      reject: true,
+      reason: 'connective_opener',
+      evidence: t.slice(0, 40),
       cleanedSnippet,
     };
   }
@@ -381,7 +400,7 @@ function shouldStitchHeadline(enTitle, enBody) {
 const ALLOWED_LATIN_TOKENS = new Set([
   'UCL', 'VAR', 'FIFA', 'EFL', 'USMNT', 'WSL', 'UEFA', 'CAF', 'PL', 'FA', 'XI', 'XG', 'XA',
   'GMT', 'UTC', 'TV', 'UK', 'USA', 'US', 'FC', 'CF', 'AC', 'AS', 'RB', 'PSG', 'BBC', 'ESPN',
-  'SKY', 'FPL', 'UCI', 'GC', 'KM', 'VS', 'FT', 'HT', 'ET', 'PEN', 'OG', 'MVP', 'NBA', 'NFL',
+  'SKY', 'FPL', 'UCI', 'GC', 'KM', 'VS', 'FT', 'HT', 'ET', 'PEN', 'OG', 'MVP', 'NBA', 'NFL', 'CLUBELO',
 ]);
 
 function checkFinalScriptAndDialect(tiText) {
@@ -523,6 +542,7 @@ function buildArticleTraceDoc({
 module.exports = {
   WEEKDAYS_TI,
   stripPromoTails,
+  hasConnectiveOrMidSentenceOpener,
   shouldRejectSource,
   checkWomensFootballTigrigna,
   extractEnglishWeekdays,

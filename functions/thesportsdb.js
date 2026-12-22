@@ -9,7 +9,6 @@
  */
 
 const CACHE_TTL_MS = 24 * 3600 * 1000;
-const ETHIOPIAN_PREMIER_LEAGUE_ID = '4959';
 const _cache = new Map();
 
 function resolveTheSportsDbConfig(env = process.env) {
@@ -37,18 +36,6 @@ async function fetchTsdbJson(endpointPath, { env = process.env, fetchImpl = fetc
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function fetchEthiopianPremierLeagueEvents(opts = {}) {
-  const [next, past] = await Promise.all([
-    fetchTsdbJson(`eventsnextleague.php?id=${ETHIOPIAN_PREMIER_LEAGUE_ID}`, opts),
-    fetchTsdbJson(`eventspastleague.php?id=${ETHIOPIAN_PREMIER_LEAGUE_ID}`, opts),
-  ]);
-  return {
-    leagueId: ETHIOPIAN_PREMIER_LEAGUE_ID,
-    upcoming: Array.isArray(next?.events) ? next.events : [],
-    recent: Array.isArray(past?.events) ? past.events : [],
-  };
 }
 
 async function fetchEventTvAndHighlights(eventId, opts = {}) {
@@ -106,10 +93,8 @@ function normalizeTsdbMatch(ev) {
 }
 
 module.exports = {
-  ETHIOPIAN_PREMIER_LEAGUE_ID,
   resolveTheSportsDbConfig,
   fetchTsdbJson,
-  fetchEthiopianPremierLeagueEvents,
   fetchEventTvAndHighlights,
   fetchPlayerMilestonesAndHonours,
   normalizeTsdbMatch,

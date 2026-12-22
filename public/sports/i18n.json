@@ -1,0 +1,84 @@
+{
+  "ti": {
+    "brand": "ፊስካ ስፖርት",
+    "tagline": "ዜናታትን ውጽኢታትን ስፖርት ብትግርኛ",
+    "tabs": {
+      "news": "ዜና",
+      "results": "ውጽኢት",
+      "fixtures": "መደብ",
+      "tables": "ሰንጠረዥ",
+      "stats": "ስታቲስቲክስ"
+    },
+    "leagues": {
+      "ALL": "ኵሉ",
+      "PL": "ፕሪምየር ሊግ",
+      "PD": "ላ ሊጋ",
+      "SA": "ሰሪ ኣ",
+      "CL": "ሻምፒዮንስ ሊግ",
+      "ETH": "ኢትዮጵያ",
+      "HORN": "ኤርትራን ኢትዮጵያን"
+    },
+    "badges": {
+      "RUMOR": "ወረ",
+      "OFFICIAL": "ወግዓዊ",
+      "INJURY": "መጉዳእቲ",
+      "RESULT": "ውጽኢት",
+      "STATS": "ስታቲስቲክስ",
+      "PROJ": "ግምት"
+    },
+    "newStoriesPill": "ሓደሽቲ ዜናታት",
+    "installTitle": "ፊስካ ኣብ ተሌፎንካ ኣውርድ",
+    "installBtn": "ኣውርድ",
+    "installIosHint": "Share ጠዊቕካ 'Add to Home Screen' ምረጽ",
+    "followTelegram": "ኣብ ተሌግራም ተኸተሉና",
+    "aiNote": "ብ AI ዝተዳለወ ትሕዝቶ",
+    "sourceLabel": "ምንጪ",
+    "share": "ኣካፍል",
+    "backToFeed": "ናብ ዜና ተመለስ",
+    "emptyFeed": "ኣብዚ ሕጂ እዋን ዜና የለን።",
+    "today": "ሎሚ",
+    "tomorrow": "ጽባሕ",
+    "loading": "ይጽዕን ኣሎ…"
+  },
+  "en": {
+    "brand": "Fiska Sport",
+    "tagline": "Sports news & results in Tigrigna",
+    "tabs": {
+      "news": "News",
+      "results": "Results",
+      "fixtures": "Fixtures",
+      "tables": "Tables",
+      "stats": "Stats"
+    },
+    "leagues": {
+      "ALL": "All",
+      "PL": "Premier League",
+      "PD": "La Liga",
+      "SA": "Serie A",
+      "CL": "Champions League",
+      "ETH": "Ethiopia",
+      "HORN": "Horn of Africa"
+    },
+    "badges": {
+      "RUMOR": "Rumour",
+      "OFFICIAL": "Official",
+      "INJURY": "Injury",
+      "RESULT": "Result",
+      "STATS": "Stats",
+      "PROJ": "Projection"
+    },
+    "newStoriesPill": "New stories",
+    "installTitle": "Install Fiska on your phone",
+    "installBtn": "Install",
+    "installIosHint": "Tap Share then 'Add to Home Screen'",
+    "followTelegram": "Follow us on Telegram",
+    "aiNote": "Content prepared with AI",
+    "sourceLabel": "Source",
+    "share": "Share",
+    "backToFeed": "Back to News",
+    "emptyFeed": "No stories available right now.",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "loading": "Loading…"
+  }
+}

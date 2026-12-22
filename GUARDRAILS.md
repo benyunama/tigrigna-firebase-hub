@@ -1,6 +1,6 @@
 # Fiska Sport / Tigrigna LLM: playbook for Antigravity
 
-**Version 3.1, 22 Dec 2026.** This file replaces version 3 (only change: Golden Tigrigna removed; it is not native text). Version 3 replaced version 2. It lives in the repo root as `GUARDRAILS.md`; read all of it at the start of every session. New in version 3:
+**Version 3.3, 22 Dec 2026.** New in 3.3 (Nebyu's decisions): the Ethiopian Premier League is dropped everywhere; no paid match statistics (use free sources, show stats only when they exist); no Telegram discussion group for now (17.6). New in 3.2: Part 17 (Telegram post format, notification budget with silent posts, rules for stat and projection posts) and Part 18 (website). Version 3.1 removed Golden Tigrigna (not native text); version 3 replaced version 2. It lives in the repo root as `GUARDRAILS.md`; read all of it at the start of every session. New in version 3:
 - Part 14: fact-first news, replacing translation of RSS text;
 - Part 15: automatic scoring of RSS sources;
 - Part 16: automation policy;
@@ -25,6 +25,8 @@ Contents:
 - Part 14: fact-first news
 - Part 15: RSS sources, scored and trialled
 - Part 16: automation policy
+- Part 17: Telegram posts, notifications, stat-post rules
+- Part 18: website
 
 ---
 
@@ -640,10 +642,11 @@ node scripts/seed-history.js --apply
 
 **12.2 Data adapters.**
 - `functions/api-football.js` currently calls only `/fixtures`, `/fixtures/headtohead` and `/injuries`, with a budget of 12 calls per sync. Add the endpoints the catalog needs (`/fixtures/events`, `/fixtures/statistics`, `/fixtures/lineups`, `/fixtures/players`, `/standings`, `/players/topscorers`, `/players/topassists`, `/sidelined`, `/transfers`, `/coachs`, `/trophies`, `/odds`, `/predictions`).
-  - Before raising the call budget, show Nebyu the calls per day it implies against his plan's daily limit.
+  - **No paid statistics (Nebyu, 22 Dec).** Stay within the current API-Football plan and its daily limit. Never raise the call budget or upgrade a plan. Spend calls on what the angles need most (fixtures, events of finished matches in covered leagues, standings) and cache finished matches permanently.
+  - **Match statistics** (possession, shots, saves, ratings) are used only when a free source already provides them (ESPN summary, or API-Football within the existing limit). Angles that need them switch off when they're missing (`needs_match_stats`), and the website shows no empty stat boxes.
   - Cache by endpoint: fixtures in play 60 s, standings after each result, squads/players/coaches 24 h, odds 30 min before kickoff.
-- **TheSportsDB is not used anywhere in the repo yet.** Add `functions/thesportsdb.js` (v1; key from `THESPORTSDB_KEY`, a GitHub secret Nebyu adds; never in code). Use it for TV (`lookuptv`, `eventstv`), highlights (`eventshighlights`), birthdays and honours (`lookupplayer`, `lookuphonours`, `lookupmilestones`), and the **Ethiopian Premier League (league 4959)**. Its table endpoint works only for featured leagues. Cache answers for 24 h.
-- Check whether API-Football covers the Ethiopian Premier League (`/leagues?country=Ethiopia`) and Eritrea/Ethiopia national-team fixtures. Report coverage; don't guess.
+- **TheSportsDB is not used anywhere in the repo yet.** Add `functions/thesportsdb.js` (v1; key from `THESPORTSDB_KEY`, a GitHub secret Nebyu adds; never in code). Use it for TV (`lookuptv`, `eventstv`), highlights (`eventshighlights`), birthdays and honours (`lookupplayer`, `lookuphonours`, `lookupmilestones`), and national-team fixtures (the Ethiopian Premier League is **not** covered; Nebyu, 22 Dec). Its table endpoint works only for featured leagues. Cache answers for 24 h.
+- Check whether API-Football covers Eritrea and Ethiopia national-team fixtures (AFCON and World Cup qualifiers, CECAFA). Report coverage; don't guess. **The Ethiopian Premier League is out of scope:** remove it from feeds, adapters, angles (HR_LOCAL_LEAGUE_RESULT, HR_LOCAL_DERBY are retired in `angles_catalog.json`) and the website.
 - Both adapters return one normalised match object: `{fixture, status, events[], stats|null, lineups|null, players[]|null, standingsBefore, standingsAfter, h2h[], odds|null, prediction|null, source}`. Missing data is `null`, never a default value.
 - When both APIs give the same fact and disagree (score, scorer, minute), hold the story.
 
@@ -891,7 +894,6 @@ Otherwise the item is `needs_review` (see 16.3). Phase it like G1:
 - Promote to Core or Probation by the 15.2 rule. Drop if fewer than 5 valid frames in 7 days.
 - Add these to the trial now (find and test the working feed URL for each; drop any without a working RSS):
   - **Horn of Africa (top priority):** Google News search feeds built like the existing Horn cycling and athletics ones, for:
-    - the Ethiopian Premier League;
     - the Ethiopia national team (Walias);
     - the Eritrea national team (Red Sea Boys);
     - Eritrean and Ethiopian players abroad (from `config/horn_players.json`).
@@ -940,3 +942,211 @@ Nebyu has decided that content runs without his review. Where earlier parts say 
 - Nebyu's edits are used if he ever makes any.
 
 **16.6 Known limit.** The automated judge is itself a model: it will miss some errors and flag some correct text. Report its numbers as estimates. If Nebyu later corrects `fiska_sample30_review.csv`, measure the judge's agreement with him and tune the thresholds.
+
+---
+
+## Part 17. Telegram posts: format, notifications and stat-post rules
+
+**What the channel looks like now (22 Dec):**
+- Every post starts with "ፊስካ ስፖርት | ⚽", which wastes the line people see in the notification.
+- The headline is repeated as the body's first sentence (posts 1 and 2 on 22 Dec).
+- Every post uses the same ⚽.
+- Bodies run to four sentences.
+- The footer is `@FiskaSport` instead of the website.
+- The title-chance post (Arsenal 83.3%) repeats with almost the same numbers.
+
+**17.1 Post format (all post types).**
+- **No channel prefix.** Telegram already shows the channel name. Line 1 is the story.
+- **Line 1:** one type emoji + the **bold** lead sentence (who did what, 20 words or fewer). This is the headline. Never repeat it in the body.
+- **Line 2 (optional):** one context sentence. One number, or what happens next.
+- **Line 3, meta:** league flag + league name in Tigrigna · badge · outlet name (full name, not a code like GFNS).
+- **Line 4:** `🌐 fiskasport.com/n/{id}` (the article's own page, Part 18.6). **Remove `@FiskaSport`.** Forwarded posts already show the channel name.
+- **Hashtags:** at most 2, in Tigrigna, chosen from a fixed list: one league (#ፕሪምየር_ሊግ, #ላ_ሊጋ, #ሰሪ_ኣ, #ሻምፒዮንስ_ሊግ) and, for big clubs, one club. Check that Telegram makes them tappable.
+- **Link previews off** (`link_preview_options.is_disabled = true`) for news. They cost data and repeat the text. Allowed for article pages that have a proper `og:image`.
+- **Total length:** 350 characters or fewer for news.
+
+**17.2 Emoji set (one per post, plus the flag; never more than 2 emojis besides the flag).**
+
+| Post type | Emoji |
+|---|---|
+| Full-time result | ✅ |
+| Goal (live) | ⚽ |
+| Red card, ban, fine | 🟥 |
+| Transfer rumour, talks | 🔁 |
+| Transfer or contract signed | ✍️ |
+| Injury | 🚑 |
+| Coach appointed or sacked | 📋 |
+| Statement or quote | 🎙️ |
+| Stats, projection, xG | 📊 |
+| Title, trophy, award | 🏆 |
+| Upset, late winner, comeback | 🔥 |
+| Fixtures, week ahead | 📅 |
+| Poll | 🗳️ |
+| Birthday | 🎂 |
+
+- **League flags:** 🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League, 🇪🇸 La Liga, 🇮🇹 Serie A, ⭐ Champions League, 🇪🇷 / 🇪🇹 national teams.
+  - The England flag is a special emoji sequence that some Android and Windows devices show as a plain black flag. Test it on an older Android phone; if it fails, write the league name without the flag.
+- **Badges:** 🟡 ወረ (rumour or report), ✅ ወግዓዊ (official, from the club or competition itself), 🚑 for injury.
+
+**17.3 Post types and their layouts.**
+- **Result:**
+  ```
+  ✅ **ቸልሲ 0–2 ኣስቶን ቪላ**
+  ⚽ ኣሊሶን 9', 37'
+  🏴 ፕሪምየር ሊግ · ውጽኢት
+  🌐 fiskasport.com/m/{fixtureId}
+  ```
+  For priority-5 matches, send it as a photo with the existing PNG result card (`sendPhoto`, card 80 KB or less) and the same text as the caption.
+- **Half-time:** only for matches with priority 4 or higher, always silent. Others: no half-time post.
+- **Live goals:** one live post per big match, **edited** (`editMessageText`) as goals come in, not a new post per goal. The full-time post is a new message.
+- **Polls:** native Telegram polls for predictions (`sendPoll`), before priority-4+ matches; the result post after the match quotes how readers voted (angle AU_POLL_RESULT).
+- **Digests:**
+  - Morning digest at 08:00 Eritrea/Ethiopia time (UTC+3): the 5 most important stories since midnight, one line each, each with its link.
+  - Night digest at 23:30: the day's results in one post.
+  - Digests replace single posts for low-priority items (17.5).
+- **Corrections:** fix errors by editing the message. Hidden or held articles never reach Telegram.
+
+**17.4 Rules for stat posts: projections, title chances, xG.** The same projection keeps getting posted. New rules:
+
+1. **When a league's projection may post:**
+   - after the round of fixtures has finished (the last match of the round); and
+   - at most once per league per 7 days (default: the morning after the weekend's last match).
+2. **Extra posts between those** only for a real change:
+   - a team's title chance moves 10 percentage points or more since the last *posted* value;
+   - it crosses 50%, 75%, 90% or 99%;
+   - the favourite changes;
+   - a team enters or leaves the relegation-risk top 3.
+3. **Never post the same rounded numbers twice.** Hash the rounded values per league; skip if unchanged.
+4. **Season timing:**
+   - no title-chance posts before matchday 10 (too noisy);
+   - when a team's chance is above 99%, switch to "points needed to clinch" (factual, from the table), then TB_TITLE_CLINCHED;
+   - same for relegation.
+5. **Content:**
+   - round to whole percent;
+   - top 3 for the title, plus the single biggest mover with its change since the last post (▲/▼);
+   - one combined weekly post per league (title, top four, relegation); never separate posts for each;
+   - name the model it comes from (e.g. "ብመሰረት ሞዴል {source}") and say it's an estimate (ግምት).
+6. **xG, expected points and over-performance cards:**
+   - at most 1 per team per 7 days;
+   - only when the gap is 5 or more (points or goals);
+   - always silent.
+7. **Notifications:** projection posts are silent unless rule 2 triggered them.
+8. **Log every skipped stat post** with its reason (`unchanged`, `cooldown`, `too_early`) in the trace.
+
+**17.5 Silent posts and the notification budget.** Telegram sends a message without sound or vibration when `disable_notification: true` is set (`sendMessage`, `sendPhoto`, `sendPoll`). Use that to keep loud posts to **15 per day** (day = 00:00–24:00 UTC+3).
+
+- **Score each post** as in Part 12.4 (priority × context weight). For fact-first news, map the type to a priority:
+  - 5: confirmed coach change or confirmed transfer at a big club;
+  - 4: confirmed transfer elsewhere, a long injury to a key player;
+  - 3: other injuries;
+  - 2: rumours, statements;
+  - Horn link ×2 as before.
+- **Loud** only if all hold:
+  - score 6 or more;
+  - not quiet hours (00:00–07:00 UTC+3);
+  - at least 20 minutes since the last loud post;
+  - the loud budget isn't used up.
+- **Reserve 4 loud slots for 18:00–24:00 UTC+3**, when most European matches end. Before 18:00, a post can be loud only if more than 4 loud slots remain.
+- **Always loud** (still counted): an Eritrea or Ethiopia national-team result, a Horn player scoring, the morning digest, a title clinched, a final's result. In quiet hours, these too are silent except the national teams and finals.
+- **Everything else is silent.** Silent posts still appear in the channel.
+- **Total posts:** 30 or fewer per day, loud and silent together. Low-priority items above that go into the night digest instead.
+- **State:** keep the counter in `apps/sports/telegram_budget/{date}`; log `loud | silent` and the reason on each post.
+- **Report:** a daily count of loud, silent and digested posts.
+
+**17.6 Community (no discussion group for now; Nebyu, 22 Dec).**
+- **Don't link a discussion group yet.** In Telegram a linked group adds a comment button under every channel post. That means comments on every story, and those comments need moderation. With an Eritrean, Ethiopian and Tigrayan audience, unmoderated comments risk political and ethnic fights, and nobody is moderating (Part 16). Revisit at about 1,000 subscribers.
+- **Engagement without comments:**
+  - reactions, allowed set ⚽ 🔥 👏 😂 😢;
+  - one prediction poll per weekend, plus polls before priority-4+ matches (17.3), with the result post quoting how readers voted;
+  - a pinned welcome post in the channel, in Tigrigna: what Fiska covers, when the digests come, the website link.
+- **If Nebyu later asks for comments**, prepare it as an option, not a default:
+  - a moderation bot in the group: remove links and media from new members, slow mode, a Tigrigna/English keyword filter for insults and political terms, automatic mute after 2 removals;
+  - comments open only on results and polls, if Telegram allows closing comments per post (test whether deleting the group's automatic copy of a post closes its comments; report before relying on it).
+
+---
+
+## Part 18. Website (fiskasport.com): one clean news app
+
+**Checked on 22 Dec (on `fiskasport.web.app`; `fiskasport.com` is blocked as "high-risk" on Nebyu's university network, which often happens to new domains):**
+- **Good:** first load is about 34 KB in 8 requests, the `lang` attribute is `ti`, the canonical URL points to `fiskasport.com`, and it uses a proper Ethiopic font.
+- **Problems:**
+  - It looks like a terminal: bracketed buttons, a GMT clock, `[LIVE]`, `[REFRESH]`, `[SFX ON]`.
+  - Source codes (GFNS, ASEN, PROJ·PL) mean nothing to readers.
+  - Headlines are repeated in the body.
+  - No `h1` and no `og:image`.
+  - No web app manifest or service worker, so it can't be installed.
+  - Each story links straight to the outlet instead of its own page.
+  - Old errors are still visible (e.g. the Doku "bicycle" item).
+  - One item starts mid-text ("ይኹን እምበር፡ …", "However, …"), with no context.
+
+**18.1 Nebyu's requests (do all of these):**
+1. Show the website instead of the `@FiskaSport` handle in Telegram posts (Part 17.1).
+2. **One feed:** remove the ALL / football / cycling / athletics category chips and post everything in one stream.
+3. Replace the old icon with the **new logo** everywhere: favicon, apple-touch-icon, web app icons, `og:image`, header, Telegram channel photo.
+4. Explain why some matches have stats and others don't (data source per league, thresholds), and what it would take to cover every match in the leagues we cover.
+5. The **@fiskasport** handles are claimed: add social links (Telegram, TikTok, Facebook, Instagram, YouTube, X) as two small cards next to the website link (in the footer and the About section).
+6. **Full localisation:** when TI is on, every label is in Tigrigna (results, fixtures, tables, stats, buttons, dates, status words); when EN is on, every label is in English. No mixed labels. Keep the strings in one file, `public/i18n.json`.
+7. **Installable web app,** with a prompt asking the user to install it (18.4).
+8. **Remove the Bundesliga and Ligue 1** from tables, fixtures, projections, stats and data fetching (this also saves API calls). Leagues: Premier League, La Liga, Serie A, Champions League, and national-team matches of Eritrea and Ethiopia. **Also remove the Ethiopian Premier League** (Nebyu, 22 Dec) from tables, fixtures, feeds, angles and the league filter.
+9. **Remove `[SFX ON]`** and simplify the page.
+10. **Flags:** England, Spain and Italy for the three leagues (plus ⭐ for the Champions League, and Eritrea and Ethiopia for national-team matches only). Use small SVG flags on the website, not emoji, because Windows doesn't show flag emoji.
+
+**18.2 Layout and readability.**
+- **Drop the terminal style:** no brackets, no GMT clock, no `[LIVE]` or `[REFRESH]`.
+- **Cards:** the bold lead sentence (18 px) + one context line (16 px), line height about 1.6, page width 680 px or less, generous spacing. Tap a card to open its article page.
+- **Time:** relative time in Tigrigna ("ቅድሚ 2 ሰዓት") and clock times in the reader's local time, defaulting to UTC+3. Fixtures say "ሎሚ" (today) / "ጽባሕ" (tomorrow) with Tigrigna weekday names.
+- **Labels:** the outlet's full name, the badge (ወረ / ወግዓዊ) and a Tigrigna type label (ውጽኢት, ዕረፍቲ, ስታቲስቲክስ, ግምት) instead of codes.
+- **Theme:** follow the device's light or dark setting.
+- **Refresh:** refresh automatically every 3 minutes; show a "ሓደሽቲ ዜናታት (N)" pill instead of jumping the page.
+- **Share:** Web Share API, opening the article's own page; the EN button becomes a small toggle per card.
+
+**18.3 Navigation.**
+- **Mobile bottom tab bar:** ዜና (news) · ውጽኢት (results) · መደብ (fixtures) · ሰንጠረዥ (tables) · ስታቲስቲክስ (stats). Desktop: the same tabs at the top.
+- **League filter:** a row of flag chips under the tabs: PL / La Liga / Serie A / UCL / Horn (Eritrea and Ethiopia national teams, Horn players abroad). This filters by league, not by sport.
+- **Results and fixtures:** score rows with team names in Tigrigna, the score in bold, the minute or status. Don't use club crests (rights and data cost); a small coloured dot per team is enough.
+
+**18.4 Installable app (PWA).**
+- **`manifest.webmanifest`:**
+  - name ፊስካ ስፖርት, short_name ፊስካ;
+  - new-logo icons at 192 and 512 px (including maskable);
+  - `display: standalone`, `lang: ti`, theme and background colours.
+- **Service worker:** cache the app shell and the last feed, so the app opens offline and on slow networks. This matters for low-bandwidth readers.
+- **Install prompt:**
+  - **Android/Chrome:** keep the `beforeinstallprompt` event and show a small Tigrigna banner ("ፊስካ ኣብ ተሌፎንካ ኣውርድ", Install Fiska on your phone) on the second visit or after 2 stories are opened. Show it at most once a week; never block reading.
+  - **iPhone:** show the two-step "Share → Add to Home Screen" hint in Tigrigna instead.
+- Web push notifications: later, only if Nebyu asks.
+
+**18.5 Content quality on the site.**
+- G1 phase 2 shows held items on the website marked "unreviewed". Since nobody reviews (Part 16), move the **website** to phase 3 now: held items are not shown. Ask Nebyu before switching (rule 3).
+- Hide items whose text starts with a connective or mid-sentence ("ይኹን እምበር", "ግን", "However", "But", "Meanwhile", a lowercase first word). Add the same check to G2 for new items.
+- Run the G11 cleanup (`hide-flagged-articles --apply`) so old flagged items, like the Doku "bicycle", disappear.
+
+**18.6 Article pages, sharing and search.**
+- **Each story gets its own page:** `fiskasport.com/n/{id}` (news) and `/m/{fixtureId}` (matches), with the lead, the full Tigrigna text, the badge, the time and "ምንጪ: {outlet} ↗" linking to the original. Telegram posts and the Share button link here.
+- **Per page:**
+  - `<h1>`;
+  - `og:title` (the lead sentence), `og:description`;
+  - an `og:image` generated from the new logo plus the headline (1200×630, cached);
+  - `twitter:card = summary_large_image`;
+  - `NewsArticle` JSON-LD with the original source in `isBasedOn`;
+  - hreflang ti/en.
+- **Site-wide:** add `robots.txt` and `sitemap.xml` (an automated fetch of `robots.txt` on `fiskasport.com` failed on 22 Dec).
+
+**18.7 Footer and About.**
+- One line on what Fiska is, and the social links (18.1 item 5).
+- A contact or advertising email address.
+- An AI note: "ብ AI ዝተዳለወ ትሕዝቶ" (content prepared with AI) with a link explaining how stories are made and checked.
+- The source-credit policy.
+- A sticky "ኣብ ተሌግራም ተኸተሉና" (follow us on Telegram) button.
+
+**18.8 Limits to keep.**
+- First load 100 KB or less (today about 34 KB), no tracking scripts besides one privacy-friendly page-view counter (sponsors will ask for numbers), tap targets 44 px or more, good contrast in both themes, and `lang="en"` on English text.
+
+**18.9 Order of work.**
+1. 18.5 (quality) and 18.1 items 1, 2, 8 and 9;
+2. 18.2 and 18.3 (layout, navigation, localisation, flags, logo);
+3. 18.6 (article pages, needed for Telegram links);
+4. 18.4 (installable app);
+5. 18.7.
+
+Show Nebyu a screenshot of the new home page on a phone before deploying.

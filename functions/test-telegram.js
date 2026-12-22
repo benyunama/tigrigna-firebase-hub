@@ -196,14 +196,14 @@ async function runTests() {
     tiTitle: 'ኣርሰናል ዓቢ ዓወት ኣመዝጊባ፡፡',
     tiBody: 'ኣርሰናል <2ብ1> ኣብ 15:00 ተዓዊታ።፡',
   });
-  assert.ok(newsHtml.startsWith('<b>ፊስካ ስፖርት</b> | ⚽ <b>'));
+  assert.ok(newsHtml.startsWith('🔁 <b>'), `Expected Part 17.1/17.2 rumor emoji + bold lead, got: ${newsHtml}`);
   assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ኣብ 15:00 GMT ተዓዊታ።'));
   assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡') && !newsHtml.includes('፣'), 'Double punctuation and Amharic comma must be normalized');
   assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(newsHtml.includes('https://fiskasport.com/?article=art_mail_1'));
-  assert.ok(newsHtml.includes('@FiskaSport'));
-  assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app deep link must be the ONLY link in Telegram posts');
+  assert.ok(newsHtml.includes('https://fiskasport.com/n/art_mail_1'));
+  assert.ok(!newsHtml.includes('@FiskaSport'), 'Part 17.1: remove @FiskaSport from Telegram footer');
+  assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app article link must be the ONLY link in Telegram posts');
 
   const breakingHtml = formatTelegramPostHtml({
     type: 'NEWS',
@@ -224,9 +224,10 @@ async function runTests() {
     url: 'https://should-not-appear.example',
     tiBody: validTi,
   });
+  assert.ok(matchHtml.startsWith('✅ <b>'));
   assert.ok(matchHtml.includes('https://fiskasport.com/'));
   assert.ok(!matchHtml.includes('should-not-appear.example'));
-  console.log('PASS [3/6] Telegram HTML formatting, double-punctuation collapse, escaping & zero-link MATCH policy');
+  console.log('PASS [3/6] Telegram HTML formatting (Part 17.1–17.2), double-punctuation collapse & zero-link MATCH policy');
 
   // 4. Missing secrets graceful skip with clear reason
   const skippedNoEnv = await publishArticlesToTelegram({ db: createMockFirestore(), env: {}, now, logger: noopLogger });
@@ -833,7 +834,35 @@ async function runTests() {
   assert.equal(cardPhotoCalls, 2);
 
   console.log('PASS [12/12] Player spotlight & Top 5 scorers table cards (PNG, captions, dedupe keys & sendPhoto)');
-  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (12/12 + future fixture check).');
+
+  // 13. Part 17.4 stat-post-guard & Part 17.5 notification budget
+  const { evaluateProjectionPost, evaluateXgPost } = require('./stat-post-guard');
+  const { decideNotificationLoudness } = require('./telegram-publisher');
+
+  assert.equal(evaluateProjectionPost({ leagueCode: 'PL', matchday: 8, entries: [{ team: 'Arsenal', pct: 83.3 }] }).reason, 'too_early');
+  const pFirst = evaluateProjectionPost({ leagueCode: 'PL', matchday: 17, entries: [{ team: 'Arsenal', pct: 83.3 }], nowMs: 1000000 });
+  assert.equal(pFirst.allow, true);
+  assert.equal(pFirst.loud, false);
+  const pSame = evaluateProjectionPost({ leagueCode: 'PL', matchday: 17, entries: [{ team: 'Arsenal', pct: 83.4 }], prevState: { hash: pFirst.hash, postedAtMs: 1000000, entries: [{ team: 'Arsenal', pct: 83.3 }] }, nowMs: 2000000 });
+  assert.equal(pSame.allow, false);
+  assert.equal(pSame.reason, 'unchanged');
+  const pJump = evaluateProjectionPost({ leagueCode: 'PL', matchday: 18, entries: [{ team: 'Arsenal', pct: 94.0 }], prevState: { hash: pFirst.hash, postedAtMs: 1000000, entries: [{ team: 'Arsenal', pct: 83.3 }] }, nowMs: 2000000 });
+  assert.equal(pJump.allow, true);
+  assert.equal(pJump.loud, true);
+
+  assert.equal(evaluateXgPost({ team: 'West Ham', gap: 4.2 }).allow, false);
+  assert.equal(evaluateXgPost({ team: 'West Ham', gap: 5.4 }).allow, true);
+  assert.equal(evaluateXgPost({ team: 'West Ham', gap: 5.4 }).loud, false);
+
+  // Quiet hours (03:00 UTC+3 = 00:00 UTC) -> silent unless national team/final
+  const quietMs = Date.parse('2026-12-22T00:00:00Z');
+  assert.equal(decideNotificationLoudness({ score: 8, nowMs: quietMs }).loud, false);
+  assert.equal(decideNotificationLoudness({ score: 8, alwaysLoud: true, isNationalTeamOrFinal: true, nowMs: quietMs }).loud, true);
+  // Daily cap exhausted (15)
+  assert.equal(decideNotificationLoudness({ score: 10, loudUsedToday: 15, nowMs: Date.parse('2026-12-22T15:00:00Z') }).loud, false);
+
+  console.log('PASS [13/13] Part 17.4 stat/projection/xG cooldown+hash guard & Part 17.5 15-loud/day budget');
+  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (13/13 + future fixture check).');
 }
 
 runTests().catch((err) => {

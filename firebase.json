@@ -95,6 +95,10 @@
       "cleanUrls": true,
       "trailingSlash": false,
       "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+      "rewrites": [
+        { "source": "/n/**", "destination": "/index.html" },
+        { "source": "/m/**", "destination": "/index.html" }
+      ],
       "headers": [
         { "source": "**/*.@(html|css|js)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
         { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
@@ -106,6 +110,10 @@
       "cleanUrls": true,
       "trailingSlash": false,
       "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+      "rewrites": [
+        { "source": "/n/**", "destination": "/index.html" },
+        { "source": "/m/**", "destination": "/index.html" }
+      ],
       "headers": [
         { "source": "**/*.@(html|css|js)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
         { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }

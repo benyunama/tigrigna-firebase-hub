@@ -1,12 +1,13 @@
 {
   "name": "Fiska Sport story angle catalog",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "date": "2026-12-22",
   "owner": "Nebyu (language and editorial authority)",
   "notes": [
     "Thresholds and priorities are starting values; tune from reader data monthly.",
     "existing_engine_codes are name-based guesses at functions/story-angle-engine.js; verify before reuse.",
-    "Tigrinya template text lives in templates_ti_file and is written or approved by Nebyu only."
+    "Tigrinya template text lives in templates_ti_file and is written or approved by Nebyu only.",
+    "1.1.0: Ethiopian Premier League out of scope (Nebyu, 22 Dec): HR_LOCAL_LEAGUE_RESULT and HR_LOCAL_DERBY retired. No paid match statistics: needs_match_stats angles fire only when a free source provides the stats."
   ],
   "scoring": {
     "score": "priority * context_weight",
@@ -3006,17 +3007,17 @@
       "needs_match_stats": false,
       "sources": {
         "api_football": [
-          "/fixtures (check Ethiopia coverage first)"
+          "/fixtures"
         ],
         "thesportsdb": [
-          "eventspastleague (league 4959)",
           "lookupevent"
         ]
       },
       "existing_engine_codes": [],
       "label_18_plus": false,
       "templates_ti_file": "config/templates_ti/HR_LOCAL_LEAGUE_RESULT.json",
-      "status": "draft"
+      "status": "retired",
+      "retired_reason": "Ethiopian Premier League out of scope (Nebyu, 22 Dec 2026)"
     },
     {
       "code": "HR_LOCAL_DERBY",
@@ -3032,16 +3033,15 @@
       "needs_match_stats": false,
       "sources": {
         "api_football": [
-          "/fixtures (check Ethiopia coverage first)"
+          "/fixtures"
         ],
-        "thesportsdb": [
-          "eventsnextleague (league 4959)"
-        ]
+        "thesportsdb": []
       },
       "existing_engine_codes": [],
       "label_18_plus": false,
       "templates_ti_file": "config/templates_ti/HR_LOCAL_DERBY.json",
-      "status": "draft"
+      "status": "retired",
+      "retired_reason": "Ethiopian Premier League out of scope (Nebyu, 22 Dec 2026)"
     },
     {
       "code": "HR_CAF_CLUB",
@@ -3775,5 +3775,6 @@
       "templates_ti_file": "config/templates_ti/AU_CHANNEL_MILESTONE.json",
       "status": "draft"
     }
-  ]
+  ],
+  "active_angle_count": 134
 }

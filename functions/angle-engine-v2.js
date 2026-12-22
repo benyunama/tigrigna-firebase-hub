@@ -31,7 +31,7 @@ const IMPLEMENTED_ANGLES_V2 = Object.freeze([
   'FT_THRASHING', 'FT_GOALLESS_DRAW', 'FT_GOAL_FEST', 'FT_PENALTY_DECIDER',
   'FT_OWN_GOAL_DECIDER', 'FT_RED_CARD', 'FT_STANDARD',
   'PL_HATTRICK', 'PL_BRACE',
-  'HR_PLAYER_SCORED', 'HR_PLAYER_DEBUT', 'HR_LOCAL_LEAGUE_RESULT', 'HR_NT_RESULT',
+  'HR_PLAYER_SCORED', 'HR_PLAYER_DEBUT', 'HR_NT_RESULT',
 ]);
 
 function detectMatchAnglesV2(match, { secondaryMatch = null, followedClubs = new Set(), hornPlayers = new Set(), derbies = [] } = {}) {
@@ -84,10 +84,7 @@ function detectMatchAnglesV2(match, { secondaryMatch = null, followedClubs = new
     const a = Number(f.awayScore);
     const diff = Math.abs(h - a);
 
-    // Horn local league & national team results
-    if (/ethiopian\s+premier\s+league/i.test(String(f.league || ''))) {
-      fired.push({ code: 'HR_LOCAL_LEAGUE_RESULT', facts: { home: f.home, away: f.away, homeScore: h, awayScore: a }, evidence: `league=${f.league}` });
-    }
+    // Horn national team results (Eritrea / Ethiopia)
     if (/\b(?:eritrea|ethiopia)\b/i.test(`${f.home || ''} ${f.away || ''}`)) {
       fired.push({ code: 'HR_NT_RESULT', facts: { home: f.home, away: f.away, homeScore: h, awayScore: a }, evidence: `nt=${f.home}v${f.away}` });
     }

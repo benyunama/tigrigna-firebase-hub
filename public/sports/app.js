@@ -3496,3 +3496,92 @@
   loadAll(false);
   loadLivePl();
 })();
+
+// --- Fiska Sport v6.7 surgical polish: TI/EN tab labels + LIVE tab empty state ---
+(function () {
+  const TAB_LABELS = {
+    ti: { ALL: 'ኵሉ', LIVE: 'ቀጥታ', RESULTS: 'ውጽኢት', FIXTURES: 'መደብ', TABLES: 'ሰሌዳ', PL_STATS: 'ስታቲስቲክስ', MATCH: 'ጸብጻብ', NEWS: 'ዜና' },
+    en: { ALL: 'ALL', LIVE: 'LIVE', RESULTS: 'RESULTS', FIXTURES: 'FIXTURES', TABLES: 'TABLES', PL_STATS: 'PL STATS', MATCH: 'MATCH', NEWS: 'NEWS' },
+  };
+  function syncTabLabels(lang) {
+    const dict = TAB_LABELS[lang === 'en' ? 'en' : 'ti'];
+    document.querySelectorAll('.flt[data-f]').forEach((btn) => {
+      const k = btn.dataset.f;
+      if (dict[k]) btn.textContent = dict[k];
+    });
+  }
+  function renderLiveTab() {
+    const wire = document.getElementById('wire');
+    const liveStrip = document.getElementById('liveStrip');
+    if (!wire) return;
+    const isEn = document.getElementById('langEn')?.classList.contains('on');
+    const hasLive = liveStrip && !liveStrip.classList.contains('hide') && liveStrip.innerHTML.trim().length > 20;
+    if (hasLive) {
+      wire.innerHTML = `<div class="live-tab-wrap">${liveStrip.innerHTML}</div>`;
+    } else {
+      wire.innerHTML = `<div style="padding:28px 16px;text-align:center;color:#94a3b8;line-height:1.7;font-size:15px;">${
+        isEn
+          ? 'No live match right now. Check the fixtures and come back when a live match is going on to get updates.'
+          : 'ኣብዚ ሕጂ እዋን ቀጥታ ዝካየድ ጸወታ የለን። ንቀጥታዊ ሓበሬታ ጸወታ ክጅምር ከሎ ተመለሱ።'
+      }</div>`;
+    }
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    const curLang = document.getElementById('langEn')?.classList.contains('on') ? 'en' : 'ti';
+    syncTabLabels(curLang);
+    document.getElementById('langTi')?.addEventListener('click', () => {
+      syncTabLabels('ti');
+      if (document.querySelector('.flt.on')?.dataset.f === 'LIVE') setTimeout(renderLiveTab, 30);
+    });
+    document.getElementById('langEn')?.addEventListener('click', () => {
+      syncTabLabels('en');
+      if (document.querySelector('.flt.on')?.dataset.f === 'LIVE') setTimeout(renderLiveTab, 30);
+    });
+    document.querySelector('.flt[data-f="LIVE"]')?.addEventListener('click', () => setTimeout(renderLiveTab, 30));
+  });
+})();
+
+// --- Fiska Sport v6.9: /n/{id} route bridge + 50-per-page pagination ---
+(function () {
+  const m = window.location.pathname.match(/^\/n\/([^/]+)/);
+  if (m && !window.location.search.includes('article=')) {
+    const id = decodeURIComponent(m[1]);
+    window.history.replaceState({}, '', `/?article=${encodeURIComponent(id)}`);
+  }
+  const PAGE_SIZE = 50;
+  let visibleLimit = PAGE_SIZE;
+  function applyPagination() {
+    const wire = document.getElementById('wire');
+    if (!wire) return;
+    const cards = Array.from(wire.querySelectorAll('article, .it, .card'));
+    if (cards.length <= PAGE_SIZE) return;
+    cards.forEach((el, idx) => { el.style.display = idx < visibleLimit ? '' : 'none'; });
+    let pager = document.getElementById('fiskaPager');
+    if (visibleLimit < cards.length) {
+      if (!pager) {
+        pager = document.createElement('div');
+        pager.id = 'fiskaPager';
+        pager.style.cssText = 'text-align:center;padding:14px 0;';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.style.cssText = 'padding:8px 18px;font-weight:700;cursor:pointer;';
+        btn.addEventListener('click', () => {
+          visibleLimit += PAGE_SIZE;
+          applyPagination();
+        });
+        pager.appendChild(btn);
+        wire.appendChild(pager);
+      }
+      const isEn = document.getElementById('langEn')?.classList.contains('on');
+      const nextPage = Math.floor(visibleLimit / PAGE_SIZE) + 1;
+      pager.querySelector('button').textContent = isEn ? `Load Page ${nextPage} (+${PAGE_SIZE})` : `ገጽ ${nextPage} ጽዓን (+${PAGE_SIZE})`;
+    } else if (pager) {
+      pager.remove();
+    }
+  }
+  const wireEl = document.getElementById('wire');
+  if (wireEl && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => applyPagination()).observe(wireEl, { childList: true });
+  }
+})();

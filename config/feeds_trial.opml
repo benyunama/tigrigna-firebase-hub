@@ -5,7 +5,6 @@
   </head>
   <body>
     <outline text="Horn of Africa Football (Top Priority)">
-      <outline type="rss" text="Ethiopian Premier League (Google News)" tag="EPL_ETH" sport="football" sourceType="google_news" xmlUrl="https://news.google.com/rss/search?q=(%22Ethiopian+Premier+League%22+OR+%22Saint+George+SC%22+OR+%22Ethiopian+Coffee+SC%22+OR+%22Fasil+Kenema%22)+football+-politics+-war+when:7d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" />
       <outline type="rss" text="Ethiopia National Team Walias (Google News)" tag="ETH_NT" sport="football" sourceType="google_news" xmlUrl="https://news.google.com/rss/search?q=(%22Ethiopia+national+football+team%22+OR+%22Walias%22+OR+%22Ethiopia%22+AND+(AFCON+OR+CAF+OR+%22World+Cup+qualifiers%22))+football+-politics+-war+when:7d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" />
       <outline type="rss" text="Eritrea National Team Red Sea Boys (Google News)" tag="ERI_NT" sport="football" sourceType="google_news" xmlUrl="https://news.google.com/rss/search?q=(%22Eritrea+national+football+team%22+OR+%22Red+Sea+Boys%22+OR+%22Eritrea%22+AND+(AFCON+OR+CAF+OR+CECAFA))+football+-politics+-war+when:7d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" />
       <outline type="rss" text="Horn of Africa Footballers Abroad (Google News)" tag="HORN_FB" sport="football" sourceType="google_news" xmlUrl="https://news.google.com/rss/search?q=(%22Alexander+Isak%22+OR+%22Henok+Goitom%22+OR+%22Mohammed+Saeid%22+OR+%22Abubeker+Nasir%22)+football+-politics+-war+when:7d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en" />
