@@ -48,25 +48,10 @@ function loadAssetDataUri(baseName, { required = true, verbose = false } = {}) {
 }
 
 let CACHED_MATCH_BG = null;
-function loadMasterTemplate(baseName, opts = {}) {
-  return loadAssetDataUri(baseName, opts);
-}
-
-function loadStadiumBackdrop({ verbose = false } = {}) {
+function loadMatchMasterBg({ verbose = false } = {}) {
   if (CACHED_MATCH_BG !== null) return CACHED_MATCH_BG;
   CACHED_MATCH_BG = loadAssetDataUri('template-match-bg', { required: true, verbose });
   return CACHED_MATCH_BG;
-}
-
-function getStadiumBgDataUri() {
-  return loadStadiumBackdrop().dataUri;
-}
-
-let CACHED_LOGO_3D = null;
-function loadFiskaLogo3d({ verbose = false } = {}) {
-  if (CACHED_LOGO_3D !== null) return CACHED_LOGO_3D;
-  CACHED_LOGO_3D = loadMasterTemplate('fiska-logo-3d.png', { verbose });
-  return CACHED_LOGO_3D;
 }
 
 const STAT_ROWS_TI = Object.freeze([
@@ -186,7 +171,7 @@ function buildMatchStatCardSvg(match = {}, { homeCrestDataUri = '', awayCrestDat
   const H = 1350;
   const tiFont = 'Noto Sans Ethiopic, Noto Sans, sans-serif';
   const latinFont = 'Noto Sans, Noto Sans Ethiopic, sans-serif';
-  const masterBg = loadStadiumBackdrop({ verbose });
+  const masterBg = loadMatchMasterBg({ verbose });
 
   const compTi = trCompTi(match.comp || match.competition || 'PL');
   const homeTi = trClubTi(match.home || '');
@@ -197,13 +182,17 @@ function buildMatchStatCardSvg(match = {}, { homeCrestDataUri = '', awayCrestDat
   const aScore = Number.isFinite(Number(match.awayScore)) ? Number(match.awayScore) : 0;
 
   const mdStr = match.matchday ? `መበል ${match.matchday} ሰሙን` : '';
-  const dateStr = String(match.dateTi || '').replace(/\s*20\d{2}\b/, '').trim();
+  const dateStr = String(match.dateTi || match.dateLabel || '').replace(/\s*20\d{2}\b/, '').trim();
   const rawMeta = [compTi, mdStr, dateStr, 'ውጽኢት'].filter(Boolean).join(' • ');
   const metaParts = rawMeta.length > 44 ? rawMeta.slice(0, 43).trim() + '…' : rawMeta;
   const metaFontSize = metaParts.length > 34 ? 19 : 21;
+  const rawHtHome = match.htHome ?? match.htHomeScore;
+  const rawHtAway = match.htAway ?? match.htAwayScore;
   const htStr =
-    Number.isFinite(Number(match.htHome)) && Number.isFinite(Number(match.htAway))
-      ? `1ይ እብረ ${match.htHome}-${match.htAway}`
+    rawHtHome !== null && rawHtHome !== undefined && rawHtHome !== '' &&
+    rawHtAway !== null && rawHtAway !== undefined && rawHtAway !== '' &&
+    Number.isFinite(Number(rawHtHome)) && Number.isFinite(Number(rawHtAway))
+      ? `1ይ እብረ ${Number(rawHtHome)}-${Number(rawHtAway)}`
       : '';
 
   // Scorers with gold minutes
@@ -247,8 +236,16 @@ function buildMatchStatCardSvg(match = {}, { homeCrestDataUri = '', awayCrestDat
   });
 
   // Starting lineups inside the two baked bottom glass panels (NO SVG box rectangles drawn)
-  const hLineup = Array.isArray(match.homeLineup) ? match.homeLineup : [];
-  const aLineup = Array.isArray(match.awayLineup) ? match.awayLineup : [];
+  const hLineup = Array.isArray(match.homeLineup)
+    ? match.homeLineup
+    : Array.isArray(match.homeXI)
+      ? match.homeXI
+      : [];
+  const aLineup = Array.isArray(match.awayLineup)
+    ? match.awayLineup
+    : Array.isArray(match.awayXI)
+      ? match.awayXI
+      : [];
   let lineupsSvg = '';
   if (hLineup.length > 0 || aLineup.length > 0) {
     const hLines = wrapItemsWithSep(hLineup, ' • ', 42, 4);
@@ -358,10 +355,7 @@ module.exports = {
   STAT_ROWS_TI,
   detectImageMime,
   loadAssetDataUri,
-  loadMasterTemplate,
-  loadStadiumBackdrop,
-  loadFiskaLogo3d,
-  getStadiumBgDataUri,
+  loadMatchMasterBg,
   getBundledFontFiles,
   escapeXml,
   fetchCrestDataUri,

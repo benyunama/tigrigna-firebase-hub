@@ -20,3 +20,6 @@ cloudflare-worker/.wrangler/
 firebase-debug.log
 firebase-debug.*.log
 *.log
+
+# Temporary local dry-run renders & scratch artifacts
+tmp/

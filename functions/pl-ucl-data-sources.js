@@ -1194,6 +1194,87 @@ function extractEspnRosterLineup(rostersArr, { homeId, homeKey, awayId, awayKey 
   return out;
 }
 
+function extractEspnStarPlayer(
+  sumJson,
+  { fixtureId = '', comp = '', homeName = '', awayName = '', homeId = '', homeKey = '', awayId = '', awayKey = '', homeCrest = '', awayCrest = '', events = [] } = {}
+) {
+  const rosters = Array.isArray(sumJson?.rosters) ? sumJson.rosters : [];
+  const goalCounts = new Map();
+  const assistCounts = new Map();
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (ev?.kind !== 'G' || ev?.og) continue;
+    const pKey = String(ev.player || '').trim().toLowerCase();
+    if (pKey) goalCounts.set(pKey, (goalCounts.get(pKey) || 0) + 1);
+    const aKey = String(ev.assist || '').trim().toLowerCase();
+    if (aKey) assistCounts.set(aKey, (assistCounts.get(aKey) || 0) + 1);
+  }
+
+  let best = null;
+  for (const rt of rosters) {
+    const rtId = rt?.team?.id ? String(rt.team.id) : '';
+    const rtKey = normalizeClubKey(rt?.team?.displayName || rt?.team?.shortDisplayName || '');
+    const ha = String(rt?.homeAway || '').toLowerCase();
+    const isHome = ha === 'home' || (homeId && rtId === String(homeId)) || (homeKey && rtKey === homeKey);
+    const isAway = !isHome && (ha === 'away' || (awayId && rtId === String(awayId)) || (awayKey && rtKey === awayKey));
+    if (!isHome && !isAway) continue;
+
+    const club = isHome ? homeName : awayName;
+    const clubCrest = (isHome ? homeCrest : awayCrest) || String(rt?.team?.logo || '').trim();
+
+    for (const entry of Array.isArray(rt?.roster) ? rt.roster : []) {
+      const ath = entry?.athlete || {};
+      const name = String(ath.displayName || ath.shortName || '').trim();
+      const playerId = String(ath.id || '').trim();
+      if (!name || !playerId) continue;
+
+      const statMap = new Map();
+      for (const st of Array.isArray(entry?.stats) ? entry.stats : []) {
+        const k = String(st?.name || st?.shortDisplayName || '').trim();
+        const v = Number.parseFloat(st?.value ?? st?.displayValue ?? '');
+        if (k && Number.isFinite(v)) statMap.set(k, v);
+      }
+
+      const nameKey = name.toLowerCase();
+      const goals = Math.max(Math.round(statMap.get('totalGoals') || statMap.get('goals') || 0), goalCounts.get(nameKey) || 0);
+      const assists = Math.max(Math.round(statMap.get('goalAssists') || statMap.get('assists') || 0), assistCounts.get(nameKey) || 0);
+      const shots = Math.round(statMap.get('totalShots') || statMap.get('shots') || 0);
+      const shotsOnTarget = Math.round(statMap.get('shotsOnTarget') || 0);
+      const minutes = Math.round(statMap.get('minutes') || statMap.get('minutesPlayed') || (entry?.starter ? 90 : 0));
+      const rating = statMap.get('rating');
+
+      // Require at least 1 goal or 2 assists so we only spotlight real standout performers
+      if (goals < 1 && assists < 2) continue;
+
+      const score = goals * 3 + assists * 2 + shotsOnTarget * 0.4 + shots * 0.1 + (Number.isFinite(rating) ? rating * 0.5 : 0);
+      if (!best || score > best._score) {
+        const headshotHref = String(ath?.headshot?.href || '').trim();
+        best = {
+          _score: score,
+          fixtureId: String(fixtureId || ''),
+          playerId,
+          mode: 'MOTM',
+          name,
+          club,
+          clubCrest,
+          headshotUrl: headshotHref,
+          comp: String(comp || '').toUpperCase(),
+          jerseyNumber: String(entry?.jersey || ath?.jersey || '').trim(),
+          goals,
+          assists,
+          shots,
+          shotsOnTarget,
+          minutes: minutes > 0 ? minutes : 90,
+          ...(Number.isFinite(rating) && rating > 0 ? { rating: Number(rating.toFixed(1)) } : { matches: 1 }),
+        };
+      }
+    }
+  }
+
+  if (!best) return null;
+  const { _score, ...clean } = best;
+  return clean;
+}
+
 function buildEspnMatchDetail(homeStats, awayStats, lineups, events = []) {
   if (!homeStats || !awayStats) return null;
   if (homeStats.possessionPct === null || awayStats.possessionPct === null) return null;
@@ -1382,6 +1463,11 @@ async function fetchEspnPlUcl({
               let awayStats = null;
               let lineups = null;
               let matchEvents = [];
+              let starPlayer = null;
+              const homeCrest = String(homeC?.team?.logo || '').trim();
+              const awayCrest = String(awayC?.team?.logo || '').trim();
+              const homeTla = String(homeC?.team?.abbreviation || '').trim();
+              const awayTla = String(awayC?.team?.abbreviation || '').trim();
               try {
                 const sumRes = await fetchWithTimeout(
                   `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/summary?event=${encodeURIComponent(ev.id)}`,
@@ -1413,6 +1499,19 @@ async function fetchEspnPlUcl({
                     awayId: awayC?.team?.id,
                     awayKey,
                   });
+                  starPlayer = extractEspnStarPlayer(sumJson, {
+                    fixtureId: String(ev.id),
+                    comp: lg.comp,
+                    homeName,
+                    awayName,
+                    homeId: homeC?.team?.id,
+                    homeKey,
+                    awayId: awayC?.team?.id,
+                    awayKey,
+                    homeCrest,
+                    awayCrest,
+                    events: matchEvents,
+                  });
                 }
               } catch (sumErr) {
                 warnings.push(`ESPN summary ${ev.id}: ${sumErr?.message || String(sumErr)}`);
@@ -1428,12 +1527,17 @@ async function fetchEspnPlUcl({
                 away: awayName,
                 homeKey: normalizeClubKey(homeName),
                 awayKey: normalizeClubKey(awayName),
+                ...(homeCrest ? { homeCrest } : {}),
+                ...(awayCrest ? { awayCrest } : {}),
+                ...(homeTla ? { homeTla } : {}),
+                ...(awayTla ? { awayTla } : {}),
                 homeScore,
                 awayScore,
                 stats: homeStats && awayStats ? { home: homeStats, away: awayStats } : null,
                 ...(matchEvents.length > 0 ? { events: matchEvents } : {}),
                 ...(lineups ? { lineups } : {}),
                 ...(detail ? { detail } : {}),
+                ...(starPlayer ? { starPlayer } : {}),
               });
             })
           );

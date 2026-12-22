@@ -560,7 +560,13 @@ async function runTests() {
 
   // 10. Fiska Sport Post-Match Stat Card PNG Renderer + sendTelegramPhoto + fixtureId dedup
   const { buildMatchStatCardSvg, renderMatchStatCardPng } = require('./match-card-renderer');
-  const { publishMatchStatCardsToTelegram } = require('./telegram-publisher');
+  const {
+    formatMatchStatCardCaptionHtml,
+    publishMatchStatCardsToTelegram,
+  } = require('./telegram-publisher');
+  const tgPubExports = require('./telegram-publisher');
+  assert.equal(tgPubExports.publishScorersTableToTelegram, undefined, 'Legacy Top 5 Scorers publisher must be removed');
+  assert.equal(tgPubExports.formatScorersTableCaptionHtml, undefined, 'Legacy Top 5 Scorers caption helper must be removed');
 
   const sampleMatch = {
     fixtureId: 'pd_dep_rma_17',
@@ -597,7 +603,14 @@ async function runTests() {
 
   const svgStr = buildMatchStatCardSvg(sampleMatch);
   assert.ok(svgStr.includes('data:image/') && svgStr.includes('ስታቲስቲክስ ጸወታ'));
+  assert.ok(svgStr.includes('ኣሰላልፋ ተጻወትቲ'), 'Match card must render lineup section for homeXI/awayXI alias');
+  assert.ok(svgStr.includes('1ይ እብረ 0-1'), 'Match card must render halftime for htHomeScore/htAwayScore alias');
   assert.ok(svgStr.includes('ዋንነት ኩዕሶ') && !svgStr.includes('(Possession)'), 'Stat labels must be pure Tigrigna with zero English parentheses');
+
+  const mCap = formatMatchStatCardCaptionHtml(sampleMatch);
+  assert.ok(mCap.includes('<b>ፊስካ ስፖርት</b>'));
+  assert.ok(mCap.includes('https://fiskasport.com/?tab=results'));
+  assert.ok(mCap.includes('>fiskasport.com</a>'));
 
   const pngBuf = renderMatchStatCardPng(sampleMatch);
   assert.ok(Buffer.isBuffer(pngBuf) && pngBuf.length > 20000, `PNG must be > 20 KB, got ${pngBuf.length}`);
@@ -606,10 +619,12 @@ async function runTests() {
   assert.equal(pngBuf[2], 0x4e); // N
   assert.equal(pngBuf[3], 0x47); // G
 
-  // Mocked sendTelegramPhoto + fixtureId dedup across 2 consecutive calls
+  // Mocked sendTelegramPhoto + async renderPngImpl + fixtureId dedup + safety guards
   let photoCalls = 0;
+  let lastPhotoForm = null;
   const mockPhotoFetch = async (url, opts) => {
     photoCalls++;
+    lastPhotoForm = opts?.body || null;
     assert.ok(String(url).includes('/sendPhoto'));
     return { ok: true, status: 200, async json() { return { ok: true, result: { message_id: 777 } }; } };
   };
@@ -626,12 +641,24 @@ async function runTests() {
       }),
     }),
   };
+  const pDry = await publishMatchStatCardsToTelegram({
+    db: mockStatDb,
+    matches: [sampleMatch],
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
+    dryRun: true,
+    fetchImpl: mockPhotoFetch,
+    renderPngImpl: async () => pngBuf,
+    logger: noopLogger,
+  });
+  assert.equal(pDry.posted, 0);
+  assert.equal(pDry.reason, 'disabled_or_dry_run');
+
   const p1 = await publishMatchStatCardsToTelegram({
     db: mockStatDb,
     matches: [sampleMatch],
     env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
     fetchImpl: mockPhotoFetch,
-    renderPngImpl: () => pngBuf,
+    renderPngImpl: async () => pngBuf,
     logger: noopLogger,
   });
   const p2 = await publishMatchStatCardsToTelegram({
@@ -639,12 +666,42 @@ async function runTests() {
     matches: [sampleMatch],
     env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
     fetchImpl: mockPhotoFetch,
-    renderPngImpl: () => pngBuf,
+    renderPngImpl: async () => pngBuf,
     logger: noopLogger,
   });
   assert.equal(p1.posted, 1);
   assert.equal(p2.posted, 0, 'Duplicate fixtureId must be deduped on second run');
   assert.equal(photoCalls, 1);
+  assert.ok(lastPhotoForm && String(lastPhotoForm.get('caption') || '').includes('https://fiskasport.com/?tab=results'));
+
+  // Verify live sports-feed card payload builders filter strictly to PL/PD/SA matches with stats
+  const { buildMatchStatCardPayloads, buildPlayerCardPayloads } = require('./sports-feed');
+  const builtMatches = buildMatchStatCardPayloads(
+    [
+      { id: 1001, comp: 'PL', utcDate: '2026-12-22T15:00:00Z', matchday: 18, home: 'Arsenal', away: 'Liverpool', homeScore: 2, awayScore: 1, htHome: 1, htAway: 1, detail: { hp: 54, ap: 46, hs: 15, as: 11, hot: 6, aot: 4, hc: 7, ac: 4, hsv: 3, asv: 4, hForm: '4-3-3', aForm: '4-2-3-1', hXI: ['Raya'], aXI: ['Alisson'], stats: { poss: [54, 46], shots: [15, 11], sot: [6, 4], passes: [490, 420], corners: [7, 4], fouls: [10, 12], saves: [3, 4] } }, events: [{ kind: 'G', min: 14, player: 'Saka', team: 'h' }] },
+      { id: 1002, comp: 'CL', utcDate: '2026-12-22T20:00:00Z', home: 'Arsenal', away: 'Inter', homeScore: 1, awayScore: 0, detail: { stats: { poss: [50, 50] } } },
+      { id: 1003, comp: 'SA', utcDate: '2026-12-22T18:00:00Z', home: 'Inter', away: 'Juventus', homeScore: 2, awayScore: 0 },
+    ],
+    {
+      rawFdResults: [{ id: 1001, homeTeam: { crest: 'https://crests.football-data.org/57.png', tla: 'ARS' }, awayTeam: { crest: 'https://crests.football-data.org/64.png', tla: 'LIV' } }],
+      espnMatches: [],
+    }
+  );
+  assert.equal(builtMatches.length, 1, 'Only PL/PD/SA matches with stats should produce match cards');
+  assert.equal(builtMatches[0].fixtureId, '1001');
+  assert.equal(builtMatches[0].homeCrest, 'https://crests.football-data.org/57.png');
+  assert.deepEqual(builtMatches[0].homeLineup, ['Raya']);
+
+  const builtPlayers = buildPlayerCardPayloads(
+    [{ id: 1001, comp: 'PL', utcDate: '2026-12-22T15:00:00Z', home: 'Arsenal', away: 'Liverpool', homeScore: 2, awayScore: 1 }],
+    {
+      rawFdResults: [{ id: 1001, homeTeam: { crest: 'https://crests.football-data.org/57.png' }, awayTeam: { crest: 'https://crests.football-data.org/64.png' } }],
+      espnMatches: [{ id: 'espn_1', comp: 'PL', utcDate: '2026-12-22T15:00:00Z', home: 'Arsenal', away: 'Liverpool', homeScore: 2, awayScore: 1, starPlayer: { fixtureId: 'espn_1', playerId: 'p_saka', mode: 'MOTM', name: 'Bukayo Saka', club: 'Arsenal', comp: 'PL', goals: 1, assists: 1, shots: 4, shotsOnTarget: 2, minutes: 90 } }],
+    }
+  );
+  assert.equal(builtPlayers.length, 1);
+  assert.equal(builtPlayers[0].fixtureId, '1001', 'Player card fixtureId should align to football-data.org fixtureId');
+  assert.equal(builtPlayers[0].clubCrest, 'https://crests.football-data.org/57.png');
 
   console.log(`PASS [10/10] Fiska Sport Stat Card PNG (${(pngBuf.length / 1024).toFixed(1)} KB), pure Tigrigna labels, sendPhoto & fixtureId dedup`);
 
@@ -752,6 +809,7 @@ async function runTests() {
   assert.ok(pCap.includes('<b>ፊስካ ስፖርት</b>'));
   assert.ok(pCap.includes('ኮኾብ ጸወታ'));
   assert.ok(pCap.includes('https://fiskasport.com/'));
+  assert.ok(pCap.includes('>fiskasport.com</a>'));
 
   const playerCardStore = { postedCardKeys: [] };
   const mockCardDb = {
@@ -767,8 +825,10 @@ async function runTests() {
     }),
   };
   let cardPhotoCalls = 0;
-  const mockCardPhotoFetch = async () => {
+  let lastPlayerForm = null;
+  const mockCardPhotoFetch = async (url, opts) => {
     cardPhotoCalls++;
+    lastPlayerForm = opts?.body || null;
     return { ok: true, status: 200, async json() { return { ok: true, result: { message_id: 950 + cardPhotoCalls } }; } };
   };
 
@@ -792,6 +852,7 @@ async function runTests() {
   assert.equal(pc1.newlyPosted[0], 'player_card:fix_901:p_mbappe');
   assert.equal(pc2.posted, 0, 'Duplicate player_card key must be deduped');
   assert.equal(cardPhotoCalls, 1);
+  assert.equal(lastPlayerForm?.get('disable_notification'), 'true', 'Player spotlight cards must honor silent disable_notification by default');
 
   console.log('PASS [12/12] Star Player Spotlight card (PNG, caption, dedupe key & sendPhoto)');
 

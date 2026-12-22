@@ -11,6 +11,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { renderMatchStatCardPngWithCrests } = require('../functions/match-card-renderer');
 const { renderPlayerSpotlightPngWithAssets } = require('../functions/player-card-renderer');
+const {
+  formatMatchStatCardCaptionHtml,
+  formatPlayerCardCaptionHtml,
+} = require('../functions/telegram-publisher');
 
 const CRESTS = {
   arsenal: 'https://crests.football-data.org/57.png',
@@ -139,6 +143,8 @@ async function main() {
   ]);
 
   const outs = [
+    ['fiska-match-card-check.png', plMatchPng],
+    ['fiska-player-card-check.png', plPlayerPng],
     ['fiska-pl-match-check.png', plMatchPng],
     ['fiska-pl-player-check.png', plPlayerPng],
     ['fiska-sa-match-check.png', saMatchPng],
@@ -150,6 +156,10 @@ async function main() {
     fs.writeFileSync(p, buf);
     console.log(`- ${p} (${(buf.length / 1024).toFixed(1)} KB)`);
   }
+
+  console.log('\n=== TELEGRAM HTML CAPTIONS ===');
+  console.log('[MATCH CARD]\n' + formatMatchStatCardCaptionHtml(plMatch));
+  console.log('\n[PLAYER CARD]\n' + formatPlayerCardCaptionHtml(plPlayer));
 }
 
 main().catch((err) => {

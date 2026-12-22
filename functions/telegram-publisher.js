@@ -36,7 +36,7 @@ const BURST_TELEGRAM_POST_DELAY_MS = 3100;
 const DEFAULT_TELEGRAM_TIMEOUT_MS = 15000;
 const DEFAULT_TELEGRAM_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
-const LEON_FOOTBALL_WEB_URL = 'https://fiskasport.com/';
+const FISKA_SPORT_WEB_URL = 'https://fiskasport.com/';
 const TELEGRAM_STATE_COLLECTION = 'internal';
 const TELEGRAM_STATE_DOC_ID = 'telegram_state';
 
@@ -253,9 +253,9 @@ function resolveTelegramStoryBadge(article) {
 
 /**
  * Formats an article into a clean, minimal-bandwidth HTML Telegram channel message:
- *   - Single clickable source link at the top next to the story badge (no duplicate bottom source)
- *   - Tigrigna headline (if distinct) + body
- *   - Ends with ONLY `<a href="https://leonfootball.web.app/">LEON FOOTBALL</a>`
+ *   - Emoji + bold Tigrigna lead sentence (no channel prefix)
+ *   - Optional context sentence + league/badge/source meta line
+ *   - Ends with clickable `<a href="https://fiskasport.com/...">fiskasport.com/...</a>`
  */
 
 const TELEGRAM_STORY_EMOJI = Object.freeze({
@@ -291,7 +291,6 @@ const SOURCE_DISPLAY_NAMES = Object.freeze({
 });
 
 const DEFAULT_FISKA_BRAND_TI = 'ፊስካ ስፖርት';
-const DEFAULT_FISKA_HANDLE = '@FiskaSport';
 
 const WOMENS_FOOTBALL_RE =
   /\b(?:wsl|barclays\s+wsl|women['’]?s\s+(?:super\s+league|premier\s+league|champions\s+league|world\s+cup|fa\s+cup|football|soccer|team|side|euro)|uwcl|lionesses|wfc|ladies\s+(?:fc|team|football)|female\s+football)\b/i;
@@ -450,14 +449,14 @@ function formatTelegramPostHtml(article, { includeReviewHeader = false, adminEdi
   const artId = String(article?.id || article?.articleId || '').trim();
   const isMatch = String(article?.type || '').toUpperCase() === 'MATCH' && article?.fixtureId;
   const pageUrl = isMatch
-    ? `${LEON_FOOTBALL_WEB_URL}m/${encodeURIComponent(article.fixtureId)}`
+    ? `${FISKA_SPORT_WEB_URL}m/${encodeURIComponent(article.fixtureId)}`
     : artId
-      ? `${LEON_FOOTBALL_WEB_URL}n/${encodeURIComponent(artId)}`
-      : LEON_FOOTBALL_WEB_URL;
+      ? `${FISKA_SPORT_WEB_URL}n/${encodeURIComponent(artId)}`
+      : FISKA_SPORT_WEB_URL;
   const displayUrl = pageUrl.replace(/^https?:\/\//, '');
 
   if (adminEditLink && artId) {
-    const editUrl = `${LEON_FOOTBALL_WEB_URL}?admin=1&article=${encodeURIComponent(artId)}`;
+    const editUrl = `${FISKA_SPORT_WEB_URL}?admin=1&article=${encodeURIComponent(artId)}`;
     lines.push(`🌐 <a href="${escapeTelegramHtml(pageUrl)}">${escapeTelegramHtml(displayUrl)}</a> · <a href="${escapeTelegramHtml(editUrl)}">✏️ Edit</a>`);
   } else {
     lines.push(`🌐 <a href="${escapeTelegramHtml(pageUrl)}">${escapeTelegramHtml(displayUrl)}</a>`);
@@ -507,9 +506,9 @@ function formatMorningDigestHtml(items = []) {
   for (const it of top5) {
     const id = encodeURIComponent(it.id || it.articleId || '');
     const lead = escapeTelegramHtml(String(it.tiTitle || it.tiBody || '').slice(0, 90));
-    lines.push(`• ${lead} — <a href="${LEON_FOOTBALL_WEB_URL}n/${id}">ኣንብብ</a>`);
+    lines.push(`• ${lead} — <a href="${FISKA_SPORT_WEB_URL}n/${id}">ኣንብብ</a>`);
   }
-  lines.push('', `🌐 <a href="${LEON_FOOTBALL_WEB_URL}">fiskasport.com</a>`);
+  lines.push('', `🌐 <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`);
   return lines.join('\n');
 }
 
@@ -518,7 +517,7 @@ function formatNightDigestHtml(results = []) {
   for (const r of (Array.isArray(results) ? results : []).slice(0, 10)) {
     lines.push(`• ${escapeTelegramHtml(r.homeTi || r.home)} <b>${r.homeScore}–${r.awayScore}</b> ${escapeTelegramHtml(r.awayTi || r.away)}`);
   }
-  lines.push('', `🌐 <a href="${LEON_FOOTBALL_WEB_URL}?tab=results">fiskasport.com</a>`);
+  lines.push('', `🌐 <a href="${FISKA_SPORT_WEB_URL}?tab=results">fiskasport.com</a>`);
   return lines.join('\n');
 }
 
@@ -1333,12 +1332,13 @@ async function sendTelegramPhoto({
   filename = 'fiska-stat-card.png',
   caption = '',
   parseMode = 'HTML',
+  disableNotification = false,
   timeoutMs = DEFAULT_TELEGRAM_TIMEOUT_MS,
   fetchImpl = fetch,
 } = {}) {
   const token = stripSurroundingQuotes(botToken);
   const target = normalizeTelegramChatId(channelId);
-  if (!token || !target || !pngBuffer) {
+  if (!token || !target || !Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) {
     return { ok: false, status: 0, description: 'missing_photo_params' };
   }
 
@@ -1347,6 +1347,7 @@ async function sendTelegramPhoto({
   form.append('chat_id', target);
   form.append('parse_mode', parseMode);
   if (caption) form.append('caption', caption);
+  if (disableNotification) form.append('disable_notification', 'true');
   form.append('photo', new Blob([pngBuffer], { type: 'image/png' }), filename);
 
   const controller = new AbortController();
@@ -1374,6 +1375,25 @@ async function sendTelegramPhoto({
   }
 }
 
+function formatMatchStatCardCaptionHtml(match = {}) {
+  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
+  const comp = String(match?.comp || match?.competition || 'PL').toUpperCase();
+  const homeTi = trClubTi(match.home || '');
+  const awayTi = trClubTi(match.away || '');
+  const compTi = trCompTi(comp);
+  const scorersStr = (Array.isArray(match.scorers) ? match.scorers : [])
+    .slice(0, 5)
+    .map((s) => `${s.min ? `${s.min}' ` : ''}${s.player || ''}`)
+    .filter(Boolean)
+    .join(' · ');
+
+  return [
+    `<b>${DEFAULT_FISKA_BRAND_TI}</b> | 📊 <b>${escapeTelegramHtml(homeTi)} ${match.homeScore}ብ${match.awayScore} ${escapeTelegramHtml(awayTi)}</b>`,
+    scorersStr ? `${escapeTelegramHtml(compTi)} · ${escapeTelegramHtml(scorersStr)}` : escapeTelegramHtml(compTi),
+    `🌐 <a href="${FISKA_SPORT_WEB_URL}?tab=results">fiskasport.com</a>`,
+  ].join('\n');
+}
+
 async function publishMatchStatCardsToTelegram({
   db = null,
   matches = [],
@@ -1396,8 +1416,8 @@ async function publishMatchStatCardsToTelegram({
     return { enabled: false, posted: 0, skipped: matches.length, reason: 'missing_env' };
   }
 
-  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
-  const renderPng = renderPngImpl || require('./match-card-renderer').renderMatchStatCardPng;
+  const matchCardMod = require('./match-card-renderer');
+  const renderPng = renderPngImpl || matchCardMod.renderMatchStatCardPngWithCrests;
   const ALLOWED_LEAGUES = new Set(['PL', 'PD', 'SA']);
 
   let postedFixtureIds = new Set();
@@ -1407,7 +1427,9 @@ async function publishMatchStatCardsToTelegram({
       const snap = await stateRef.get();
       const arr = snap && snap.exists ? snap.data()?.postedFixtureIds : [];
       if (Array.isArray(arr)) postedFixtureIds = new Set(arr.map(String));
-    } catch (_) {}
+    } catch (err) {
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Failed to read stat_cards dedupe state: ${err?.message || err}`);
+    }
   }
 
   let posted = 0;
@@ -1422,28 +1444,40 @@ async function publishMatchStatCardsToTelegram({
       continue;
     }
 
-    const homeTi = trClubTi(m.home || '');
-    const awayTi = trClubTi(m.away || '');
-    const compTi = trCompTi(comp);
-    const scorersStr = (Array.isArray(m.scorers) ? m.scorers : [])
-      .slice(0, 5)
-      .map((s) => `${s.min ? `${s.min}' ` : ''}${s.player || ''}`)
-      .filter(Boolean)
-      .join(' · ');
+    let pngBuffer = null;
+    try {
+      pngBuffer = await renderPng(m, { fetchImpl });
+    } catch (renderErr) {
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Match card crest render failed for ${fid}, trying fallback: ${renderErr?.message || renderErr}`);
+      if (!renderPngImpl) {
+        try {
+          pngBuffer = matchCardMod.renderMatchStatCardPng(m);
+        } catch (fallbackErr) {
+          if (logger?.warn) logger.warn(`[Fiska Telegram] Match card fallback render failed for ${fid}: ${fallbackErr?.message || fallbackErr}`);
+        }
+      }
+    }
 
-    const captionLines = [
-      `<b>${DEFAULT_FISKA_BRAND_TI}</b> | 📊 <b>${escapeTelegramHtml(homeTi)} ${m.homeScore}ብ${m.awayScore} ${escapeTelegramHtml(awayTi)}</b>`,
-      scorersStr ? `${escapeTelegramHtml(compTi)} · ${escapeTelegramHtml(scorersStr)}` : escapeTelegramHtml(compTi),
-      `<a href="${LEON_FOOTBALL_WEB_URL}?tab=results">${DEFAULT_FISKA_HANDLE}</a>`,
-    ];
+    if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) {
+      skipped++;
+      continue;
+    }
 
-    const pngBuffer = renderPng(m);
+    const caption = formatMatchStatCardCaptionHtml(m);
+    const loudness = decideNotificationLoudness({
+      score: m?.loud ? 9 : 8,
+      alwaysLoud: Boolean(m?.loud),
+      nowMs: Date.now(),
+    });
+    const disableNotification = m?.loud === false ? true : !loudness.loud;
+
     const res = await sendTelegramPhoto({
       botToken: cfg.botToken,
       channelId: cfg.channelId,
       pngBuffer,
       filename: `fiska-${fid}.png`,
-      caption: captionLines.join('\n'),
+      caption,
+      disableNotification,
       fetchImpl,
     });
 
@@ -1463,19 +1497,12 @@ async function publishMatchStatCardsToTelegram({
         { postedFixtureIds: [...postedFixtureIds].slice(-300), updatedAt: new Date().toISOString() },
         { merge: true }
       );
-    } catch (_) {}
+    } catch (err) {
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Failed to save stat_cards dedupe state: ${err?.message || err}`);
+    }
   }
 
   return { enabled: true, posted, skipped, newlyPosted };
-}
-
-function getIsoWeekKey(date = new Date()) {
-  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  const dayNum = d.getUTCDay() || 7;
-  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
-  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
 function formatPlayerCardCaptionHtml(player = {}) {
@@ -1489,21 +1516,7 @@ function formatPlayerCardCaptionHtml(player = {}) {
   return [
     `<b>${DEFAULT_FISKA_BRAND_TI}</b> | ⭐ <b>${badgeTi}፡ ${name} (${clubTi})</b>`,
     `${compTi} · ${escapeTelegramHtml(stats)}`,
-    `<a href="${LEON_FOOTBALL_WEB_URL}">${DEFAULT_FISKA_HANDLE}</a>`,
-  ].join('\n');
-}
-
-function formatScorersTableCaptionHtml({ comp = 'PL', scorers = [] } = {}) {
-  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
-  const compTi = escapeTelegramHtml(trCompTi(comp));
-  const leader = Array.isArray(scorers) && scorers[0] ? scorers[0] : null;
-  const leaderLine = leader
-    ? `1. ${escapeTelegramHtml(leader.nameTi || leader.name || '')} (${escapeTelegramHtml(trClubTi(leader.club || leader.team || ''))}) — ${leader.goals ?? 0} ሸቶታት`
-    : '';
-  return [
-    `<b>${DEFAULT_FISKA_BRAND_TI}</b> | 📊 <b>መራሕቲ ሸቶታት ${compTi}</b>`,
-    ...(leaderLine ? [leaderLine] : []),
-    `<a href="${LEON_FOOTBALL_WEB_URL}">${DEFAULT_FISKA_HANDLE}</a>`,
+    `🌐 <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`,
   ].join('\n');
 }
 
@@ -1528,7 +1541,8 @@ async function publishPlayerCardsToTelegram({
     return { enabled: false, posted: 0, skipped: players.length, reason: 'missing_env' };
   }
 
-  const renderPng = renderPngImpl || require('./player-card-renderer').renderPlayerSpotlightPngWithAssets;
+  const playerCardMod = require('./player-card-renderer');
+  const renderPng = renderPngImpl || playerCardMod.renderPlayerSpotlightPngWithAssets;
   let postedKeys = new Set();
   const stateRef = db ? db.collection('apps').doc('sports').collection('editorial_state').doc('player_cards') : null;
   if (stateRef) {
@@ -1536,7 +1550,9 @@ async function publishPlayerCardsToTelegram({
       const snap = await stateRef.get();
       const arr = snap && snap.exists ? snap.data()?.postedCardKeys : [];
       if (Array.isArray(arr)) postedKeys = new Set(arr.map(String));
-    } catch (_) {}
+    } catch (err) {
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Failed to read player_cards dedupe state: ${err?.message || err}`);
+    }
   }
 
   let posted = 0;
@@ -1556,7 +1572,25 @@ async function publishPlayerCardsToTelegram({
       continue;
     }
 
-    const pngBuffer = await renderPng(p);
+    let pngBuffer = null;
+    try {
+      pngBuffer = await renderPng(p, { fetchImpl });
+    } catch (renderErr) {
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Player card render failed for ${dedupeKey}: ${renderErr?.message || renderErr}`);
+      if (!renderPngImpl) {
+        try {
+          pngBuffer = playerCardMod.renderPlayerSpotlightPng(p);
+        } catch (fallbackErr) {
+          if (logger?.warn) logger.warn(`[Fiska Telegram] Player card fallback render failed for ${dedupeKey}: ${fallbackErr?.message || fallbackErr}`);
+        }
+      }
+    }
+
+    if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) {
+      skipped++;
+      continue;
+    }
+
     const caption = formatPlayerCardCaptionHtml(p);
     const res = await sendTelegramPhoto({
       botToken: cfg.botToken,
@@ -1584,91 +1618,9 @@ async function publishPlayerCardsToTelegram({
         { postedCardKeys: [...postedKeys].slice(-300), updatedAt: new Date().toISOString() },
         { merge: true }
       );
-    } catch (_) {}
-  }
-
-  return { enabled: true, posted, skipped, newlyPosted };
-}
-
-async function publishScorersTableToTelegram({
-  db = null,
-  leagues = [],
-  env = process.env,
-  now = new Date(),
-  dryRun = false,
-  evalMode = false,
-  shadowMode = false,
-  fetchImpl = fetch,
-  renderPngImpl = null,
-  logger = console,
-} = {}) {
-  const enabledFlag = String(env?.ENABLE_TELEGRAM_STAT_CARDS ?? 'true').trim().toLowerCase() !== 'false';
-  const envDryRun = String(env?.TELEGRAM_DRY_RUN || '').trim() === '1';
-  if (!enabledFlag || dryRun || evalMode || shadowMode || envDryRun) {
-    return { enabled: false, posted: 0, skipped: leagues.length, reason: 'disabled_or_dry_run' };
-  }
-  const cfg = resolveTelegramConfig(env);
-  if (!cfg.botTokenConfigured || !cfg.channelIdConfigured) {
-    return { enabled: false, posted: 0, skipped: leagues.length, reason: 'missing_env' };
-  }
-
-  const renderPng = renderPngImpl || require('./player-card-renderer').renderScorersTablePngWithCrests;
-  const isoWeek = getIsoWeekKey(now);
-  let postedKeys = new Set();
-  const stateRef = db ? db.collection('apps').doc('sports').collection('editorial_state').doc('player_cards') : null;
-  if (stateRef) {
-    try {
-      const snap = await stateRef.get();
-      const arr = snap && snap.exists ? snap.data()?.postedCardKeys : [];
-      if (Array.isArray(arr)) postedKeys = new Set(arr.map(String));
-    } catch (_) {}
-  }
-
-  let posted = 0;
-  let skipped = 0;
-  const newlyPosted = [];
-
-  for (const lg of Array.isArray(leagues) ? leagues : []) {
-    const code = String(lg?.comp || lg?.leagueCode || '').trim().toUpperCase();
-    if (!code || !Array.isArray(lg?.scorers) || lg.scorers.length === 0) {
-      skipped++;
-      continue;
+    } catch (err) {
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Failed to save player_cards dedupe state: ${err?.message || err}`);
     }
-    const dedupeKey = `scorers_card:${code}:${isoWeek}`;
-    if (postedKeys.has(dedupeKey)) {
-      skipped++;
-      continue;
-    }
-
-    const pngBuffer = await renderPng(lg);
-    const caption = formatScorersTableCaptionHtml(lg);
-    const res = await sendTelegramPhoto({
-      botToken: cfg.botToken,
-      channelId: cfg.channelId,
-      pngBuffer,
-      filename: `fiska-scorers-${code.toLowerCase()}-${isoWeek}.png`,
-      caption,
-      disableNotification: true,
-      fetchImpl,
-    });
-
-    if (res.ok) {
-      posted++;
-      postedKeys.add(dedupeKey);
-      newlyPosted.push(dedupeKey);
-    } else {
-      skipped++;
-      if (logger?.warn) logger.warn(`[Fiska Telegram] Scorers card sendPhoto failed for ${dedupeKey}: ${res.description}`);
-    }
-  }
-
-  if (stateRef && newlyPosted.length > 0) {
-    try {
-      await stateRef.set(
-        { postedCardKeys: [...postedKeys].slice(-300), updatedAt: new Date().toISOString() },
-        { merge: true }
-      );
-    } catch (_) {}
   }
 
   return { enabled: true, posted, skipped, newlyPosted };
@@ -1685,7 +1637,7 @@ module.exports = {
   DEFAULT_TELEGRAM_TIMEOUT_MS,
   DEFAULT_TELEGRAM_RETRY_DELAYS_MS,
   TELEGRAM_STORY_BADGE_TI,
-  LEON_FOOTBALL_WEB_URL,
+  FISKA_SPORT_WEB_URL,
   stripSurroundingQuotes,
   normalizeTelegramChatId,
   describeChatIdForLog,
@@ -1699,12 +1651,10 @@ module.exports = {
   sendTelegramPhoto,
   fetchRecentFirestoreArticles,
   publishArticlesToTelegram,
+  formatMatchStatCardCaptionHtml,
   publishMatchStatCardsToTelegram,
-  getIsoWeekKey,
   formatPlayerCardCaptionHtml,
-  formatScorersTableCaptionHtml,
   publishPlayerCardsToTelegram,
-  publishScorersTableToTelegram,
   decideNotificationLoudness,
   formatMorningDigestHtml,
   formatNightDigestHtml,

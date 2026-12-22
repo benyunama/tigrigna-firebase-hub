@@ -436,6 +436,8 @@ async function main() {
     activeLeagues: activeCfg.codes,
     maxArticles,
     skipRss,
+    dryRun,
+    shadowMode: String(env.SHADOW_MODE || '').trim() === '1',
     evalMode,
     wholeArticleMode,
     articlesCollection,

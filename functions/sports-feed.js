@@ -52,12 +52,18 @@ const {
   MAX_PL_UCL_FORMULA_STORIES,
   DEFAULT_ACTIVE_LEAGUES,
   resolveActiveLeagues,
+  normalizeClubKey,
   validateLlmSafeEnglish,
   buildFormulaChangeHashId,
   attachEspnDetailsToScoreboard,
   fetchAllPlUclSources,
   buildPlUclFormulaStories,
 } = require('./pl-ucl-data-sources');
+const { MONTHS_TI } = require('./tigrigna-nlg-templates');
+const {
+  publishMatchStatCardsToTelegram,
+  publishPlayerCardsToTelegram,
+} = require('./telegram-publisher');
 const {
   fetchPlSquadDobMap,
   matchPremierLeaguePlayer,
@@ -3802,6 +3808,166 @@ function isGpuUnavailableError(err) {
   return false;
 }
 
+const CARD_ELIGIBLE_LEAGUES = new Set(['PL', 'PD', 'SA']);
+const EN_MONTHS_LIST = Object.freeze([
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+]);
+
+function formatUtcDateTi(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = d.getUTCDate();
+  const monEn = EN_MONTHS_LIST[d.getUTCMonth()] || '';
+  const monTi = MONTHS_TI[monEn] || monEn;
+  return monTi ? `${day} ${monTi}` : '';
+}
+
+function buildMatchStatCardPayloads(enrichedResults = [], { rawFdResults = [], espnMatches = [] } = {}) {
+  const fdById = new Map();
+  for (const raw of Array.isArray(rawFdResults) ? rawFdResults : []) {
+    if (raw && raw.id) fdById.set(String(raw.id), raw);
+  }
+  const espnList = Array.isArray(espnMatches) ? espnMatches : [];
+  const payloads = [];
+  const seenIds = new Set();
+
+  const findMatchingEspn = (r) => {
+    const comp = String(r.comp || '').toUpperCase();
+    const hKey = normalizeClubKey(r.home);
+    const aKey = normalizeClubKey(r.away);
+    const rMs = new Date(r.utcDate || 0).getTime();
+    return espnList.find((em) => {
+      if (!em || String(em.comp || '').toUpperCase() !== comp) return false;
+      if ((em.homeKey || normalizeClubKey(em.home)) !== hKey) return false;
+      if ((em.awayKey || normalizeClubKey(em.away)) !== aKey) return false;
+      const eMs = new Date(em.utcDate || 0).getTime();
+      if (Number.isFinite(rMs) && Number.isFinite(eMs) && rMs > 0 && eMs > 0) {
+        return Math.abs(rMs - eMs) <= 48 * 3600000;
+      }
+      return r.homeScore === em.homeScore && r.awayScore === em.awayScore;
+    });
+  };
+
+  for (const r of Array.isArray(enrichedResults) ? enrichedResults : []) {
+    if (!r) continue;
+    const comp = String(r.comp || '').toUpperCase();
+    if (!CARD_ELIGIBLE_LEAGUES.has(comp)) continue;
+    const fid = String(r.id || r.fixtureId || '').trim();
+    if (!fid || seenIds.has(fid)) continue;
+
+    const detail = r.detail || null;
+    const compactStats = r.stats || detail?.stats || null;
+    const stats = compactStats
+      ? {
+          poss: compactStats.poss || (detail ? [detail.hp ?? 50, detail.ap ?? 50] : [50, 50]),
+          shots: compactStats.shots || (detail ? [detail.hs ?? 0, detail.as ?? 0] : [0, 0]),
+          sot: compactStats.sot || (detail ? [detail.hot ?? 0, detail.aot ?? 0] : [0, 0]),
+          passes: compactStats.passes || [0, 0],
+          corners: compactStats.corners || (detail ? [detail.hc ?? 0, detail.ac ?? 0] : [0, 0]),
+          fouls: compactStats.fouls || [0, 0],
+          saves: compactStats.saves || (detail ? [detail.hsv ?? 0, detail.asv ?? 0] : [0, 0]),
+        }
+      : null;
+    if (!stats) continue;
+
+    const fdRaw = fdById.get(fid) || null;
+    const espnMatch = findMatchingEspn(r);
+    const events = Array.isArray(r.events) && r.events.length > 0
+      ? r.events
+      : Array.isArray(detail?.events)
+        ? detail.events
+        : [];
+    const scorers = events
+      .filter((ev) => ev && ev.kind === 'G' && ev.player)
+      .map((ev) => ({
+        min: ev.min,
+        player: ev.og ? `${ev.player} (OG)` : ev.pen ? `${ev.player} (P)` : ev.player,
+      }));
+
+    seenIds.add(fid);
+    payloads.push({
+      fixtureId: fid,
+      comp,
+      matchday: r.matchday || fdRaw?.matchday || null,
+      dateTi: formatUtcDateTi(r.utcDate),
+      home: r.home,
+      away: r.away,
+      homeTla: fdRaw?.homeTeam?.tla || espnMatch?.homeTla || '',
+      awayTla: fdRaw?.awayTeam?.tla || espnMatch?.awayTla || '',
+      homeCrest: fdRaw?.homeTeam?.crest || espnMatch?.homeCrest || '',
+      awayCrest: fdRaw?.awayTeam?.crest || espnMatch?.awayCrest || '',
+      homeScore: r.homeScore,
+      awayScore: r.awayScore,
+      htHome: r.htHome,
+      htAway: r.htAway,
+      scorers,
+      stats,
+      homeFormation: detail?.hForm || espnMatch?.lineups?.home?.formation || '',
+      awayFormation: detail?.aForm || espnMatch?.lineups?.away?.formation || '',
+      homeLineup: Array.isArray(detail?.hXI) && detail.hXI.length > 0 ? detail.hXI : espnMatch?.lineups?.home?.startingXI || [],
+      awayLineup: Array.isArray(detail?.aXI) && detail.aXI.length > 0 ? detail.aXI : espnMatch?.lineups?.away?.startingXI || [],
+    });
+  }
+
+  return payloads;
+}
+
+function buildPlayerCardPayloads(enrichedResults = [], { rawFdResults = [], espnMatches = [] } = {}) {
+  const fdById = new Map();
+  for (const raw of Array.isArray(rawFdResults) ? rawFdResults : []) {
+    if (raw && raw.id) fdById.set(String(raw.id), raw);
+  }
+  const espnList = Array.isArray(espnMatches) ? espnMatches : [];
+  const resultsList = Array.isArray(enrichedResults) ? enrichedResults : [];
+  const payloads = [];
+  const seenKeys = new Set();
+
+  for (const em of espnList) {
+    if (!em || !em.starPlayer) continue;
+    const comp = String(em.comp || '').toUpperCase();
+    if (!CARD_ELIGIBLE_LEAGUES.has(comp)) continue;
+
+    const eHKey = em.homeKey || normalizeClubKey(em.home);
+    const eAKey = em.awayKey || normalizeClubKey(em.away);
+    const eMs = new Date(em.utcDate || 0).getTime();
+
+    const matchedRes = resultsList.find((r) => {
+      if (!r || String(r.comp || '').toUpperCase() !== comp) return false;
+      if (normalizeClubKey(r.home) !== eHKey || normalizeClubKey(r.away) !== eAKey) return false;
+      const rMs = new Date(r.utcDate || 0).getTime();
+      if (Number.isFinite(rMs) && Number.isFinite(eMs) && rMs > 0 && eMs > 0) {
+        return Math.abs(rMs - eMs) <= 48 * 3600000;
+      }
+      return r.homeScore === em.homeScore && r.awayScore === em.awayScore;
+    });
+
+    const fixtureId = matchedRes?.id ? String(matchedRes.id) : String(em.id || em.starPlayer.fixtureId || '');
+    const playerId = String(em.starPlayer.playerId || '').trim();
+    if (!fixtureId || !playerId) continue;
+
+    const dedupeKey = `${fixtureId}:${playerId}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+
+    const fdRaw = matchedRes?.id ? fdById.get(String(matchedRes.id)) : null;
+    const isHomeClub = normalizeClubKey(em.starPlayer.club) === eHKey;
+    const canonicalCrest = isHomeClub
+      ? fdRaw?.homeTeam?.crest || em.homeCrest || em.starPlayer.clubCrest || ''
+      : fdRaw?.awayTeam?.crest || em.awayCrest || em.starPlayer.clubCrest || '';
+
+    payloads.push({
+      ...em.starPlayer,
+      fixtureId,
+      comp,
+      clubCrest: canonicalCrest,
+    });
+  }
+
+  return payloads;
+}
+
 async function runSportsFeedSync({
   db,
   TimestampClass,
@@ -3812,6 +3978,8 @@ async function runSportsFeedSync({
   activeLeagues,
   maxArticles = MAX_NEW_ARTICLES_PER_RUN,
   skipRss = false,
+  dryRun = false,
+  shadowMode = false,
   evalMode = false,
   wholeArticleMode = false,
   articlesCollection = 'articles',
@@ -3878,10 +4046,12 @@ async function runSportsFeedSync({
       ? await fetchPlSquadDobMap({ apiKey: fdApiKey, db, now, fetchImpl, logger })
       : {};
 
+  let enrichedResultsForCards = [];
   if (sbSnapshot) {
     const espnMatches = plUclRes.sources?.espn?.data?.matches || [];
     const fplFxMatches = plUclRes.sources?.fplFixtures?.data?.matches || [];
     let enrichedResults = attachEspnDetailsToScoreboard(sbSnapshot.results, espnMatches, { fplFixtures: fplFxMatches });
+    enrichedResultsForCards = enrichedResults;
     let enrichedSnap = { ...sbSnapshot, results: enrichedResults };
     let sbBytes = Buffer.byteLength(JSON.stringify(enrichedSnap), 'utf8');
     if (sbBytes >= 40000) {
@@ -4388,6 +4558,50 @@ async function runSportsFeedSync({
     logger.info(formatFeedDiagnosticsLog(feedDiagnostics));
   }
 
+  // Fault-isolated Telegram Post-Match Stat Cards + Star Player Spotlight Cards (PL, PD, SA)
+  const espnMatchesForCards = plUclRes.sources?.espn?.data?.matches || [];
+  const cardMatchPayloads = buildMatchStatCardPayloads(enrichedResultsForCards, {
+    rawFdResults: sbRawResults,
+    espnMatches: espnMatchesForCards,
+  });
+  const cardPlayerPayloads = buildPlayerCardPayloads(enrichedResultsForCards, {
+    rawFdResults: sbRawResults,
+    espnMatches: espnMatchesForCards,
+  });
+
+  let statCardsSummary = { enabled: false, posted: 0, skipped: cardMatchPayloads.length, reason: 'not_run' };
+  let playerCardsSummary = { enabled: false, posted: 0, skipped: cardPlayerPayloads.length, reason: 'not_run' };
+  try {
+    statCardsSummary = await publishMatchStatCardsToTelegram({
+      db,
+      matches: cardMatchPayloads,
+      env,
+      dryRun,
+      evalMode,
+      shadowMode,
+      fetchImpl,
+      logger,
+    });
+  } catch (cardErr) {
+    if (logger?.warn) logger.warn('[Fiska Telegram] Match stat cards batch error:', cardErr?.message || String(cardErr));
+    statCardsSummary = { enabled: true, posted: 0, skipped: cardMatchPayloads.length, error: cardErr?.message || String(cardErr) };
+  }
+  try {
+    playerCardsSummary = await publishPlayerCardsToTelegram({
+      db,
+      players: cardPlayerPayloads,
+      env,
+      dryRun,
+      evalMode,
+      shadowMode,
+      fetchImpl,
+      logger,
+    });
+  } catch (cardErr) {
+    if (logger?.warn) logger.warn('[Fiska Telegram] Player spotlight cards batch error:', cardErr?.message || String(cardErr));
+    playerCardsSummary = { enabled: true, posted: 0, skipped: cardPlayerPayloads.length, error: cardErr?.message || String(cardErr) };
+  }
+
   return {
     ok: true,
     evalMode: Boolean(evalMode),
@@ -4400,6 +4614,8 @@ async function runSportsFeedSync({
     feedDiagnostics,
     scoreboard: scoreboardSummary,
     tables: tablesSummary,
+    statCards: statCardsSummary,
+    playerCards: playerCardsSummary,
     plUclSources: plUclSourceStatus,
     plUclFormulaCount,
     fetched: allFetched.length,
@@ -4602,6 +4818,8 @@ module.exports = {
   parseRssXml,
   fetchRssFeedItems,
   translateWireItem,
+  buildMatchStatCardPayloads,
+  buildPlayerCardPayloads,
   runSportsFeedSync,
   serializeArticleDoc,
 };
