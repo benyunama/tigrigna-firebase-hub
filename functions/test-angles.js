@@ -84,8 +84,22 @@ function runTests() {
     assertZeroLatinAndG8(r, `50-name:${nm}`);
   }
 
-  // 2. Angle Engine v2: Priority-5 & Horn angles (must-fire and must-not-fire)
-  assert.equal(IMPLEMENTED_ANGLES_V2.length, 13);
+  // 2. Angle Engine v2: Priority-5, High-Priority & Horn angles (24/136)
+  assert.equal(IMPLEMENTED_ANGLES_V2.length, 24);
+
+  // PRE_RELEGATION_SIXPOINTER, PRE_STREAK_ON_LINE, PRE_KEY_ABSENCE
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Ipswich', away: 'Southampton' }, status: 'NS', standingsBefore: { homeRank: 18, awayRank: 20 }, events: [] }).fired.some((x) => x.code === 'PRE_RELEGATION_SIXPOINTER'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Chelsea' }, status: 'NS', history: { homeUnbeaten: 10 }, events: [] }).fired.some((x) => x.code === 'PRE_STREAK_ON_LINE'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Chelsea' }, status: 'NS', keyAbsences: ['Bukayo Saka'], events: [] }).fired.some((x) => x.code === 'PRE_KEY_ABSENCE'));
+
+  // FT_THRASHING, FT_GOALLESS_DRAW, FT_GOAL_FEST, FT_PENALTY_DECIDER, FT_OWN_GOAL_DECIDER, HR_NT_RESULT, HR_PLAYER_DEBUT
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Everton', homeScore: 5, awayScore: 0 }, status: 'FT', events: [] }).fired.some((x) => x.code === 'FT_THRASHING'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Everton', homeScore: 0, awayScore: 0 }, status: 'FT', events: [] }).fired.some((x) => x.code === 'FT_GOALLESS_DRAW'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Everton', homeScore: 4, awayScore: 3 }, status: 'FT', events: [] }).fired.some((x) => x.code === 'FT_GOAL_FEST'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Everton', homeScore: 2, awayScore: 1 }, status: 'FT', events: [{ type: 'Goal', min: 88, player: 'Bukayo Saka', isPenalty: true }] }).fired.some((x) => x.code === 'FT_PENALTY_DECIDER'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Everton', homeScore: 1, awayScore: 0 }, status: 'FT', events: [{ type: 'Goal', min: 70, player: 'Defender', ownGoal: true }] }).fired.some((x) => x.code === 'FT_OWN_GOAL_DECIDER'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'AFCON', home: 'Eritrea', away: 'Sudan', homeScore: 1, awayScore: 0 }, status: 'FT', events: [] }).fired.some((x) => x.code === 'HR_NT_RESULT'));
+  assert.ok(detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Newcastle', away: 'Everton', homeScore: 2, awayScore: 0 }, status: 'FT', events: [{ isDebut: true, player: 'Alexander Isak' }] }, { hornPlayers: new Set(['alexander isak']) }).fired.some((x) => x.code === 'HR_PLAYER_DEBUT'));
 
   // PRE_TITLE_DECIDER
   const tdFire = detectMatchAnglesV2({ fixture: { league: 'Premier League', home: 'Arsenal', away: 'Liverpool' }, status: 'NS', standingsBefore: { homeRank: 1, awayRank: 2 }, events: [] });
@@ -138,7 +152,7 @@ function runTests() {
   assert.equal(normalizeJudgeVerdict({ who_did_what_ok: true, polarity_ok: false, numbers_ok: true, entities_ok: true, invented_facts: [], verdict: 'pass' }).verdict, 'fail');
   assert.equal(normalizeTsdbMatch({ idEvent: '123', strLeague: 'Ethiopian Premier League', strHomeTeam: 'Saint George', strAwayTeam: 'Ethiopian Coffee', intHomeScore: '2', intAwayScore: '1' }).fixture.homeScore, 2);
 
-  console.log('ALL ANGLE ENGINE v2 (13/136), ZERO-LATIN FACT-FIRST (5x4 variants) & G7 TESTS PASSED.');
+  console.log('ALL ANGLE ENGINE v2 (24/136), ZERO-LATIN FACT-FIRST (5x4 + 4 + 50 names) & G7 TESTS PASSED.');
 }
 
 runTests();

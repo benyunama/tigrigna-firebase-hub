@@ -39,9 +39,11 @@ async function main() {
   }
 
   let badDetected = 0;
+  let modelUsed = cfg.model || '';
   const missedBad = [];
   for (const c of KNOWN_BAD_CASES) {
     const r = await runMeaningCheck(c.en, c.ti);
+    if (!modelUsed && r.model) modelUsed = r.model;
     if (r.verdict === 'fail') badDetected++;
     else missedBad.push({ id: c.id, reason: r.reason });
   }
@@ -52,7 +54,7 @@ async function main() {
     if (r.verdict !== 'pass') falseAlarms++;
   }
 
-  console.log(`=== G7 CALIBRATION (${cfg.provider} / ${cfg.model}) ===`);
+  console.log(`=== G7 CALIBRATION (${cfg.provider} / ${modelUsed || 'unknown'}) ===`);
   console.log(`Detection rate (known-bad): ${badDetected}/${KNOWN_BAD_CASES.length} (${((badDetected / KNOWN_BAD_CASES.length) * 100).toFixed(1)}%)`);
   console.log(`False-alarm rate (clean):   ${falseAlarms}/${CLEAN_TEMPLATE_CASES.length} (${((falseAlarms / CLEAN_TEMPLATE_CASES.length) * 100).toFixed(1)}%)`);
   if (missedBad.length) {
