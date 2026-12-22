@@ -56,19 +56,48 @@ function classifyForCleanup(it) {
   return reasons;
 }
 
+function loadFirebaseAdmin() {
+  try {
+    return require('../functions/node_modules/firebase-admin');
+  } catch {
+    return require('firebase-admin');
+  }
+}
+
+async function loadItemsFromFirestore(admin, saRaw) {
+  if (!admin.apps.length) {
+    admin.initializeApp({ credential: admin.credential.cert(JSON.parse(saRaw)) });
+  }
+  const db = admin.firestore();
+  const snap = await db.collection('apps').doc('sports').collection('articles').get();
+  return {
+    db,
+    items: snap.docs.map((d) => ({ _id: d.id, ...d.data() })),
+  };
+}
+
 async function main() {
   const { inFile, apply } = parseArgs(process.argv);
   const fullPath = path.isAbsolute(inFile) ? inFile : path.join(process.cwd(), inFile);
-  if (!fs.existsSync(fullPath)) {
-    console.error(`Input file not found: ${fullPath}`);
+  let items = [];
+  let db = null;
+
+  if (fs.existsSync(fullPath)) {
+    items = fs
+      .readFileSync(fullPath, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } else if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    const admin = loadFirebaseAdmin();
+    const loaded = await loadItemsFromFirestore(admin, process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    db = loaded.db;
+    items = loaded.items;
+    console.log(`Loaded ${items.length} articles directly from Firestore (no local ${inFile}).`);
+  } else {
+    console.error(`Input file not found: ${fullPath} (and FIREBASE_SERVICE_ACCOUNT_JSON is not set).`);
     process.exit(1);
   }
-
-  const items = fs
-    .readFileSync(fullPath, 'utf8')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((l) => JSON.parse(l));
 
   const flagged = [];
   for (const it of items) {
@@ -101,16 +130,18 @@ async function main() {
   }
 
   // Apply mode: set hidden: true via firebase-admin (never deletes)
-  const admin = require('firebase-admin');
-  const saRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (!saRaw) {
-    console.error('FIREBASE_SERVICE_ACCOUNT_JSON is required for --apply.');
-    process.exit(1);
+  if (!db) {
+    const admin = loadFirebaseAdmin();
+    const saRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    if (!saRaw) {
+      console.error('FIREBASE_SERVICE_ACCOUNT_JSON is required for --apply.');
+      process.exit(1);
+    }
+    if (!admin.apps.length) {
+      admin.initializeApp({ credential: admin.credential.cert(JSON.parse(saRaw)) });
+    }
+    db = admin.firestore();
   }
-  if (!admin.apps.length) {
-    admin.initializeApp({ credential: admin.credential.cert(JSON.parse(saRaw)) });
-  }
-  const db = admin.firestore();
   const col = db.collection('apps').doc('sports').collection('articles');
   for (const f of flagged) {
     await col.doc(f.id).set({ hidden: true, hiddenReasons: f.reasons, hiddenAt: new Date().toISOString() }, { merge: true });
