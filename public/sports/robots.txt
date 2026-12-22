@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
+Disallow: /chat.html
 
 Sitemap: https://fiskasport.com/sitemap.xml
