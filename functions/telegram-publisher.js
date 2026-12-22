@@ -36,7 +36,7 @@ const BURST_TELEGRAM_POST_DELAY_MS = 3100;
 const DEFAULT_TELEGRAM_TIMEOUT_MS = 15000;
 const DEFAULT_TELEGRAM_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
-const LEON_FOOTBALL_WEB_URL = 'https://fiskasport.web.app/';
+const LEON_FOOTBALL_WEB_URL = 'https://fiskasport.com/';
 const TELEGRAM_STATE_COLLECTION = 'internal';
 const TELEGRAM_STATE_DOC_ID = 'telegram_state';
 
@@ -110,16 +110,39 @@ function parseNonNegativeInt(raw, fallback, maxVal) {
   return Math.max(0, Math.min(maxVal, Math.round(n)));
 }
 
+function parseTelegramNewsMode(raw) {
+  const v = stripSurroundingQuotes(raw).toLowerCase();
+  if (v === 'admin' || v === 'off' || v === 'public') return v;
+  return 'public';
+}
+
+function isRssNewsArticle(article) {
+  if (!article) return false;
+  const type = String(article.type || 'NEWS').trim().toUpperCase();
+  const srcType = String(article.sourceType || '').trim().toLowerCase();
+  const formula = String(article.formula || '').trim();
+  const modelTag = String(article.modelTag || '').trim().toLowerCase();
+  if (type === 'MATCH') return false;
+  if (formula || modelTag.startsWith('leon_nlg') || modelTag.startsWith('fiska_nlg')) return false;
+  if (srcType === 'rss' || srcType === 'google_news' || srcType === 'espn_json') return true;
+  return type === 'NEWS';
+}
+
 function resolveTelegramConfig(env = process.env) {
   const botToken = stripSurroundingQuotes(env.TELEGRAM_BOT_TOKEN || '');
   const channelId = normalizeTelegramChatId(env.TELEGRAM_CHANNEL_ID || '');
   const adminChatId = normalizeTelegramChatId(env.TELEGRAM_ADMIN_CHAT_ID || '');
   const explicitDelay = stripSurroundingQuotes(env.TELEGRAM_POST_DELAY_MS || '') !== '';
+  const newsMode = parseTelegramNewsMode(env.TELEGRAM_NEWS_MODE);
+  const reviewHeaderRaw = stripSurroundingQuotes(env.TELEGRAM_REVIEW_HEADER || '').toLowerCase();
+  const reviewHeader = reviewHeaderRaw !== 'false' && reviewHeaderRaw !== '0' && reviewHeaderRaw !== 'off';
 
   return {
     botToken,
     channelId,
     adminChatId,
+    newsMode,
+    reviewHeader,
     botTokenConfigured: Boolean(botToken),
     channelIdConfigured: Boolean(channelId),
     adminChatConfigured: Boolean(adminChatId),
@@ -346,7 +369,7 @@ function normalizeTelegramTigrignaText(raw) {
     .trim();
 }
 
-function formatTelegramPostHtml(article) {
+function formatTelegramPostHtml(article, { includeReviewHeader = false, adminEditLink = false } = {}) {
   const tiTitleRaw = normalizeTelegramTigrignaText(article?.tiTitle || '');
   const bodyRaw = normalizeTelegramTigrignaText(article?.tiBody || article?.tiSummary || '');
   let { lead, body: splitBody } = splitLeadAndBody(tiTitleRaw, bodyRaw);
@@ -362,7 +385,13 @@ function formatTelegramPostHtml(article) {
   const body = splitBody.length > maxBodyChars ? `${splitBody.slice(0, maxBodyChars - 1).trim()}…` : splitBody;
 
   const emoji = resolveStoryEmoji(article);
-  const lines = [`<b>${DEFAULT_FISKA_BRAND_TI}</b> | ${emoji} <b>${escapeTelegramHtml(lead)}</b>`];
+  const lines = [];
+  if (includeReviewHeader && isRssNewsArticle(article)) {
+    const srcLabel = resolveSourceCreditLabel(article) || String(article?.tag || 'RSS');
+    const retryCount = Number.isFinite(Number(article?.retryCount)) ? Number(article.retryCount) : 0;
+    lines.push(`🔎 REVIEW · ${escapeTelegramHtml(srcLabel)} · retry=${retryCount}`);
+  }
+  lines.push(`<b>${DEFAULT_FISKA_BRAND_TI}</b> | ${emoji} <b>${escapeTelegramHtml(lead)}</b>`);
   if (body && body !== lead) {
     lines.push('', escapeTelegramHtml(body));
   }
@@ -372,7 +401,12 @@ function formatTelegramPostHtml(article) {
     ? `${LEON_FOOTBALL_WEB_URL}?article=${encodeURIComponent(artId)}`
     : LEON_FOOTBALL_WEB_URL;
 
-  lines.push('', `<a href="${escapeTelegramHtml(deepLink)}">${DEFAULT_FISKA_HANDLE}</a>`);
+  if (adminEditLink && artId) {
+    const editUrl = `${LEON_FOOTBALL_WEB_URL}?admin=1&article=${encodeURIComponent(artId)}`;
+    lines.push('', `<a href="${escapeTelegramHtml(editUrl)}">✏️ Edit in Admin</a> · <a href="${escapeTelegramHtml(deepLink)}">${DEFAULT_FISKA_HANDLE}</a>`);
+  } else {
+    lines.push('', `<a href="${escapeTelegramHtml(deepLink)}">${DEFAULT_FISKA_HANDLE}</a>`);
+  }
   return lines.join('\n');
 }
 
@@ -387,12 +421,24 @@ function evaluateTelegramCandidate(
     maxArticleAgeHours = DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS,
     existingAlerts = [],
     mergeWindowMs = DEFAULT_MERGE_WINDOW_MS,
+    newsMode = 'public',
   } = {}
 ) {
   if (!article || !article.id) {
     return { pass: false, reason: 'missing_id' };
   }
-  if (article.telegramPostedAt || article.telegramMessageId) {
+  if (article.hidden === true) {
+    return { pass: false, reason: 'hidden' };
+  }
+  const isNews = isRssNewsArticle(article);
+  if (isNews && newsMode === 'off') {
+    return { pass: false, reason: 'news_mode_off' };
+  }
+  if (isNews && newsMode === 'admin') {
+    if (article.telegramAdminMessageId || article.telegramAdminPostedAt) {
+      return { pass: false, reason: 'already_posted_admin' };
+    }
+  } else if (article.telegramPostedAt || article.telegramMessageId) {
     return { pass: false, reason: 'already_posted' };
   }
   if (isWomensFootballItem(article)) {
@@ -519,6 +565,7 @@ function selectTelegramCandidates(
     maxUrgentPerRun = 3,
     fillerGapMinutes = 45,
     lastTelegramPostMs = null,
+    newsMode = 'public',
   } = {}
 ) {
   const skippedByReason = {};
@@ -529,7 +576,7 @@ function selectTelegramCandidates(
   const acceptedAlerts = allList.filter((a) => a && (a.telegramPostedAt || a.telegramMessageId));
 
   for (const art of allList) {
-    const verdict = evaluateTelegramCandidate(art, { now, maxArticleAgeHours, existingAlerts: acceptedAlerts });
+    const verdict = evaluateTelegramCandidate(art, { now, maxArticleAgeHours, existingAlerts: acceptedAlerts, newsMode });
     if (!verdict.pass) {
       skippedByReason[verdict.reason] = (skippedByReason[verdict.reason] || 0) + 1;
       if (verdict.reason.startsWith('critic_')) {
@@ -778,12 +825,17 @@ async function publishArticlesToTelegram({
     channelIdConfigured: cfg.channelIdConfigured,
     channelIdLabel: cfg.channelIdLabel,
     adminChatConfigured: cfg.adminChatConfigured,
+    newsMode: cfg.newsMode,
+    reviewHeader: cfg.reviewHeader,
     maxPostsPerRun: cfg.maxPostsPerRun,
     maxArticleAgeHours: cfg.maxArticleAgeHours,
     evaluated: 0,
     passed: 0,
     selected: 0,
     posted: 0,
+    newsPostedPublic: 0,
+    newsPostedAdmin: 0,
+    newsSkipped: 0,
     failed: 0,
     postedIds: [],
     skippedByReason: {},
@@ -850,6 +902,7 @@ async function publishArticlesToTelegram({
     maxUrgentPerRun: cfg.maxUrgentPerRun,
     fillerGapMinutes: cfg.fillerGapMinutes,
     lastTelegramPostMs,
+    newsMode: cfg.newsMode,
   });
 
   baseSummary.evaluated = selection.evaluated;
@@ -857,6 +910,7 @@ async function publishArticlesToTelegram({
   baseSummary.selected = selection.selected.length;
   baseSummary.skippedByReason = selection.skippedByReason;
   baseSummary.criticSkippedDetails = selection.skippedDetails;
+  baseSummary.newsSkipped = Number(selection.skippedByReason.news_mode_off || 0);
 
   const colRef = db ? db.collection('apps').doc('sports').collection('articles') : null;
 
@@ -872,13 +926,27 @@ async function publishArticlesToTelegram({
       await sleepImpl(effectiveDelayMs);
     }
 
+    const isNews = isRssNewsArticle(art);
+    const routeToAdmin = isNews && cfg.newsMode === 'admin';
+    if (routeToAdmin && !cfg.adminChatConfigured) {
+      baseSummary.skippedByReason.missing_admin_chat = (baseSummary.skippedByReason.missing_admin_chat || 0) + 1;
+      baseSummary.newsSkipped++;
+      continue;
+    }
+    const targetChatId = routeToAdmin ? cfg.adminChatId : cfg.channelId;
+
     // Re-check Firestore immediately before sending to prevent double-posts if fast-wire & rss-sync overlap
     if (colRef) {
       try {
         const freshSnap = await colRef.doc(art.id).get();
         if (freshSnap && freshSnap.exists) {
           const freshData = freshSnap.data() || {};
-          if (freshData.telegramPostedAt || freshData.telegramMessageId) {
+          if (routeToAdmin) {
+            if (freshData.telegramAdminPostedAt || freshData.telegramAdminMessageId) {
+              baseSummary.skippedByReason.already_posted_admin = (baseSummary.skippedByReason.already_posted_admin || 0) + 1;
+              continue;
+            }
+          } else if (freshData.telegramPostedAt || freshData.telegramMessageId) {
             baseSummary.skippedByReason.already_posted = (baseSummary.skippedByReason.already_posted || 0) + 1;
             continue;
           }
@@ -888,16 +956,18 @@ async function publishArticlesToTelegram({
       }
     }
 
-    const brandHandle = stripSurroundingQuotes(env.TELEGRAM_BRAND_HANDLE || '');
-    const html = formatTelegramPostHtml(art, { brandHandle });
+    const html = formatTelegramPostHtml(art, {
+      includeReviewHeader: routeToAdmin || cfg.reviewHeader,
+      adminEditLink: routeToAdmin,
+    });
     const loud = shouldSendLoudNotification(art);
     const res = await sendTelegramMessage({
       botToken: cfg.botToken,
-      chatId: cfg.channelId,
+      chatId: targetChatId,
       text: html,
       parseMode: 'HTML',
       disableWebPagePreview: true,
-      disableNotification: !loud,
+      disableNotification: routeToAdmin ? true : !loud,
       timeoutMs: cfg.timeoutMs,
       fetchImpl,
       sleepImpl,
@@ -905,17 +975,18 @@ async function publishArticlesToTelegram({
 
     if (res.ok) {
       baseSummary.posted++;
+      if (isNews) {
+        if (routeToAdmin) baseSummary.newsPostedAdmin++;
+        else baseSummary.newsPostedPublic++;
+      }
       baseSummary.postedIds.push(art.id);
       if (colRef) {
         try {
           const postedTs = TimestampClass ? TimestampClass.fromDate(now) : now.toISOString();
-          await colRef.doc(art.id).set(
-            {
-              telegramPostedAt: postedTs,
-              telegramMessageId: res.messageId,
-            },
-            { merge: true }
-          );
+          const stamp = routeToAdmin
+            ? { telegramAdminPostedAt: postedTs, telegramAdminMessageId: res.messageId }
+            : { telegramPostedAt: postedTs, telegramMessageId: res.messageId };
+          await colRef.doc(art.id).set(stamp, { merge: true });
         } catch (writeErr) {
           if (logger?.warn) {
             logger.warn('[LEON Telegram] Posted message but failed to stamp Firestore doc', {
@@ -953,7 +1024,7 @@ async function publishArticlesToTelegram({
 
   if (logger?.info) {
     logger.info(
-      `[LEON Telegram] channel=${cfg.channelIdLabel} | evaluated=${baseSummary.evaluated} | passed=${baseSummary.passed} | posted=${baseSummary.posted}/${baseSummary.selected} | failed=${baseSummary.failed} | skipped=${JSON.stringify(baseSummary.skippedByReason)}`
+      `[LEON Telegram] channel=${cfg.channelIdLabel} | newsMode=${cfg.newsMode} | evaluated=${baseSummary.evaluated} | passed=${baseSummary.passed} | posted=${baseSummary.posted}/${baseSummary.selected} (newsPublic=${baseSummary.newsPostedPublic}, newsAdmin=${baseSummary.newsPostedAdmin}, newsSkipped=${baseSummary.newsSkipped}) | failed=${baseSummary.failed} | skipped=${JSON.stringify(baseSummary.skippedByReason)}`
     );
   }
 
@@ -1282,6 +1353,211 @@ async function publishMatchStatCardsToTelegram({
   return { enabled: true, posted, skipped, newlyPosted };
 }
 
+function getIsoWeekKey(date = new Date()) {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+function formatPlayerCardCaptionHtml(player = {}) {
+  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
+  const mode = String(player.mode || 'MOTM').toUpperCase();
+  const badgeTi = mode === 'TOP_SCORER' ? 'መራሒ ሸቶታት' : 'ኮኾብ ጸወታ';
+  const name = escapeTelegramHtml(player.nameTi || player.name || 'Player');
+  const clubTi = escapeTelegramHtml(trClubTi(player.club || player.team || ''));
+  const compTi = escapeTelegramHtml(trCompTi(player.comp || player.competition || 'PL'));
+  const stats = `${player.goals ?? 0} ሸቶ · ${player.assists ?? 0} ሓገዝ · ${player.shots ?? 0} ፈተነታት · ${player.minutes ?? 90}'`;
+  return [
+    `<b>${DEFAULT_FISKA_BRAND_TI}</b> | ⭐ <b>${badgeTi}፡ ${name} (${clubTi})</b>`,
+    `${compTi} · ${escapeTelegramHtml(stats)}`,
+    `<a href="${LEON_FOOTBALL_WEB_URL}">${DEFAULT_FISKA_HANDLE}</a>`,
+  ].join('\n');
+}
+
+function formatScorersTableCaptionHtml({ comp = 'PL', scorers = [] } = {}) {
+  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
+  const compTi = escapeTelegramHtml(trCompTi(comp));
+  const leader = Array.isArray(scorers) && scorers[0] ? scorers[0] : null;
+  const leaderLine = leader
+    ? `1. ${escapeTelegramHtml(leader.nameTi || leader.name || '')} (${escapeTelegramHtml(trClubTi(leader.club || leader.team || ''))}) — ${leader.goals ?? 0} ሸቶታት`
+    : '';
+  return [
+    `<b>${DEFAULT_FISKA_BRAND_TI}</b> | 📊 <b>መራሕቲ ሸቶታት ${compTi}</b>`,
+    ...(leaderLine ? [leaderLine] : []),
+    `<a href="${LEON_FOOTBALL_WEB_URL}">${DEFAULT_FISKA_HANDLE}</a>`,
+  ].join('\n');
+}
+
+async function publishPlayerCardsToTelegram({
+  db = null,
+  players = [],
+  env = process.env,
+  dryRun = false,
+  evalMode = false,
+  shadowMode = false,
+  fetchImpl = fetch,
+  renderPngImpl = null,
+  logger = console,
+} = {}) {
+  const enabledFlag = String(env?.ENABLE_TELEGRAM_STAT_CARDS ?? 'true').trim().toLowerCase() !== 'false';
+  const envDryRun = String(env?.TELEGRAM_DRY_RUN || '').trim() === '1';
+  if (!enabledFlag || dryRun || evalMode || shadowMode || envDryRun) {
+    return { enabled: false, posted: 0, skipped: players.length, reason: 'disabled_or_dry_run' };
+  }
+  const cfg = resolveTelegramConfig(env);
+  if (!cfg.botTokenConfigured || !cfg.channelIdConfigured) {
+    return { enabled: false, posted: 0, skipped: players.length, reason: 'missing_env' };
+  }
+
+  const renderPng = renderPngImpl || require('./player-card-renderer').renderPlayerSpotlightPngWithAssets;
+  let postedKeys = new Set();
+  const stateRef = db ? db.collection('apps').doc('sports').collection('editorial_state').doc('player_cards') : null;
+  if (stateRef) {
+    try {
+      const snap = await stateRef.get();
+      const arr = snap && snap.exists ? snap.data()?.postedCardKeys : [];
+      if (Array.isArray(arr)) postedKeys = new Set(arr.map(String));
+    } catch (_) {}
+  }
+
+  let posted = 0;
+  let skipped = 0;
+  const newlyPosted = [];
+
+  for (const p of Array.isArray(players) ? players : []) {
+    const fid = String(p?.fixtureId || 'season').trim();
+    const pid = String(p?.playerId || p?.id || '').trim();
+    if (!pid) {
+      skipped++;
+      continue;
+    }
+    const dedupeKey = `player_card:${fid}:${pid}`;
+    if (postedKeys.has(dedupeKey)) {
+      skipped++;
+      continue;
+    }
+
+    const pngBuffer = await renderPng(p);
+    const caption = formatPlayerCardCaptionHtml(p);
+    const res = await sendTelegramPhoto({
+      botToken: cfg.botToken,
+      channelId: cfg.channelId,
+      pngBuffer,
+      filename: `fiska-player-${pid}.png`,
+      caption,
+      disableNotification: !Boolean(p?.loud),
+      fetchImpl,
+    });
+
+    if (res.ok) {
+      posted++;
+      postedKeys.add(dedupeKey);
+      newlyPosted.push(dedupeKey);
+    } else {
+      skipped++;
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Player card sendPhoto failed for ${dedupeKey}: ${res.description}`);
+    }
+  }
+
+  if (stateRef && newlyPosted.length > 0) {
+    try {
+      await stateRef.set(
+        { postedCardKeys: [...postedKeys].slice(-300), updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (_) {}
+  }
+
+  return { enabled: true, posted, skipped, newlyPosted };
+}
+
+async function publishScorersTableToTelegram({
+  db = null,
+  leagues = [],
+  env = process.env,
+  now = new Date(),
+  dryRun = false,
+  evalMode = false,
+  shadowMode = false,
+  fetchImpl = fetch,
+  renderPngImpl = null,
+  logger = console,
+} = {}) {
+  const enabledFlag = String(env?.ENABLE_TELEGRAM_STAT_CARDS ?? 'true').trim().toLowerCase() !== 'false';
+  const envDryRun = String(env?.TELEGRAM_DRY_RUN || '').trim() === '1';
+  if (!enabledFlag || dryRun || evalMode || shadowMode || envDryRun) {
+    return { enabled: false, posted: 0, skipped: leagues.length, reason: 'disabled_or_dry_run' };
+  }
+  const cfg = resolveTelegramConfig(env);
+  if (!cfg.botTokenConfigured || !cfg.channelIdConfigured) {
+    return { enabled: false, posted: 0, skipped: leagues.length, reason: 'missing_env' };
+  }
+
+  const renderPng = renderPngImpl || require('./player-card-renderer').renderScorersTablePngWithCrests;
+  const isoWeek = getIsoWeekKey(now);
+  let postedKeys = new Set();
+  const stateRef = db ? db.collection('apps').doc('sports').collection('editorial_state').doc('player_cards') : null;
+  if (stateRef) {
+    try {
+      const snap = await stateRef.get();
+      const arr = snap && snap.exists ? snap.data()?.postedCardKeys : [];
+      if (Array.isArray(arr)) postedKeys = new Set(arr.map(String));
+    } catch (_) {}
+  }
+
+  let posted = 0;
+  let skipped = 0;
+  const newlyPosted = [];
+
+  for (const lg of Array.isArray(leagues) ? leagues : []) {
+    const code = String(lg?.comp || lg?.leagueCode || '').trim().toUpperCase();
+    if (!code || !Array.isArray(lg?.scorers) || lg.scorers.length === 0) {
+      skipped++;
+      continue;
+    }
+    const dedupeKey = `scorers_card:${code}:${isoWeek}`;
+    if (postedKeys.has(dedupeKey)) {
+      skipped++;
+      continue;
+    }
+
+    const pngBuffer = await renderPng(lg);
+    const caption = formatScorersTableCaptionHtml(lg);
+    const res = await sendTelegramPhoto({
+      botToken: cfg.botToken,
+      channelId: cfg.channelId,
+      pngBuffer,
+      filename: `fiska-scorers-${code.toLowerCase()}-${isoWeek}.png`,
+      caption,
+      disableNotification: true,
+      fetchImpl,
+    });
+
+    if (res.ok) {
+      posted++;
+      postedKeys.add(dedupeKey);
+      newlyPosted.push(dedupeKey);
+    } else {
+      skipped++;
+      if (logger?.warn) logger.warn(`[Fiska Telegram] Scorers card sendPhoto failed for ${dedupeKey}: ${res.description}`);
+    }
+  }
+
+  if (stateRef && newlyPosted.length > 0) {
+    try {
+      await stateRef.set(
+        { postedCardKeys: [...postedKeys].slice(-300), updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (_) {}
+  }
+
+  return { enabled: true, posted, skipped, newlyPosted };
+}
+
 module.exports = {
   DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
   MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN,
@@ -1308,5 +1584,10 @@ module.exports = {
   fetchRecentFirestoreArticles,
   publishArticlesToTelegram,
   publishMatchStatCardsToTelegram,
+  getIsoWeekKey,
+  formatPlayerCardCaptionHtml,
+  formatScorersTableCaptionHtml,
+  publishPlayerCardsToTelegram,
+  publishScorersTableToTelegram,
   checkAndNotifyDeadManSwitch,
 };

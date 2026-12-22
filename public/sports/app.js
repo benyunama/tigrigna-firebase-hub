@@ -15,7 +15,7 @@
   const FPL_CACHE_KEY = 'leon_fpl_v53';
   const PRED_STORE_KEY = 'leon_pred_v1';
   const QUIZ_STORE_KEY = 'leon_quiz_v1';
-  const SITE_URL = 'https://leonfootball.web.app';
+  const SITE_URL = 'https://fiskasport.com';
   const LIVE_PL_API = 'https://leon-ai-gateway.leon-ai-gateway.workers.dev/live-pl';
   const ADMIN_API_BASE = 'https://leon-ai-gateway.leon-ai-gateway.workers.dev/api/admin';
   const ADMIN_KEY_STORE = 'leon_admin_key_v1';
@@ -3423,7 +3423,7 @@
     if ($('btnBackFeed')) $('btnBackFeed').addEventListener('click', () => closeArticlePage({ push: true }));
     if ($('btnShareArt')) {
       $('btnShareArt').addEventListener('click', () => {
-        const shareUrl = 'https://fiskasport.web.app/?article=' + encodeURIComponent(art.id);
+        const shareUrl = 'https://fiskasport.com/?article=' + encodeURIComponent(art.id);
         const txt = (titleText ? titleText + '\n\n' : '') + bodyText + '\n\n' + shareUrl;
         if (navigator.share) navigator.share({ title: 'ፊስካ ስፖርት', text: txt, url: shareUrl }).catch(() => {});
         else if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});

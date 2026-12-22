@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0.0",
+  "updated": "2026-12-22",
+  "production_model": "v5_sft",
+  "notes": [
+    "Adapter file hashes must be verified in Colab/Drive (Tigrigna_Model_Factory) before every GPU eval run (Part 13.4).",
+    "TRAINING_LOG.md flagged that Cell 7 'post-SFT' perplexity (4.282) and Amharic bleed (0/14) were likely measured while v5_dpo was active. Re-run on v5_sft alone in Colab GPU to verify."
+  ],
+  "models": [
+    {
+      "id": "base",
+      "label": "Gemma-4-E4B (Base)",
+      "base_model": "unsloth/gemma-4-E4B",
+      "adapter_path": null,
+      "adapter_hash": "none",
+      "training_data_version": "none",
+      "date": "2026-12-01",
+      "status": "baseline_floor"
+    },
+    {
+      "id": "cpt",
+      "label": "Stage-1 CPT (full100)",
+      "base_model": "unsloth/gemma-4-E4B",
+      "adapter_path": "Drive:Tigrigna_Model_Factory/gemma4_tigrigna_stage1_cpt_lora_full100",
+      "adapter_hash": "PENDING_COLAB_SHA256",
+      "training_data_version": "cpt_full100_121.9M_tokens",
+      "date": "2026-12-10",
+      "status": "base_adapter"
+    },
+    {
+      "id": "v4",
+      "label": "SFT v4",
+      "base_model": "unsloth/gemma-4-E4B",
+      "adapter_path": "Drive:Tigrigna_Model_Factory/gemma4_tigrigna_final_lora_full100_sft_v4",
+      "adapter_hash": "PENDING_COLAB_SHA256",
+      "training_data_version": "stage2_sft_v4_8550",
+      "date": "2026-12-12",
+      "status": "archived"
+    },
+    {
+      "id": "v5_sft",
+      "label": "SFT v5 (Production)",
+      "base_model": "unsloth/gemma-4-E4B",
+      "adapter_path": "Drive:Tigrigna_Model_Factory/gemma4_tigrigna_final_lora_full100_sft_v5",
+      "adapter_hash": "PENDING_COLAB_SHA256",
+      "training_data_version": "stage2_sft_eritrean_clean_v5",
+      "date": "2026-12-15",
+      "status": "production"
+    },
+    {
+      "id": "v5_dpo",
+      "label": "DPO v5 (Discarded)",
+      "base_model": "unsloth/gemma-4-E4B",
+      "adapter_path": "Drive:Tigrigna_Model_Factory/gemma4_tigrigna_final_lora_full100_v5_dpo",
+      "adapter_hash": "PENDING_COLAB_SHA256",
+      "training_data_version": "v5_football_gold_dpo",
+      "date": "2026-12-15",
+      "status": "discarded_comparison"
+    }
+  ]
+}

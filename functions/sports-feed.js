@@ -41,6 +41,12 @@ const {
   postUpstreamCompletion,
 } = require('./gateway-utils');
 const {
+  shouldRejectSource,
+  shouldStitchHeadline,
+  evaluatePublishingGuards,
+  buildArticleTraceDoc,
+} = require('./publishing-guards');
+const {
   MAX_PL_UCL_FORMULA_STORIES,
   DEFAULT_ACTIVE_LEAGUES,
   resolveActiveLeagues,
@@ -2266,6 +2272,28 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       }
     }
 
+    // G2: Unified source selection filter (women's football, live blogs, promo tails, low-info, junk)
+    const g2Check = shouldRejectSource({
+      title: cleanTitle,
+      snippet: workingSnippet,
+      url,
+      categories: [],
+      checkThin: false,
+    });
+    if (g2Check.reject) {
+      const diagKey =
+        g2Check.reason === 'womens_football'
+          ? 'womens_football_blocked'
+          : g2Check.reason === 'celebrity_fluff'
+            ? 'celebrity_fluff'
+            : g2Check.reason === 'politics_blocked'
+              ? 'politics_blocked'
+              : `g2_${g2Check.reason}`;
+      bumpRejection(diagnostics, diagKey);
+      continue;
+    }
+    workingSnippet = g2Check.cleanedSnippet || workingSnippet;
+
     // Hard global blocks: zero women's football, zero celebrity/Hollywood fluff
     if (isWomensFootballNoise(cleanTitle, workingSnippet, url)) {
       bumpRejection(diagnostics, 'womens_football_blocked');
@@ -2318,6 +2346,14 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
         bumpRejection(diagnostics, editorialCheck.reason || 'editorial_fluff');
         continue;
       }
+
+      if (!isGoogleNews) {
+        const g2Thin = shouldRejectSource({ title: cleanTitle, snippet: workingSnippet, url, categories: [], checkThin: true });
+        if (g2Thin.reject) {
+          bumpRejection(diagnostics, `g2_${g2Thin.reason}`);
+          continue;
+        }
+      }
     }
 
     const cleanSnippet = cleanTruncatedExcerpt(workingSnippet).text || workingSnippet || cleanTitle;
@@ -2331,7 +2367,8 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
 
     const summarized = summarizeEnglishForTranslation(cleanTitle, cleanSnippet, { maxSentences: 3 });
     const leadCheck = needsInlineLead(cleanTitle, summarized.enBody);
-    const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
+    const allowStitch = leadCheck.prepend && shouldStitchHeadline(cleanTitle, summarized.enBody);
+    const inlineLead = allowStitch ? leadCheck.cleanTitle : '';
     const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
     const badgeInfo = classifyStoryBadge(summarized.headline || cleanTitle, fullEnBody, { type: 'NEWS' });
     const basePrio = Number(badgeInfo?.editorialPriority) || 75;
@@ -2376,7 +2413,7 @@ async function fetchRssFeedItems(
     const res = await fetchImpl(feedMeta.url, {
       method: 'GET',
       headers: {
-        'User-Agent': 'LEON-Football/2.1 (+https://leonfootball.web.app)',
+        'User-Agent': 'FiskaSport/2.1 (+https://fiskasport.com)',
         Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
       },
       signal: controller.signal,
@@ -2462,7 +2499,7 @@ async function fetchEspnSoccerNews({
         const res = await fetchImpl(url, {
           method: 'GET',
           headers: {
-            'User-Agent': 'LEON-Football/2.1 (+https://leonfootball.web.app)',
+            'User-Agent': 'FiskaSport/2.1 (+https://fiskasport.com)',
             Accept: 'application/json',
           },
           signal: controller.signal,
@@ -2492,13 +2529,27 @@ async function fetchEspnSoccerNews({
 
           const enTitle = scrubRssSnippetBylines(stripHtmlToSnippet(rawTitle, 220)).replace(/\.$/, '').trim();
           const enSnippet = scrubRssSnippetBylines(stripHtmlToSnippet(rawDesc, MAX_SNIPPET_CHARS));
-          const editorialCheck = isEditorialClickbaitOrFluff(enTitle, enSnippet);
+          const espnCategories = Array.isArray(a?.categories)
+            ? a.categories.map((c) => c?.description || c?.name || c?.slug || '').filter(Boolean)
+            : [];
+          const g2Espn = shouldRejectSource({
+            title: enTitle,
+            snippet: enSnippet,
+            url: cleanUrl,
+            categories: espnCategories,
+            checkThin: true,
+          });
+          if (g2Espn.reject) {
+            bumpRejection(diagnostics, `g2_${g2Espn.reason}`);
+            continue;
+          }
+          const editorialCheck = isEditorialClickbaitOrFluff(enTitle, g2Espn.cleanedSnippet || enSnippet);
           if (editorialCheck.reject) {
             bumpRejection(diagnostics, editorialCheck.reason || 'editorial_fluff');
             continue;
           }
 
-          const cleanSnippet = cleanTruncatedExcerpt(enSnippet).text || enSnippet;
+          const cleanSnippet = cleanTruncatedExcerpt(g2Espn.cleanedSnippet || enSnippet).text || g2Espn.cleanedSnippet || enSnippet;
           const articleId = buildArticleId(cleanUrl);
           if (seenIds.has(articleId)) {
             bumpRejection(diagnostics, 'dup_in_feed');
@@ -2508,7 +2559,8 @@ async function fetchEspnSoccerNews({
 
           const summarized = summarizeEnglishForTranslation(enTitle, cleanSnippet, { maxSentences: 3 });
           const leadCheck = needsInlineLead(enTitle, summarized.enBody);
-          const inlineLead = leadCheck.prepend ? leadCheck.cleanTitle : '';
+          const allowStitch = leadCheck.prepend && shouldStitchHeadline(enTitle, summarized.enBody);
+          const inlineLead = allowStitch ? leadCheck.cleanTitle : '';
           const fullEnBody = inlineLead ? `${inlineLead}: ${summarized.enBody}` : summarized.enBody;
 
           if (activeCfg.codes.length < 6 && !isActiveLeagueStory(enTitle, fullEnBody, { activeLeagues: activeCfg.codes, fplPlayers })) {
@@ -4152,6 +4204,26 @@ async function runSportsFeedSync({
           }
         }
 
+        // G1 Phase 1 (shadow) + G3 (weekday auto-repair) + G8 (final script/dialect) + G9 (admin trace)
+        const guardEval = evaluatePublishingGuards({
+          enTitle: item.enTitle,
+          enBody: finalEn,
+          tiTitle: '',
+          tiBody: finalTi,
+          url: item.url || '',
+          categories: [],
+          criticVerdicts: [
+            {
+              passed: !tr.retryTriggered || (Array.isArray(tr.criticRepairs) && tr.criticRepairs.length === 0),
+              severity: tr.retryTriggered ? 'retry' : 'ok',
+              reasons: Array.isArray(tr.criticRepairs) ? tr.criticRepairs : [],
+            },
+          ],
+        });
+        if (guardEval.weekdayRepaired && guardEval.repairedTiBody) {
+          finalTi = guardEval.repairedTiBody;
+        }
+
         await docRef.set(
           {
             ...compactBase,
@@ -4161,6 +4233,8 @@ async function runSportsFeedSync({
             enSummary: finalEn,
             ...(playerEnrichMeta ? { playerEnrichment: playerEnrichMeta } : {}),
             translationStatus: 'done',
+            wouldHold: guardEval.wouldHold,
+            holdReasons: guardEval.holdReasons,
             modelTag: tr.modelTag,
             ...(tr.translationMode ? { translationMode: tr.translationMode } : {}),
             criticRepairs: Array.isArray(tr.criticRepairs) ? tr.criticRepairs : [],
@@ -4168,6 +4242,30 @@ async function runSportsFeedSync({
           },
           { merge: true }
         );
+
+        // G9: Write admin-only trace to apps/sports/article_traces/{articleId}
+        if (db && !evalMode) {
+          try {
+            const traceDoc = buildArticleTraceDoc({
+              articleId: item.articleId,
+              enBodySent: finalEn,
+              promptTemplateIds: [tr.translationMode || 'sentence_by_sentence'],
+              rawTiLines: [tr.tiBody],
+              repairedTiLines: [finalTi],
+              criticVerdicts: [{ passed: !tr.retryTriggered, severity: tr.retryTriggered ? 'retry' : 'ok', reasons: tr.criticRepairs || [] }],
+              guardResults: guardEval.guardResults,
+              wouldHold: guardEval.wouldHold,
+              holdReasons: guardEval.holdReasons,
+              retryCount: Number(tr.retryCount) || 0,
+              modelTag: tr.modelTag || modelTag,
+              src: item.src || item.tag || '',
+              ts: now.toISOString(),
+            });
+            await db.collection('apps').doc('sports').collection('article_traces').doc(item.articleId).set(traceDoc, { merge: true });
+          } catch {
+            // Non-fatal trace write
+          }
+        }
         if (isNew) created++;
         translated++;
         if (tr.retryTriggered) retried++;

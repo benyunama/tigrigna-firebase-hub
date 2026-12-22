@@ -11,6 +11,7 @@
   } catch (_) {}
 
   let useTigrignizi = true;
+  let isSending = false;
   let sessionId = 'chat_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
   let history = []; // { role: 'user'|'assistant', content: string, rawInput?: string, originalContent?: string, edited?: boolean }
   let dpoLoggedCount = 0;
@@ -28,10 +29,26 @@
     if ($('btnExpDpo')) $('btnExpDpo').textContent = '[EXPORT DPO (' + dpoLoggedCount + ')]';
   }
 
+  async function prewarmGpu() {
+    if (!adminKey) return;
+    setStatus('WAKING GPU...');
+    try {
+      const resp = await fetch(WORKER_BASE + '/api/admin/wake-gpu', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + adminKey },
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!isSending) setStatus(data?.awake ? 'GPU READY' : 'READY (GPU WILL WAKE ON SEND)');
+    } catch (_) {
+      if (!isSending) setStatus('READY');
+    }
+  }
+
   function showApp() {
     $('authGate').classList.add('hide');
     $('composer').classList.remove('hide');
     renderMessages();
+    prewarmGpu();
   }
 
   function showAuth() {
@@ -153,37 +170,85 @@
     }
   }
 
+  function appendSystemNotice(txt) {
+    const box = $('msgs');
+    if (!box) return;
+    const el = document.createElement('div');
+    el.style.cssText = 'align-self:center;font:600 12px/1.4 var(--mono);color:var(--mt);padding:6px 10px;border:1px dashed var(--ln);border-radius:8px;';
+    el.textContent = txt;
+    box.appendChild(el);
+    box.scrollTop = box.scrollHeight;
+  }
+
   async function sendMessage() {
+    if (isSending) return;
     const raw = $('chatInp').value.trim();
     if (!raw) return;
     const finalContent = toGeez(raw).trim();
     $('chatInp').value = '';
     $('livePrev').textContent = "Ge'ez preview…";
 
+    isSending = true;
     history.push({ role: 'user', content: finalContent, rawInput: raw });
     renderMessages();
-    setStatus('THINKING...');
+    let elapsed = 0;
+    setStatus('THINKING... 0s');
+    const tick = setInterval(() => {
+      elapsed += 1;
+      setStatus((elapsed > 8 ? 'WAKING MODAL GPU... ' : 'THINKING... ') + elapsed + 's');
+    }, 1000);
     $('btnSend').disabled = true;
 
     try {
-      const resp = await fetch(WORKER_BASE + '/leonAiChat', {
+      const cleanHistory = history
+        .slice(0, -1)
+        .filter((m) => {
+          const c = String(m?.content || '').trim();
+          if (!c) return false;
+          if (/^(?:\[ERROR\]|⚠)/i.test(c)) return false;
+          if (m.role === 'assistant' && c.length < 6) return false;
+          return true;
+        })
+        .map((m) => ({ role: m.role, content: m.content }));
+      const payload = JSON.stringify({
+        domain: 'eritrean_chat',
+        language: 'ti',
+        prompt: finalContent,
+        history: cleanHistory,
+      });
+      let resp = await fetch(WORKER_BASE + '/leonAiChat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          domain: 'eritrean_chat',
-          message: finalContent,
-          history: history.slice(0, -1).map((m) => ({ role: m.role, content: m.content })),
-        }),
+        body: payload,
       });
-      const data = await resp.json();
-      const reply = String(data?.reply || data?.text || '').trim() || '(empty reply)';
+      let data = await resp.json().catch(() => ({}));
+      if (resp.status === 503) {
+        setStatus('GPU WAKING UP... RETRYING');
+        await new Promise((r) => setTimeout(r, 4000));
+        resp = await fetch(WORKER_BASE + '/leonAiChat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+        });
+        data = await resp.json().catch(() => ({}));
+      }
+      if (!resp.ok || !data?.reply) {
+        const errTxt = data?.error || 'HTTP ' + resp.status + ' (no reply)';
+        appendSystemNotice('⚠ ' + errTxt);
+        setStatus('GPU READY — TRY AGAIN');
+        return;
+      }
+      const reply = String(data.reply).trim();
       history.push({ role: 'assistant', content: reply, originalContent: reply, edited: false });
       renderMessages();
       await logSessionToWorker();
-      setStatus('READY');
+      setStatus('GPU READY');
     } catch (e) {
-      setStatus('CHAT ERROR: ' + (e.message || e));
+      appendSystemNotice('⚠ ' + (e.message || e));
+      setStatus('READY');
     } finally {
+      clearInterval(tick);
+      isSending = false;
       $('btnSend').disabled = false;
     }
   }

@@ -43,6 +43,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          TELEGRAM_NEWS_MODE: ${{ vars.TELEGRAM_NEWS_MODE || 'public' }}
+          TELEGRAM_REVIEW_HEADER: ${{ vars.TELEGRAM_REVIEW_HEADER || 'true' }}
           ACTIVE_LEAGUES: ${{ vars.ACTIVE_LEAGUES || 'PL,PD,SA,CL' }}
           FAVORITE_CLUBS: ${{ vars.FAVORITE_CLUBS || '' }}
         run: node scripts/sync-sports-cli.js --fast-only

@@ -1,0 +1,3779 @@
+{
+  "name": "Fiska Sport story angle catalog",
+  "version": "1.0.0",
+  "date": "2026-12-22",
+  "owner": "Nebyu (language and editorial authority)",
+  "notes": [
+    "Thresholds and priorities are starting values; tune from reader data monthly.",
+    "existing_engine_codes are name-based guesses at functions/story-angle-engine.js; verify before reuse.",
+    "Tigrinya template text lives in templates_ti_file and is written or approved by Nebyu only."
+  ],
+  "scoring": {
+    "score": "priority * context_weight",
+    "context_weights": {
+      "default": 1.0,
+      "followed_club": 1.5,
+      "horn_link": 2.0
+    },
+    "lead": "highest score after filters",
+    "support_lines": {
+      "max": 2,
+      "rule": "next highest angles that add a different fact"
+    },
+    "tie_break": "angle used least in the last 7 days"
+  },
+  "filters": {
+    "missing_data": "switch the angle off; never fill a field with a guess",
+    "needs_match_stats": "switch off when the statistics fields are empty for the league",
+    "verify": "every number, name and date in the rendered post must match a data field, else hold"
+  },
+  "merge_rules": [
+    {
+      "when": [
+        "FT_LATE_WINNER",
+        "FT_COMEBACK"
+      ],
+      "lead_variant": "late_comeback"
+    },
+    {
+      "when": [
+        "FT_LATE_WINNER",
+        "FT_COMEBACK_BIG"
+      ],
+      "lead_variant": "late_comeback"
+    },
+    {
+      "when": [
+        "FT_UPSET",
+        "BT_UPSET_BY_ODDS"
+      ],
+      "lead_variant": "upset_with_odds"
+    },
+    {
+      "when": [
+        "PL_DEBUT",
+        "PL_DEBUT_GOAL"
+      ],
+      "lead_variant": "debut_goal"
+    },
+    {
+      "when": [
+        "HR_PLAYER_DEBUT",
+        "HR_PLAYER_SCORED"
+      ],
+      "lead_variant": "horn_debut_goal"
+    }
+  ],
+  "suppress_rules": [
+    {
+      "winner": "PL_HATTRICK",
+      "hides": [
+        "PL_BRACE"
+      ]
+    },
+    {
+      "winner": "LIVE_HATTRICK",
+      "hides": [
+        "LIVE_GOAL"
+      ]
+    },
+    {
+      "winner": "LIVE_EQUALISER",
+      "hides": [
+        "LIVE_GOAL"
+      ],
+      "scope": "same event"
+    },
+    {
+      "winner": "LIVE_LEAD_CHANGE",
+      "hides": [
+        "LIVE_GOAL"
+      ],
+      "scope": "same event"
+    },
+    {
+      "winner": "LIVE_EARLY_GOAL",
+      "hides": [
+        "LIVE_GOAL"
+      ],
+      "scope": "same event"
+    },
+    {
+      "winner": "TB_TITLE_CLINCHED",
+      "hides": [
+        "TB_GAP_CHANGE",
+        "TB_NEW_LEADER"
+      ]
+    },
+    {
+      "winner": "FT_COMEBACK_BIG",
+      "hides": [
+        "FT_COMEBACK"
+      ]
+    },
+    {
+      "winner": "FT_SHOOTOUT",
+      "hides": [
+        "FT_EXTRA_TIME"
+      ]
+    },
+    {
+      "winner": "FT_POSTPONED",
+      "hides": [
+        "*"
+      ],
+      "scope": "same fixture"
+    },
+    {
+      "winner": "*",
+      "hides": [
+        "FT_STANDARD"
+      ],
+      "rule": "FT_STANDARD only when nothing else fires"
+    }
+  ],
+  "cooldowns": {
+    "same_angle_lead_per_day": 2,
+    "same_angle_exceptions": [
+      "FT_STANDARD",
+      "RD_ROUNDUP",
+      "HR_LOCAL_LEAGUE_RESULT"
+    ],
+    "streak_report_steps": [
+      4,
+      6,
+      8,
+      10,
+      15,
+      20
+    ],
+    "variant_no_repeat_last_n_posts": 10,
+    "live_posts_per_match_max": 6,
+    "posts_per_day_max": 25,
+    "roundup_when_results_within_hour_gt": 5,
+    "birthday_posts_per_day_max": 1
+  },
+  "learning": {
+    "log_collection": "apps/sports/angle_log",
+    "log_fields": [
+      "postId",
+      "angleCode",
+      "variantId",
+      "leagueId",
+      "ts",
+      "views24h",
+      "reactions",
+      "forwards"
+    ],
+    "priority_update": "monthly; views per subscriber vs channel median; move priority by at most 1; need 30 posts of an angle first",
+    "variant_choice": "bandit: 80% best-performing approved variant, 20% random other approved variant",
+    "retire_variant": "bottom fifth for two months running"
+  },
+  "template_schema_example": {
+    "angle": "FT_LATE_WINNER",
+    "variants": [
+      {
+        "id": "v1",
+        "status": "pending",
+        "text_ti": "",
+        "slots": [
+          "winner",
+          "loser",
+          "score",
+          "scorer",
+          "minute",
+          "competition",
+          "weekday"
+        ],
+        "gloss_en": "Consequence first: {winner} beat {loser} {score} with {scorer}'s goal in minute {minute}."
+      }
+    ],
+    "slot_rules": "verbs agree with the subject's gender/number from entities_ti.json (clubs and national teams feminine singular; players masculine); weekday, date and minute computed in code"
+  },
+  "angle_count": 136,
+  "angles": [
+    {
+      "code": "PRE_TITLE_DECIDER",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Title on the line",
+      "trigger_en": "Both teams in the top 2, or a win can clinch the title",
+      "trigger_fn": "detect_pre_title_decider",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [
+        "TITLE_SIX_POINTER"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_TITLE_DECIDER.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_DERBY",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Derby",
+      "trigger_en": "Pair is on your derby list in entities_ti.json",
+      "trigger_fn": "detect_pre_derby",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [
+        "DERBY_RIVALRY"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_DERBY.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_KNOCKOUT_STAKES",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Knockout tie",
+      "trigger_en": "Cup round is knockout; carries first-leg aggregate if any",
+      "trigger_fn": "detect_pre_knockout_stakes",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_KNOCKOUT_STAKES.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_RELEGATION_SIXPOINTER",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Relegation six-pointer",
+      "trigger_en": "Both teams in the bottom 4, or within 3 points of the drop zone",
+      "trigger_fn": "detect_pre_relegation_sixpointer",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [
+        "RELEGATION_SIX_POINTER"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_RELEGATION_SIXPOINTER.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_TOP_VS_BOTTOM",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Top meets bottom",
+      "trigger_en": "Rank gap of 12 or more",
+      "trigger_fn": "detect_pre_top_vs_bottom",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [
+        "ROUTINE_FIXTURE"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_TOP_VS_BOTTOM.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_STREAK_ON_LINE",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Streak at stake",
+      "trigger_en": "A team is unbeaten in 8+ or winless in 5+",
+      "trigger_fn": "detect_pre_streak_on_line",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [
+        "EXTREME_STREAK_ALERT"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_STREAK_ON_LINE.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_FORM_CONTRAST",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Form contrast",
+      "trigger_en": "One side won 4+ of its last 5, the other lost 4+ of its last 5",
+      "trigger_fn": "detect_pre_form_contrast",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [
+        "CONTRASTING_FORM_COLLISION"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_FORM_CONTRAST.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_H2H_DOMINANCE",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Head-to-head dominance",
+      "trigger_en": "One side won 4+ of the last 5 meetings",
+      "trigger_fn": "detect_pre_h2h_dominance",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_H2H_DOMINANCE.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_H2H_DROUGHT",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Long wait",
+      "trigger_en": "A team has not beaten this opponent in 6+ meetings, or at this ground for 5+ seasons",
+      "trigger_fn": "detect_pre_h2h_drought",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [
+        "H2H_CURSE_WATCH",
+        "REMATCH_REVENGE_ANGLE"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_H2H_DROUGHT.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_FIRST_MEETING",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "First ever meeting",
+      "trigger_en": "No previous fixture between the teams",
+      "trigger_fn": "detect_pre_first_meeting",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "eventsnextleague",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_FIRST_MEETING.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_MILESTONE_WATCH",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Milestone in reach",
+      "trigger_en": "A player is 1 goal or 1 appearance from a round number (50, 100, 200)",
+      "trigger_fn": "detect_pre_milestone_watch",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupmilestones"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_MILESTONE_WATCH.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_KEY_ABSENCE",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Key player out",
+      "trigger_en": "Team's top scorer or captain is listed injured or suspended",
+      "trigger_fn": "detect_pre_key_absence",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/injuries",
+          "/sidelined",
+          "/players/topscorers"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [
+        "KEY_ABSENCE_SHOCK"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_KEY_ABSENCE.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_PLAYER_RETURN",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Player returns",
+      "trigger_en": "Player was out 4+ weeks and is now in the squad, or faces a former club",
+      "trigger_fn": "detect_pre_player_return",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/sidelined",
+          "/players/squads",
+          "/transfers"
+        ],
+        "thesportsdb": [
+          "lookupformerteams"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_PLAYER_RETURN.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_MANAGER_DEBUT",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "New coach's first match",
+      "trigger_en": "Coach's start date is after the team's last fixture",
+      "trigger_fn": "detect_pre_manager_debut",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/coachs"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_MANAGER_DEBUT.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_MANAGER_REUNION",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Coach meets old club",
+      "trigger_en": "Coach's career list includes the opponent",
+      "trigger_fn": "detect_pre_manager_reunion",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/coachs"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_MANAGER_REUNION.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_SUSPENSION_RISK",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "One card from a ban",
+      "trigger_en": "Player on the league's yellow-card threshold minus 1",
+      "trigger_fn": "detect_pre_suspension_risk",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_SUSPENSION_RISK.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_LINEUP_SURPRISE",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Lineup surprise",
+      "trigger_en": "Top scorer on the bench, a debutant starts, or a player under 19 starts",
+      "trigger_fn": "detect_pre_lineup_surprise",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/lineups",
+          "/players/topscorers",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookuplineup"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_LINEUP_SURPRISE.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_PREDICTION",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "Model prediction",
+      "trigger_en": "Prediction endpoint gives win percentages (support only)",
+      "trigger_fn": "detect_pre_prediction",
+      "priority": 1,
+      "context_weight": null,
+      "support_only": true,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/predictions"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_PREDICTION.json",
+      "status": "draft"
+    },
+    {
+      "code": "PRE_KICKOFF_INFO",
+      "group": "pre_match",
+      "phase": "pre_match",
+      "title_en": "When and where to watch",
+      "trigger_en": "Kickoff in Eritrea and Ethiopia time (UTC+3) plus TV channel, if listed (support only)",
+      "trigger_fn": "detect_pre_kickoff_info",
+      "priority": 1,
+      "context_weight": null,
+      "support_only": true,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "lookuptv",
+          "eventstv"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PRE_KICKOFF_INFO.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_GOAL",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Goal",
+      "trigger_en": "New goal event",
+      "trigger_fn": "detect_live_goal",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_GOAL.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_EARLY_GOAL",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Early goal",
+      "trigger_en": "Goal at minute 5 or earlier",
+      "trigger_fn": "detect_live_early_goal",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_EARLY_GOAL.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_EQUALISER",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Equaliser",
+      "trigger_en": "Goal makes the score level",
+      "trigger_fn": "detect_live_equaliser",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_EQUALISER.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_LEAD_CHANGE",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Turnaround",
+      "trigger_en": "Goal puts the team that was behind in front",
+      "trigger_fn": "detect_live_lead_change",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_LEAD_CHANGE.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_PENALTY",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Penalty scored or missed",
+      "trigger_en": "Event detail is a penalty, or a missed penalty",
+      "trigger_fn": "detect_live_penalty",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_PENALTY.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_RED_CARD",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Red card",
+      "trigger_en": "Red card, or second yellow",
+      "trigger_fn": "detect_live_red_card",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_RED_CARD.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_VAR",
+      "group": "live",
+      "phase": "live",
+      "title_en": "VAR decision",
+      "trigger_en": "VAR event that cancels a goal or gives a penalty",
+      "trigger_fn": "detect_live_var",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_VAR.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_HATTRICK",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Hat-trick",
+      "trigger_en": "Third goal by one player in this match",
+      "trigger_fn": "detect_live_hattrick",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_HATTRICK.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_HALFTIME_SURPRISE",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Half-time surprise",
+      "trigger_en": "Lower-ranked team leads at half-time, rank gap 8+",
+      "trigger_fn": "detect_live_halftime_surprise",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_HALFTIME_SURPRISE.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_AS_IT_STANDS",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Table as it stands",
+      "trigger_en": "Current score would change first place or the drop zone",
+      "trigger_fn": "detect_live_as_it_stands",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/standings"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_AS_IT_STANDS.json",
+      "status": "draft"
+    },
+    {
+      "code": "LIVE_SHOOTOUT",
+      "group": "live",
+      "phase": "live",
+      "title_en": "Penalty shootout",
+      "trigger_en": "Match goes to penalties; post the final shootout score only",
+      "trigger_fn": "detect_live_shootout",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures?live=all",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/LIVE_SHOOTOUT.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_LATE_WINNER",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Late winner",
+      "trigger_en": "Deciding goal at minute 85 or later, stoppage time included",
+      "trigger_fn": "detect_ft_late_winner",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "LATE_DRAMA",
+        "LATE_DAGGER_WINNER"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_LATE_WINNER.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_LATE_EQUALISER",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Late equaliser",
+      "trigger_en": "Levelling goal at minute 85 or later, final score a draw",
+      "trigger_fn": "detect_ft_late_equaliser",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "LATE_RESCUE_DRAW"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_LATE_EQUALISER.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_COMEBACK",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Comeback win",
+      "trigger_en": "Winner trailed by 1+ at any point",
+      "trigger_fn": "detect_ft_comeback",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "COMEBACK",
+        "COMEBACK_TURNAROUND"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_COMEBACK.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_COMEBACK_BIG",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Comeback from two down",
+      "trigger_en": "Winner or drawing side trailed by 2+",
+      "trigger_fn": "detect_ft_comeback_big",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_COMEBACK_BIG.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_LEAD_THROWN",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Lead thrown away",
+      "trigger_en": "A side led by 2+ and failed to win",
+      "trigger_fn": "detect_ft_lead_thrown",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_LEAD_THROWN.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_UPSET",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Upset",
+      "trigger_en": "Winner ranked 8+ places lower, or pre-match odds of 3.5 or more",
+      "trigger_fn": "detect_ft_upset",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/standings",
+          "/odds"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [
+        "SHOCK_UPSET"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_UPSET.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_THRASHING",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Heavy win",
+      "trigger_en": "Winning margin of 4+",
+      "trigger_fn": "detect_ft_thrashing",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "GOAL_FEST_DEMOLITION"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_THRASHING.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_GOAL_FEST",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Goal fest",
+      "trigger_en": "6+ goals in total",
+      "trigger_fn": "detect_ft_goal_fest",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "GOAL_FEST"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_GOAL_FEST.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_GOALLESS",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Goalless draw",
+      "trigger_en": "0–0; add the shot count if available",
+      "trigger_fn": "detect_ft_goalless",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/statistics"
+        ],
+        "thesportsdb": [
+          "lookupeventstats"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_GOALLESS.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_SMASH_AND_GRAB",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Won against the run of play",
+      "trigger_en": "Winner had under 35% possession or under half the opponent's shots",
+      "trigger_fn": "detect_ft_smash_and_grab",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": true,
+      "sources": {
+        "api_football": [
+          "/fixtures/statistics"
+        ],
+        "thesportsdb": [
+          "lookupeventstats"
+        ]
+      },
+      "existing_engine_codes": [
+        "SMASH_AND_GRAB"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_SMASH_AND_GRAB.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_DOMINANT_NO_WIN",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Dominated but did not win",
+      "trigger_en": "A side had 3x the opponent's shots on target and drew or lost",
+      "trigger_fn": "detect_ft_dominant_no_win",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": true,
+      "sources": {
+        "api_football": [
+          "/fixtures/statistics"
+        ],
+        "thesportsdb": [
+          "lookupeventstats"
+        ]
+      },
+      "existing_engine_codes": [
+        "SHARP_VS_WASTEFUL"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_DOMINANT_NO_WIN.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_TEN_MEN",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Result with ten men",
+      "trigger_en": "A side won or drew after a red card",
+      "trigger_fn": "detect_ft_ten_men",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "TEN_MAN_RESULT",
+        "TEN_MAN_HEROICS"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_TEN_MEN.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_PENALTY_DECIDED",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Decided by a penalty",
+      "trigger_en": "Only goal or deciding goal was a penalty, or a missed penalty would have changed the result",
+      "trigger_fn": "detect_ft_penalty_decided",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "COSTLY_PENALTY_MISS",
+        "MISSED_PEN",
+        "PENALTY"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_PENALTY_DECIDED.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_OWN_GOAL_DECIDED",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Decided by an own goal",
+      "trigger_en": "Deciding goal was an own goal",
+      "trigger_fn": "detect_ft_own_goal_decided",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_OWN_GOAL_DECIDED.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_EXTRA_TIME",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Won in extra time",
+      "trigger_en": "Status is after extra time",
+      "trigger_fn": "detect_ft_extra_time",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_EXTRA_TIME.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_SHOOTOUT",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Won on penalties",
+      "trigger_en": "Status is after penalties; give the shootout score",
+      "trigger_fn": "detect_ft_shootout",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_SHOOTOUT.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_AGGREGATE_TURNAROUND",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Two-leg turnaround",
+      "trigger_en": "Team trailed on aggregate after leg 1 and went through",
+      "trigger_fn": "detect_ft_aggregate_turnaround",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_AGGREGATE_TURNAROUND.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_KEEPER_SHUTOUT",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Keeper kept them in it",
+      "trigger_en": "Clean sheet with 6+ saves, or a penalty saved",
+      "trigger_fn": "detect_ft_keeper_shutout",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": true,
+      "sources": {
+        "api_football": [
+          "/fixtures/statistics",
+          "/fixtures/players"
+        ],
+        "thesportsdb": [
+          "lookupeventstats"
+        ]
+      },
+      "existing_engine_codes": [
+        "WALL_IN_GOAL"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_KEEPER_SHUTOUT.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_RECORD_SCORELINE",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Record result",
+      "trigger_en": "Biggest margin in the head-to-head record you hold",
+      "trigger_fn": "detect_ft_record_scoreline",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/headtohead"
+        ],
+        "thesportsdb": [
+          "searchevents"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_RECORD_SCORELINE.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_POSTPONED",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Postponed or abandoned",
+      "trigger_en": "Status is postponed, cancelled or abandoned; state it, no score",
+      "trigger_fn": "detect_ft_postponed",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_POSTPONED.json",
+      "status": "draft"
+    },
+    {
+      "code": "FT_STANDARD",
+      "group": "full_time",
+      "phase": "full_time",
+      "title_en": "Plain result",
+      "trigger_en": "Fallback when nothing else fires",
+      "trigger_fn": "detect_ft_standard",
+      "priority": 1,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "eventspastleague",
+          "lookuptimeline"
+        ]
+      },
+      "existing_engine_codes": [
+        "ROUTINE_RESULT",
+        "MARQUEE_RESULT"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/FT_STANDARD.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_HATTRICK",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Hat-trick",
+      "trigger_en": "3+ goals in the match",
+      "trigger_fn": "detect_pl_hattrick",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [
+        "HAT_TRICK_HERO"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_HATTRICK.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_BRACE",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Two goals",
+      "trigger_en": "Exactly 2 goals",
+      "trigger_fn": "detect_pl_brace",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_BRACE.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_GOAL_AND_ASSIST",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Scored and assisted",
+      "trigger_en": "1+ goal and 1+ assist",
+      "trigger_fn": "detect_pl_goal_and_assist",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_GOAL_AND_ASSIST.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_ASSIST_HAUL",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Assist haul",
+      "trigger_en": "2+ assists",
+      "trigger_fn": "detect_pl_assist_haul",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [
+        "PLAYMAKER_HUB"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_ASSIST_HAUL.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_FIRST_GOAL_CLUB",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "First goal for the club",
+      "trigger_en": "Season and club goal count goes from 0 to 1",
+      "trigger_fn": "detect_pl_first_goal_club",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_FIRST_GOAL_CLUB.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_DEBUT",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Debut",
+      "trigger_en": "First appearance for the club",
+      "trigger_fn": "detect_pl_debut",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_DEBUT.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_DEBUT_GOAL",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Scored on debut",
+      "trigger_en": "Debut and 1+ goal",
+      "trigger_fn": "detect_pl_debut_goal",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_DEBUT_GOAL.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_MILESTONE",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Milestone reached",
+      "trigger_en": "Your running count reaches 50, 100, 150, 200 goals or 100, 200, 300 appearances",
+      "trigger_fn": "detect_pl_milestone",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events"
+        ],
+        "thesportsdb": [
+          "lookupmilestones"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_MILESTONE.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_SCORING_STREAK",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Scoring run",
+      "trigger_en": "Scored in 4+ matches in a row",
+      "trigger_fn": "detect_pl_scoring_streak",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_SCORING_STREAK.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_DROUGHT_ENDED",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Drought ended",
+      "trigger_en": "First goal after 8+ matches without one",
+      "trigger_fn": "detect_pl_drought_ended",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [
+        "DROUGHT_BROKEN"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_DROUGHT_ENDED.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_SUB_IMPACT",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Super sub",
+      "trigger_en": "Came off the bench and scored or assisted the deciding goal",
+      "trigger_fn": "detect_pl_sub_impact",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [
+        "SUPER_SUB_IMPACT",
+        "SUB_GOAL"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_SUB_IMPACT.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_KEEPER_HERO",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Keeper's day",
+      "trigger_en": "7+ saves, or a penalty saved",
+      "trigger_fn": "detect_pl_keeper_hero",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": true,
+      "sources": {
+        "api_football": [
+          "/fixtures/players"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [
+        "WALL_IN_GOAL"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_KEEPER_HERO.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_TEENAGER",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Teenage scorer",
+      "trigger_en": "Scorer is under 20 on match day",
+      "trigger_fn": "detect_pl_teenager",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_TEENAGER.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_VETERAN",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Veteran scorer",
+      "trigger_en": "Scorer is 35 or older",
+      "trigger_fn": "detect_pl_veteran",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_VETERAN.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_TOP_RATED",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Best on the pitch",
+      "trigger_en": "Highest match rating, 8.5 or above, where ratings exist",
+      "trigger_fn": "detect_pl_top_rated",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": true,
+      "sources": {
+        "api_football": [
+          "/fixtures/players"
+        ],
+        "thesportsdb": [
+          "lookupplayerstats"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_TOP_RATED.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_AGAINST_FORMER_CLUB",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Scored against old club",
+      "trigger_en": "Opponent is in the player's transfer history",
+      "trigger_fn": "detect_pl_against_former_club",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/transfers"
+        ],
+        "thesportsdb": [
+          "lookupformerteams"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_AGAINST_FORMER_CLUB.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_RED_CARD_COST",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Red card cost the game",
+      "trigger_en": "Sent off while level or ahead, and the team then dropped points",
+      "trigger_fn": "detect_pl_red_card_cost",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures/events",
+          "/fixtures/players",
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [
+        "RED_CARD_COLLAPSE"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_RED_CARD_COST.json",
+      "status": "draft"
+    },
+    {
+      "code": "PL_TOP_SCORER_RACE",
+      "group": "player",
+      "phase": "full_time",
+      "title_en": "Top-scorer race",
+      "trigger_en": "Leader of the league's scoring table changes, or two players are level",
+      "trigger_fn": "detect_pl_top_scorer_race",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players/topscorers",
+          "/players/topassists"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [
+        "GOLDEN_BOOT_RACE"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/PL_TOP_SCORER_RACE.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_WIN_STREAK",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Winning run",
+      "trigger_en": "4+ league wins in a row (report at 4, 6, 8, 10)",
+      "trigger_fn": "detect_tm_win_streak",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [
+        "WIN_STREAK",
+        "STREAK_MILESTONE",
+        "HOT_FORM_WAVE"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_WIN_STREAK.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_UNBEATEN_RUN",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Unbeaten run",
+      "trigger_en": "8+ matches without defeat (report at 8, 10, 15, 20)",
+      "trigger_fn": "detect_tm_unbeaten_run",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [
+        "STREAK_MILESTONE"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_UNBEATEN_RUN.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_WINLESS_RUN",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Winless run",
+      "trigger_en": "5+ matches without a win",
+      "trigger_fn": "detect_tm_winless_run",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_WINLESS_RUN.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_RUN_ENDED",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Run ended",
+      "trigger_en": "A run of 6+ (any kind above) ends today",
+      "trigger_fn": "detect_tm_run_ended",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_RUN_ENDED.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_CLEAN_SHEET_RUN",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Clean-sheet run",
+      "trigger_en": "4+ matches without conceding",
+      "trigger_fn": "detect_tm_clean_sheet_run",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_CLEAN_SHEET_RUN.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_GOAL_DROUGHT",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Goal drought",
+      "trigger_en": "3+ matches without scoring",
+      "trigger_fn": "detect_tm_goal_drought",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_GOAL_DROUGHT.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_SCORING_RUN",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Always scoring",
+      "trigger_en": "Scored in 10+ matches in a row",
+      "trigger_fn": "detect_tm_scoring_run",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_SCORING_RUN.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_HOME_FORTRESS",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Home fortress",
+      "trigger_en": "Unbeaten at home in 10+",
+      "trigger_fn": "detect_tm_home_fortress",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [
+        "HOME_UNBEATEN"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_HOME_FORTRESS.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_AWAY_WOES",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Away woes",
+      "trigger_en": "No away win in 6+",
+      "trigger_fn": "detect_tm_away_woes",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_AWAY_WOES.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_FIRST_WIN",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "First win of the season",
+      "trigger_en": "Season win count goes from 0 to 1",
+      "trigger_fn": "detect_tm_first_win",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_FIRST_WIN.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_FIRST_LOSS",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "First defeat of the season",
+      "trigger_en": "Season loss count goes from 0 to 1 after 5+ matches",
+      "trigger_fn": "detect_tm_first_loss",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_FIRST_LOSS.json",
+      "status": "draft"
+    },
+    {
+      "code": "TM_POINTS_PACE",
+      "group": "team_form",
+      "phase": "full_time",
+      "title_en": "Points pace",
+      "trigger_en": "Points after N games is the best or worst since your records begin",
+      "trigger_fn": "detect_tm_points_pace",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TM_POINTS_PACE.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_NEW_LEADER",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "New leader",
+      "trigger_en": "First place changes",
+      "trigger_fn": "detect_tb_new_leader",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [
+        "NEW_LEADER"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_NEW_LEADER.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_GAP_CHANGE",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Gap at the top",
+      "trigger_en": "Lead grows or shrinks by 3+ points this round",
+      "trigger_fn": "detect_tb_gap_change",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [
+        "TITLE_GAP_THRESHOLD",
+        "TITLE_RACE_SWING"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_GAP_CHANGE.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_TITLE_CLINCHED",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Champions",
+      "trigger_en": "Leader's margin exceeds 3 × games left for the second team",
+      "trigger_fn": "detect_tb_title_clinched",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_TITLE_CLINCHED.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_RELEGATED",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Relegated",
+      "trigger_en": "Team can no longer reach the first safe place",
+      "trigger_fn": "detect_tb_relegated",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_RELEGATED.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_SAFE",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Survival sealed",
+      "trigger_en": "Team can no longer fall into the drop zone",
+      "trigger_fn": "detect_tb_safe",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_SAFE.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_INTO_QUALIFICATION",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Into a continental place",
+      "trigger_en": "Team enters a place labelled for European or CAF qualification",
+      "trigger_fn": "detect_tb_into_qualification",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [
+        "ZONE_BOUNDARY_SWAP"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_INTO_QUALIFICATION.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_INTO_DROP_ZONE",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Into the drop zone",
+      "trigger_en": "Team enters a relegation-labelled place",
+      "trigger_fn": "detect_tb_into_drop_zone",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [
+        "ZONE_BOUNDARY_SWAP",
+        "RELEGATION_CHANGE"
+      ],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_INTO_DROP_ZONE.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_OUT_OF_DROP_ZONE",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Out of the drop zone",
+      "trigger_en": "Team leaves a relegation-labelled place",
+      "trigger_fn": "detect_tb_out_of_drop_zone",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_OUT_OF_DROP_ZONE.json",
+      "status": "draft"
+    },
+    {
+      "code": "TB_BIGGEST_MOVER",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Biggest mover",
+      "trigger_en": "Largest rank change this round, 3+ places",
+      "trigger_fn": "detect_tb_biggest_mover",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/TB_BIGGEST_MOVER.json",
+      "status": "draft"
+    },
+    {
+      "code": "RD_ROUNDUP",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Matchday round-up",
+      "trigger_en": "All fixtures of a round are finished; one line per match",
+      "trigger_fn": "detect_rd_roundup",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/RD_ROUNDUP.json",
+      "status": "draft"
+    },
+    {
+      "code": "RD_ROUND_STATS",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Round in numbers",
+      "trigger_en": "Total goals, biggest win, red cards for the round",
+      "trigger_fn": "detect_rd_round_stats",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/RD_ROUND_STATS.json",
+      "status": "draft"
+    },
+    {
+      "code": "CP_QUALIFIED",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Through to next round",
+      "trigger_en": "Cup tie decided",
+      "trigger_fn": "detect_cp_qualified",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/CP_QUALIFIED.json",
+      "status": "draft"
+    },
+    {
+      "code": "CP_ELIMINATED",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Knocked out",
+      "trigger_en": "A big club, or a club on your follow list, goes out",
+      "trigger_fn": "detect_cp_eliminated",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/CP_ELIMINATED.json",
+      "status": "draft"
+    },
+    {
+      "code": "CP_DRAW_MADE",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Draw made",
+      "trigger_en": "New fixtures appear for a cup round with no results",
+      "trigger_fn": "detect_cp_draw_made",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "eventsnextleague"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/CP_DRAW_MADE.json",
+      "status": "draft"
+    },
+    {
+      "code": "CP_FINAL",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Final",
+      "trigger_en": "Round name is final; preview and result get top priority",
+      "trigger_fn": "detect_cp_final",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/CP_FINAL.json",
+      "status": "draft"
+    },
+    {
+      "code": "SS_SEASON_START",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Season starts",
+      "trigger_en": "First round of a league you cover",
+      "trigger_fn": "detect_ss_season_start",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/SS_SEASON_START.json",
+      "status": "draft"
+    },
+    {
+      "code": "SS_SEASON_REVIEW",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Season review",
+      "trigger_en": "Last round finished: champion, top scorer, relegated sides",
+      "trigger_fn": "detect_ss_season_review",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/standings",
+          "/fixtures/rounds"
+        ],
+        "thesportsdb": [
+          "lookuptable"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/SS_SEASON_REVIEW.json",
+      "status": "draft"
+    },
+    {
+      "code": "SS_TEAM_OF_WEEK",
+      "group": "table_competition",
+      "phase": "post_round",
+      "title_en": "Team of the week",
+      "trigger_en": "Best-rated player per position this round, where ratings exist",
+      "trigger_fn": "detect_ss_team_of_week",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": true,
+      "sources": {
+        "api_football": [
+          "/fixtures/players"
+        ],
+        "thesportsdb": [
+          "lookupplayerstats"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/SS_TEAM_OF_WEEK.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_PLAYER_SCORED",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Horn player scores",
+      "trigger_en": "Scorer or assister is on horn_players.json",
+      "trigger_fn": "detect_hr_player_scored",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players",
+          "/fixtures/lineups",
+          "/fixtures/events",
+          "/transfers"
+        ],
+        "thesportsdb": [
+          "lookupplayer",
+          "eventspastleague"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_PLAYER_SCORED.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_PLAYER_APPEARED",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Horn player plays",
+      "trigger_en": "Listed player starts or comes on",
+      "trigger_fn": "detect_hr_player_appeared",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players",
+          "/fixtures/lineups",
+          "/fixtures/events",
+          "/transfers"
+        ],
+        "thesportsdb": [
+          "lookupplayer",
+          "eventspastleague"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_PLAYER_APPEARED.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_PLAYER_DEBUT",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Horn player debuts",
+      "trigger_en": "Listed player's first appearance for a club or national team",
+      "trigger_fn": "detect_hr_player_debut",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players",
+          "/fixtures/lineups",
+          "/fixtures/events",
+          "/transfers"
+        ],
+        "thesportsdb": [
+          "lookupplayer",
+          "eventspastleague"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_PLAYER_DEBUT.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_PLAYER_TRANSFER",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Horn player moves",
+      "trigger_en": "Transfer record for a listed player",
+      "trigger_fn": "detect_hr_player_transfer",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players",
+          "/fixtures/lineups",
+          "/fixtures/events",
+          "/transfers"
+        ],
+        "thesportsdb": [
+          "lookupplayer",
+          "eventspastleague"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_PLAYER_TRANSFER.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_NATIONAL_TEAM",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Eritrea or Ethiopia plays",
+      "trigger_en": "Fixture involves either national team (AFCON or World Cup qualifiers, CECAFA)",
+      "trigger_fn": "detect_hr_national_team",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventsnext",
+          "eventslast"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_NATIONAL_TEAM.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_LOCAL_LEAGUE_RESULT",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Ethiopian Premier League",
+      "trigger_en": "Result in the league; always gets a post",
+      "trigger_fn": "detect_hr_local_league_result",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures (check Ethiopia coverage first)"
+        ],
+        "thesportsdb": [
+          "eventspastleague (league 4959)",
+          "lookupevent"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_LOCAL_LEAGUE_RESULT.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_LOCAL_DERBY",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Local derby",
+      "trigger_en": "Pair on your list, such as Saint George v Ethiopia Bunna",
+      "trigger_fn": "detect_hr_local_derby",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures (check Ethiopia coverage first)"
+        ],
+        "thesportsdb": [
+          "eventsnextleague (league 4959)"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_LOCAL_DERBY.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_CAF_CLUB",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Horn club in Africa",
+      "trigger_en": "A club from Eritrea or Ethiopia plays in a CAF competition",
+      "trigger_fn": "detect_hr_caf_club",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventsnext"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_CAF_CLUB.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_AFRICAN_STAR",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "African star abroad",
+      "trigger_en": "A player on your African follow list scores in Europe",
+      "trigger_fn": "detect_hr_african_star",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players",
+          "/fixtures/lineups",
+          "/fixtures/events",
+          "/transfers"
+        ],
+        "thesportsdb": [
+          "lookupplayer",
+          "eventspastleague"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_AFRICAN_STAR.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_FAN_CLUB",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Clubs your readers follow",
+      "trigger_en": "Extra weight for the clubs readers follow most (start with your own list; adjust from reactions)",
+      "trigger_fn": "detect_hr_fan_club",
+      "priority": null,
+      "context_weight": 1.5,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_FAN_CLUB.json",
+      "status": "draft"
+    },
+    {
+      "code": "HR_DIASPORA_KICKOFF",
+      "group": "horn",
+      "phase": "any",
+      "title_en": "Kickoff for the diaspora",
+      "trigger_en": "Kickoff time in UTC+3 plus 2–3 diaspora cities you choose (support only)",
+      "trigger_fn": "detect_hr_diaspora_kickoff",
+      "priority": 1,
+      "context_weight": null,
+      "support_only": true,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "lookuptv"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/HR_DIASPORA_KICKOFF.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_TRANSFER_DONE",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Transfer confirmed",
+      "trigger_en": "New transfer record for a club you cover; include the fee type (loan, free, transfer)",
+      "trigger_fn": "detect_of_transfer_done",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/transfers",
+          "/injuries",
+          "/sidelined",
+          "/coachs",
+          "/trophies"
+        ],
+        "thesportsdb": [
+          "lookupformerteams",
+          "lookuphonours"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_TRANSFER_DONE.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_INJURY_NEWS",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Injury",
+      "trigger_en": "Player newly listed as injured; give the expected return only if the data has it",
+      "trigger_fn": "detect_of_injury_news",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/transfers",
+          "/injuries",
+          "/sidelined",
+          "/coachs",
+          "/trophies"
+        ],
+        "thesportsdb": [
+          "lookupformerteams",
+          "lookuphonours"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_INJURY_NEWS.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_SUSPENSION",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Suspension",
+      "trigger_en": "Player listed as suspended for the next fixture",
+      "trigger_fn": "detect_of_suspension",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/transfers",
+          "/injuries",
+          "/sidelined",
+          "/coachs",
+          "/trophies"
+        ],
+        "thesportsdb": [
+          "lookupformerteams",
+          "lookuphonours"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_SUSPENSION.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_MANAGER_LEFT",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Coach leaves",
+      "trigger_en": "Coach's career record gets an end date at a covered club",
+      "trigger_fn": "detect_of_manager_left",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/transfers",
+          "/injuries",
+          "/sidelined",
+          "/coachs",
+          "/trophies"
+        ],
+        "thesportsdb": [
+          "lookupformerteams",
+          "lookuphonours"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_MANAGER_LEFT.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_MANAGER_APPOINTED",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Coach appointed",
+      "trigger_en": "New coach record with a start date at a covered club",
+      "trigger_fn": "detect_of_manager_appointed",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/transfers",
+          "/injuries",
+          "/sidelined",
+          "/coachs",
+          "/trophies"
+        ],
+        "thesportsdb": [
+          "lookupformerteams",
+          "lookuphonours"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_MANAGER_APPOINTED.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_TROPHY_TALLY",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Trophy count",
+      "trigger_en": "A player or coach wins a title; add their total honours",
+      "trigger_fn": "detect_of_trophy_tally",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/trophies"
+        ],
+        "thesportsdb": [
+          "lookuphonours"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_TROPHY_TALLY.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_BIRTHDAY",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Birthday",
+      "trigger_en": "A followed player's birth date is today; add one career fact",
+      "trigger_fn": "detect_of_birthday",
+      "priority": 1,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/players"
+        ],
+        "thesportsdb": [
+          "lookupplayer"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_BIRTHDAY.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_ON_THIS_DAY",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "On this day",
+      "trigger_en": "A famous result happened on this date in a past season you hold",
+      "trigger_fn": "detect_of_on_this_day",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventsseason"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_ON_THIS_DAY.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_CONTRACT_END",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Contract running down",
+      "trigger_en": "Contract ends within 6 months, where contract data exists",
+      "trigger_fn": "detect_of_contract_end",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": [
+          "lookupcontracts"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_CONTRACT_END.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_WEEK_AHEAD",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Week ahead",
+      "trigger_en": "Every Monday: the 5 biggest fixtures of the week with kickoff and TV",
+      "trigger_fn": "detect_of_week_ahead",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": [
+          "eventstv",
+          "eventsnextleague"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_WEEK_AHEAD.json",
+      "status": "draft"
+    },
+    {
+      "code": "OF_HIGHLIGHTS",
+      "group": "off_pitch",
+      "phase": "daily",
+      "title_en": "Highlights",
+      "trigger_en": "An official highlights video exists for a match you reported; link it",
+      "trigger_fn": "detect_of_highlights",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": [
+          "eventshighlights"
+        ]
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/OF_HIGHLIGHTS.json",
+      "status": "draft"
+    },
+    {
+      "code": "BT_FAVOURITE",
+      "group": "odds",
+      "phase": "pre_match_or_full_time",
+      "title_en": "Clear favourite",
+      "trigger_en": "Pre-match odds of 1.40 or less for one side (support line in a preview)",
+      "trigger_fn": "detect_bt_favourite",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": true,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/odds",
+          "/predictions"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": true,
+      "templates_ti_file": "config/templates_ti/BT_FAVOURITE.json",
+      "status": "draft"
+    },
+    {
+      "code": "BT_CLOSE_CALL",
+      "group": "odds",
+      "phase": "pre_match_or_full_time",
+      "title_en": "Too close to call",
+      "trigger_en": "Home and away odds within 0.30 of each other",
+      "trigger_fn": "detect_bt_close_call",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/odds",
+          "/predictions"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": true,
+      "templates_ti_file": "config/templates_ti/BT_CLOSE_CALL.json",
+      "status": "draft"
+    },
+    {
+      "code": "BT_UPSET_BY_ODDS",
+      "group": "odds",
+      "phase": "pre_match_or_full_time",
+      "title_en": "Upset by the odds",
+      "trigger_en": "Winner's pre-match odds were 3.5 or more (feeds FT_UPSET)",
+      "trigger_fn": "detect_bt_upset_by_odds",
+      "priority": 5,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/odds",
+          "/predictions"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": true,
+      "templates_ti_file": "config/templates_ti/BT_UPSET_BY_ODDS.json",
+      "status": "draft"
+    },
+    {
+      "code": "BT_ODDS_SHIFT",
+      "group": "odds",
+      "phase": "pre_match_or_full_time",
+      "title_en": "Odds moved",
+      "trigger_en": "A side's odds shorten or drift by 25%+ between two pulls before kickoff",
+      "trigger_fn": "detect_bt_odds_shift",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/odds",
+          "/predictions"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": true,
+      "templates_ti_file": "config/templates_ti/BT_ODDS_SHIFT.json",
+      "status": "draft"
+    },
+    {
+      "code": "BT_FAVOURITES_REPORT",
+      "group": "odds",
+      "phase": "pre_match_or_full_time",
+      "title_en": "How the favourites did",
+      "trigger_en": "After a matchday: how many of the round's favourites won",
+      "trigger_fn": "detect_bt_favourites_report",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/odds",
+          "/fixtures"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": true,
+      "templates_ti_file": "config/templates_ti/BT_FAVOURITES_REPORT.json",
+      "status": "draft"
+    },
+    {
+      "code": "BT_GOALS_TREND",
+      "group": "odds",
+      "phase": "pre_match_or_full_time",
+      "title_en": "Goals trend",
+      "trigger_en": "A team's last 6 matches all went over, or all under, 2.5 goals",
+      "trigger_fn": "detect_bt_goals_trend",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/fixtures"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": true,
+      "templates_ti_file": "config/templates_ti/BT_GOALS_TREND.json",
+      "status": "draft"
+    },
+    {
+      "code": "BT_PREDICTION_CHECK",
+      "group": "odds",
+      "phase": "pre_match_or_full_time",
+      "title_en": "Prediction vs result",
+      "trigger_en": "The API's predicted winner lost; pairs with your readers' poll result",
+      "trigger_fn": "detect_bt_prediction_check",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [
+          "/predictions",
+          "/fixtures"
+        ],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": true,
+      "templates_ti_file": "config/templates_ti/BT_PREDICTION_CHECK.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_POLL_PREDICT",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "Predict the result",
+      "trigger_en": "Before every match with priority 4+",
+      "trigger_fn": "detect_au_poll_predict",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_POLL_PREDICT.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_POLL_RESULT",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "How readers did",
+      "trigger_en": "After that match: share of readers who picked the right result",
+      "trigger_fn": "detect_au_poll_result",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_POLL_RESULT.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_CROWD_WRONG",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "Readers got it wrong",
+      "trigger_en": "70%+ of votes went to the side that lost",
+      "trigger_fn": "detect_au_crowd_wrong",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_CROWD_WRONG.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_LEADERBOARD",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "Predictor table",
+      "trigger_en": "Every Monday: top 10 predictors (if you run a bot with named entries)",
+      "trigger_fn": "detect_au_leaderboard",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_LEADERBOARD.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_PLAYER_VOTE",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "Player of the week vote",
+      "trigger_en": "Sunday night: 4 candidates from the week's player angles",
+      "trigger_fn": "detect_au_player_vote",
+      "priority": 3,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_PLAYER_VOTE.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_QUIZ",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "Stat quiz",
+      "trigger_en": "Quiet day: a question built from stored data, answer posted next day",
+      "trigger_fn": "detect_au_quiz",
+      "priority": 2,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_QUIZ.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_REACTION_PROMPT",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "Reaction call",
+      "trigger_en": "Goes on big-result posts only: ask for a reaction emoji (support line)",
+      "trigger_fn": "detect_au_reaction_prompt",
+      "priority": 1,
+      "context_weight": null,
+      "support_only": true,
+      "needs_history": false,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_REACTION_PROMPT.json",
+      "status": "draft"
+    },
+    {
+      "code": "AU_CHANNEL_MILESTONE",
+      "group": "audience",
+      "phase": "own_data",
+      "title_en": "Channel milestone",
+      "trigger_en": "Subscriber count passes 500, 1,000, 2,000, 5,000",
+      "trigger_fn": "detect_au_channel_milestone",
+      "priority": 4,
+      "context_weight": null,
+      "support_only": false,
+      "needs_history": true,
+      "needs_match_stats": false,
+      "sources": {
+        "api_football": [],
+        "thesportsdb": []
+      },
+      "existing_engine_codes": [],
+      "label_18_plus": false,
+      "templates_ti_file": "config/templates_ti/AU_CHANNEL_MILESTONE.json",
+      "status": "draft"
+    }
+  ]
+}

@@ -702,5 +702,28 @@ export async function handleAdminRequest(request, pathname, env = {}, fetchImpl 
     }
   }
 
+  // 6. POST /api/admin/wake-gpu
+  if (pathname === '/api/admin/wake-gpu' && request.method === 'POST') {
+    const base = String(env?.LLM_ENDPOINT_URL || '').trim().replace(/\/+$/, '');
+    if (!base) {
+      return json({ ok: false, awake: false, error: 'LLM_ENDPOINT_URL not configured.' }, 500);
+    }
+    const statusUrl = base.replace(/\/v1\/chat\/completions$/i, '') + '/status';
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    try {
+      const resp = await fetchImpl(statusUrl, {
+        method: 'GET',
+        headers: env?.LLM_API_KEY ? { Authorization: `Bearer ${env.LLM_API_KEY}` } : {},
+        signal: ctrl.signal,
+      });
+      return json({ ok: resp.ok, awake: resp.ok, status: resp.status });
+    } catch (err) {
+      return json({ ok: false, awake: false, error: err?.name === 'AbortError' ? 'timeout' : String(err?.message || err) });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return json({ ok: false, error: 'Admin endpoint not found.' }, 404);
 }

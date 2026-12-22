@@ -201,7 +201,7 @@ async function runTests() {
   assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡') && !newsHtml.includes('፣'), 'Double punctuation and Amharic comma must be normalized');
   assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(newsHtml.includes('https://fiskasport.web.app/?article=art_mail_1'));
+  assert.ok(newsHtml.includes('https://fiskasport.com/?article=art_mail_1'));
   assert.ok(newsHtml.includes('@FiskaSport'));
   assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app deep link must be the ONLY link in Telegram posts');
 
@@ -213,7 +213,7 @@ async function runTests() {
     tiBody: validTi,
   });
   assert.ok(!breakingHtml.includes('bbc.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(breakingHtml.includes('https://fiskasport.web.app/'));
+  assert.ok(breakingHtml.includes('https://fiskasport.com/'));
   assert.equal((breakingHtml.match(/<a href=/g) || []).length, 1, 'Web app link must be the ONLY link in Telegram posts');
 
   const matchHtml = formatTelegramPostHtml({
@@ -224,7 +224,7 @@ async function runTests() {
     url: 'https://should-not-appear.example',
     tiBody: validTi,
   });
-  assert.ok(matchHtml.includes('https://fiskasport.web.app/'));
+  assert.ok(matchHtml.includes('https://fiskasport.com/'));
   assert.ok(!matchHtml.includes('should-not-appear.example'));
   console.log('PASS [3/6] Telegram HTML formatting, double-punctuation collapse, escaping & zero-link MATCH policy');
 
@@ -646,7 +646,194 @@ async function runTests() {
   assert.equal(photoCalls, 1);
 
   console.log(`PASS [10/10] Fiska Sport Stat Card PNG (${(pngBuf.length / 1024).toFixed(1)} KB), pure Tigrigna labels, sendPhoto & fixtureId dedup`);
-  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (10/10 + future fixture check).');
+
+  // 11. G0 TELEGRAM_NEWS_MODE routing (admin, public, off) + REVIEW header toggle
+  const g0Arts = {
+    g0_news: { type: 'NEWS', tag: 'BBC', src: 'BBC Sport', retryCount: 1, translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(10) },
+    g0_match: { type: 'MATCH', tag: 'MATCH·PL', src: 'Premier League', formula: 'PL_RESULT_ANGLE', translationStatus: 'done', tiBody: 'ሊቨርፑል ኣብ ጸወታ ፕሪምየር ሊግ ንቶተንሃም 3ብ1 ስዒራ ዓቢ ዓወት ኣመዝጊባ።', publishedAt: recentIso(8) },
+    g0_hidden: { type: 'NEWS', tag: 'BBC', hidden: true, translationStatus: 'done', tiBody: validTi, publishedAt: recentIso(6) },
+  };
+
+  // 11a. admin mode: NEWS -> adminChatId only (with REVIEW header & ?admin=1 link, stamped telegramAdminMessageId); MATCH -> public channelId
+  const adminCalls = [];
+  let g0MsgId = 500;
+  const g0Fetch = (arr) => async (url, opts) => {
+    arr.push(JSON.parse(opts.body));
+    return { ok: true, status: 200, async json() { return { ok: true, result: { message_id: ++g0MsgId } }; } };
+  };
+  const dbAdmin = createMockFirestore(g0Arts);
+  const resAdmin = await publishArticlesToTelegram({
+    db: dbAdmin,
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@public_chan', TELEGRAM_ADMIN_CHAT_ID: '999888', TELEGRAM_NEWS_MODE: 'admin' },
+    now,
+    fetchImpl: g0Fetch(adminCalls),
+    sleepImpl: noSleep,
+    logger: noopLogger,
+  });
+  assert.equal(resAdmin.posted, 2);
+  assert.equal(resAdmin.newsPostedAdmin, 1);
+  assert.equal(resAdmin.newsPostedPublic, 0);
+  assert.equal(resAdmin.skippedByReason.hidden, 1);
+  const adminNewsCall = adminCalls.find((c) => c.chat_id === '999888');
+  const adminMatchCall = adminCalls.find((c) => c.chat_id === '@public_chan');
+  assert.ok(adminNewsCall && adminNewsCall.text.startsWith('🔎 REVIEW · BBC Sport · retry=1'));
+  assert.ok(adminNewsCall.text.includes('?admin=1&amp;article=g0_news'));
+  assert.ok(adminMatchCall && !adminMatchCall.text.includes('🔎 REVIEW'));
+  const stampedAdminNews = dbAdmin.collections.get('articles').get('g0_news');
+  assert.ok(stampedAdminNews.telegramAdminMessageId && !stampedAdminNews.telegramMessageId, 'admin mode must not stamp public telegramMessageId');
+
+  // 11b. public mode: both go to public channel; REVIEW header present by default, removable with TELEGRAM_REVIEW_HEADER=false
+  const pubCalls = [];
+  const resPub = await publishArticlesToTelegram({
+    db: createMockFirestore(g0Arts),
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@public_chan', TELEGRAM_ADMIN_CHAT_ID: '999888', TELEGRAM_NEWS_MODE: 'public' },
+    now,
+    fetchImpl: g0Fetch(pubCalls),
+    sleepImpl: noSleep,
+    logger: noopLogger,
+  });
+  assert.equal(resPub.posted, 2);
+  assert.equal(resPub.newsPostedPublic, 1);
+  assert.ok(pubCalls.every((c) => c.chat_id === '@public_chan'));
+  assert.ok(pubCalls.some((c) => c.text.startsWith('🔎 REVIEW · BBC Sport · retry=1')));
+
+  const pubNoHdrCalls = [];
+  await publishArticlesToTelegram({
+    db: createMockFirestore(g0Arts),
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@public_chan', TELEGRAM_NEWS_MODE: 'public', TELEGRAM_REVIEW_HEADER: 'false' },
+    now,
+    fetchImpl: g0Fetch(pubNoHdrCalls),
+    sleepImpl: noSleep,
+    logger: noopLogger,
+  });
+  assert.ok(pubNoHdrCalls.every((c) => !c.text.includes('🔎 REVIEW')));
+
+  // 11c. off mode: NEWS skipped, MATCH still goes to public channel
+  const offCalls = [];
+  const resOff = await publishArticlesToTelegram({
+    db: createMockFirestore(g0Arts),
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@public_chan', TELEGRAM_NEWS_MODE: 'off' },
+    now,
+    fetchImpl: g0Fetch(offCalls),
+    sleepImpl: noSleep,
+    logger: noopLogger,
+  });
+  assert.equal(resOff.posted, 1);
+  assert.equal(resOff.newsSkipped, 1);
+  assert.equal(offCalls.length, 1);
+  assert.equal(offCalls[0].chat_id, '@public_chan');
+
+  console.log('PASS [11/11] G0 TELEGRAM_NEWS_MODE (admin/public/off), REVIEW header toggle, and hidden skip');
+
+  // 12. Player spotlight & Top 5 scorers table cards: caption formatting, dedupe keys & sendPhoto
+  const {
+    formatPlayerCardCaptionHtml,
+    formatScorersTableCaptionHtml,
+    publishPlayerCardsToTelegram,
+    publishScorersTableToTelegram,
+  } = require('./telegram-publisher');
+  const { renderPlayerSpotlightPng, renderScorersTablePng } = require('./player-card-renderer');
+
+  const samplePlayer = {
+    fixtureId: 'fix_901',
+    playerId: 'p_mbappe',
+    mode: 'MOTM',
+    name: 'Kylian Mbappé',
+    club: 'Real Madrid',
+    comp: 'PD',
+    jerseyNumber: 9,
+    goals: 2,
+    assists: 1,
+    shots: 6,
+    shotsOnTarget: 4,
+    minutes: 90,
+    matches: 18,
+  };
+  const pCap = formatPlayerCardCaptionHtml(samplePlayer);
+  assert.ok(pCap.includes('<b>ፊስካ ስፖርት</b>'));
+  assert.ok(pCap.includes('ኮኾብ ጸወታ'));
+  assert.ok(pCap.includes('https://fiskasport.com/'));
+
+  const sampleScorers = {
+    comp: 'PL',
+    seasonLabel: '2026/27',
+    scorers: [
+      { name: 'Erling Haaland', club: 'Manchester City', goals: 19, assists: 3, matches: 17 },
+      { name: 'Mohamed Salah', club: 'Liverpool', goals: 16, assists: 9, matches: 17 },
+      { name: 'Cole Palmer', club: 'Chelsea', goals: 14, assists: 6, matches: 17 },
+      { name: 'Bukayo Saka', club: 'Arsenal', goals: 12, assists: 8, matches: 17 },
+      { name: 'Alexander Isak', club: 'Newcastle United', goals: 11, assists: 4, matches: 16 },
+    ],
+  };
+  const sCap = formatScorersTableCaptionHtml(sampleScorers);
+  assert.ok(sCap.includes('<b>ፊስካ ስፖርት</b>'));
+  assert.ok(sCap.includes('መራሕቲ ሸቶታት'));
+  assert.ok(sCap.includes('https://fiskasport.com/'));
+
+  const playerCardStore = { postedCardKeys: [] };
+  const mockCardDb = {
+    collection: () => ({
+      doc: () => ({
+        collection: () => ({
+          doc: () => ({
+            async get() { return { exists: true, data: () => ({ ...playerCardStore }) }; },
+            async set(d) { if (d.postedCardKeys) playerCardStore.postedCardKeys = d.postedCardKeys; },
+          }),
+        }),
+      }),
+    }),
+  };
+  let cardPhotoCalls = 0;
+  const mockCardPhotoFetch = async () => {
+    cardPhotoCalls++;
+    return { ok: true, status: 200, async json() { return { ok: true, result: { message_id: 950 + cardPhotoCalls } }; } };
+  };
+
+  const pc1 = await publishPlayerCardsToTelegram({
+    db: mockCardDb,
+    players: [samplePlayer],
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
+    fetchImpl: mockCardPhotoFetch,
+    renderPngImpl: () => renderPlayerSpotlightPng(samplePlayer),
+    logger: noopLogger,
+  });
+  const pc2 = await publishPlayerCardsToTelegram({
+    db: mockCardDb,
+    players: [samplePlayer],
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
+    fetchImpl: mockCardPhotoFetch,
+    renderPngImpl: () => renderPlayerSpotlightPng(samplePlayer),
+    logger: noopLogger,
+  });
+  assert.equal(pc1.posted, 1);
+  assert.equal(pc1.newlyPosted[0], 'player_card:fix_901:p_mbappe');
+  assert.equal(pc2.posted, 0, 'Duplicate player_card key must be deduped');
+
+  const sc1 = await publishScorersTableToTelegram({
+    db: mockCardDb,
+    leagues: [sampleScorers],
+    now,
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
+    fetchImpl: mockCardPhotoFetch,
+    renderPngImpl: () => renderScorersTablePng(sampleScorers),
+    logger: noopLogger,
+  });
+  const sc2 = await publishScorersTableToTelegram({
+    db: mockCardDb,
+    leagues: [sampleScorers],
+    now,
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
+    fetchImpl: mockCardPhotoFetch,
+    renderPngImpl: () => renderScorersTablePng(sampleScorers),
+    logger: noopLogger,
+  });
+  assert.equal(sc1.posted, 1);
+  assert.ok(sc1.newlyPosted[0].startsWith('scorers_card:PL:2026-W'));
+  assert.equal(sc2.posted, 0, 'Duplicate scorers_card key must be deduped');
+  assert.equal(cardPhotoCalls, 2);
+
+  console.log('PASS [12/12] Player spotlight & Top 5 scorers table cards (PNG, captions, dedupe keys & sendPhoto)');
+  console.log('ALL TELEGRAM PUBLISHER TESTS PASSED (12/12 + future fixture check).');
 }
 
 runTests().catch((err) => {

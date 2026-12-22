@@ -160,7 +160,7 @@ async function fetchWithTimeout(url, fetchImpl, timeoutMs = RADAR_TIMEOUT_MS, he
     return await fetchImpl(url, {
       method: 'GET',
       headers: {
-        'User-Agent': 'leon-ai-gateway/1.0 (+https://leonfootball.web.app)',
+        'User-Agent': 'fiska-ai-gateway/1.0 (+https://fiskasport.com)',
         ...headers,
       },
       signal: controller.signal,
