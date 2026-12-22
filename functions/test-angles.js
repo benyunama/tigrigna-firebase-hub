@@ -48,9 +48,41 @@ function runTests() {
       assertZeroLatinAndG8(renderFactFrameToTigrigna(frame, { variantIndex: v }), `${label}[v${v}]`);
     }
   }
-  // Unknown vocab/person MUST hold (never fall back to English)
-  const unk = renderFactFrameToTigrigna({ type: 'DISCIPLINE', who: 'Unknown Player', club: 'Arsenal', body: 'tribunal', offence: 'speeding', penalty: 'fine', certainty: 'confirmed' });
+  // Unknown vocab MUST still hold (never fall back to English)
+  const unk = renderFactFrameToTigrigna({ type: 'DISCIPLINE', who: 'Bukayo Saka', club: 'Arsenal', body: 'alien_council', offence: 'speeding', penalty: 'fine', certainty: 'confirmed' });
   assert.equal(unk.ok, false);
+
+  // 1b. Nebyu's 4 real-world frames (Kenan Yildiz, Martin Odegaard, Oliver Glasner, Rodrygo) MUST render with ZERO Latin & pass G8
+  const fourRealFrames = [
+    { label: 'Kenan Yildiz', frame: { type: 'CONTRACT', player: 'Kenan Yildiz', club: 'Juventus', until: '2029', status: 'signed', certainty: 'confirmed' } },
+    { label: 'Martin Odegaard', frame: { type: 'INJURY', player: 'Martin Odegaard', club: 'Arsenal', injury: 'ankle', expected_out: 'two weeks', status: 'out', certainty: 'confirmed' } },
+    { label: 'Oliver Glasner', frame: { type: 'MANAGER_CHANGE', coach: 'Oliver Glasner', club: 'Crystal Palace', change: 'appointed', certainty: 'confirmed' } },
+    { label: 'Rodrygo', frame: { type: 'TRANSFER', player: 'Rodrygo', from_club: 'Real Madrid', to_club: 'Manchester City', fee: '€80m', status: 'interest', certainty: 'reported', reported_by: 'ESPN' } },
+  ];
+  for (const { label, frame } of fourRealFrames) {
+    assertZeroLatinAndG8(renderFactFrameToTigrigna(frame), label);
+  }
+
+  // 1c. 50 diverse squad names MUST resolve & render with ZERO Latin letters and pass G8
+  const { resolvePersonTi } = require('./people-resolver');
+  const fiftyNames = [
+    'Lamine Yamal', 'Pedri', 'Gavi', 'Frenkie de Jong', 'Robert Lewandowski',
+    'Federico Valverde', 'Aurelien Tchouameni', 'Eduardo Camavinga', 'Thibaut Courtois', 'Antonio Rudiger',
+    'Declan Rice', 'William Saliba', 'Gabriel Magalhaes', 'David Raya', 'Kai Havertz',
+    'Phil Foden', 'Bernardo Silva', 'Josko Gvardiol', 'Ruben Dias', 'Ederson',
+    'Virgil van Dijk', 'Trent Alexander-Arnold', 'Alexis Mac Allister', 'Luis Diaz', 'Alisson Becker',
+    'Cole Palmer', 'Moises Caicedo', 'Enzo Fernandez', 'Nicolas Jackson', 'Reece James',
+    'Bruno Fernandes', 'Kobbie Mainoo', 'Alejandro Garnacho', 'Lisandro Martinez', 'Andre Onana',
+    'Lautaro Martinez', 'Nicolo Barella', 'Alessandro Bastoni', 'Rafael Leao', 'Theo Hernandez',
+    'Dusan Vlahovic', 'Khvicha Kvaratskhelia', 'Romelu Lukaku', 'Paulo Dybala', 'Ademola Lookman',
+    'Florian Wirtz', 'Jamal Musiala', 'Harry Kane', 'Ousmane Dembele', 'Abubeker Nasir',
+  ];
+  for (const nm of fiftyNames) {
+    const ti = resolvePersonTi(nm);
+    assert.ok(ti && !/[A-Za-z]/.test(ti), `50-name check failed for ${nm}: got "${ti}"`);
+    const r = renderFactFrameToTigrigna({ type: 'INJURY', player: nm, club: 'Arsenal', injury: 'knee', expected_out: 'two weeks', status: 'out', certainty: 'confirmed' });
+    assertZeroLatinAndG8(r, `50-name:${nm}`);
+  }
 
   // 2. Angle Engine v2: Priority-5 & Horn angles (must-fire and must-not-fire)
   assert.equal(IMPLEMENTED_ANGLES_V2.length, 13);

@@ -15,6 +15,7 @@
 const { stripPromoTails, shouldRejectSource, checkFinalScriptAndDialect } = require('./publishing-guards');
 const { callGeminiJson, runMeaningCheck, resolveNewestGeminiFlashModel } = require('./meaning-check');
 const { trClubTi } = require('./tigrigna-nlg-templates');
+const { resolvePersonTi } = require('./people-resolver');
 
 const STORY_TYPES = Object.freeze([
   'TRANSFER', 'INJURY', 'MANAGER_CHANGE', 'CONTRACT', 'DISCIPLINE',
@@ -53,30 +54,6 @@ const NICKNAME_REWRITES = [
 const HEDGE_WORDS_RE =
   /\b(?:could|might|may|reportedly|rumou?r(?:s|ed)?|linked\s+with|in\s+talks|is\s+set\s+to|expected\s+to|according\s+to|considering|eyeing|weighing\s+up|sources?\s+say)\b/i;
 
-// Canonical people & outlets (Part 16.2 controlled tables)
-const PEOPLE_TI = Object.freeze({
-  'jeremy doku': 'ጀረሚ ዶኩ',
-  'doku': 'ዶኩ',
-  'endrick': 'ኤንድሪክ',
-  'bukayo saka': 'ቡካዮ ሳካ',
-  'saka': 'ሳካ',
-  'ruben amorim': 'ሩበን ኣሞሪም',
-  'amorim': 'ኣሞሪም',
-  'pep guardiola': 'ፔፕ ጋርዲዮላ',
-  'guardiola': 'ጋርዲዮላ',
-  'rodri': 'ሮድሪ',
-  'kylian mbappe': 'ኪሊያን ምባፔ',
-  'mbappe': 'ምባፔ',
-  'erling haaland': 'ኤርሊንግ ሃላንድ',
-  'haaland': 'ሃላንድ',
-  'mohamed salah': 'መሓመድ ሳላሕ',
-  'salah': 'ሳላሕ',
-  'mikel arteta': 'ሚኬል ኣርቴታ',
-  'arteta': 'ኣርቴታ',
-  'jude bellingham': 'ጁድ ቤሊንግሃም',
-  'vinicius jr': 'ቪንስየስ ጁንየር',
-});
-
 const OUTLET_TI = Object.freeze({
   espn: 'ኢኤስፒኤን',
   bbc: 'ቢቢሲ',
@@ -87,16 +64,50 @@ const OUTLET_TI = Object.freeze({
   marca: 'ማርካ',
   'football italia': 'ፉትቦል ኢጣልያ',
   uefa: 'ዩኤፋ',
+  reuters: 'ሮይተርስ',
+  independent: 'ዘ ኢንዲፐንደንት',
+  'the independent': 'ዘ ኢንዲፐንደንት',
+  telegraph: 'ዘ ተለግራፍ',
 });
 
-// Controlled vocabularies (Part 16.2)
+// Widened controlled vocabularies (Part 16.2 — unknown values still hold)
 const VOCAB_TI = Object.freeze({
-  body: { court: 'ቤት ፍርዲ', league: 'ሊግ', fa: 'ማሕበር ኩዕሶ እግሪ', uefa: 'ዩኤፋ', fifa: 'ፊፋ', club: 'ክለብ' },
-  offence: { speeding: 'ብልዑል ፍጥነት ምዝዋር', 'red card': 'ቀይሕ ካርድ', 'violent conduct': 'ዓመጻዊ ተግባር', dissent: 'ተቓውሞ', 'betting breach': 'ጥሕሰት ሕጊ ውርርድ', 'foul play': 'ሕማቕ ጸወታ' },
-  penalty: { fine: 'መቕጻዕቲ ገንዘብ', ban: 'እገዳ', suspension: 'እገዳ ጸወታ', warning: 'መጠንቀቕታ' },
-  injury: { hamstring: 'መጉዳእቲ ጭዋዳ ሕቘ እግሪ', knee: 'መጉዳእቲ ብርኪ', ankle: 'መጉዳእቲ ዓንኲር', calf: 'መጉዳእቲ ጭዋዳ እግሪ', groin: 'መጉዳእቲ ጭዋዳ', acl: 'ከቢድ መጉዳእቲ ብርኪ', muscle: 'መጉዳእቲ ጭዋዳ', shoulder: 'መጉዳእቲ መንኩብ', back: 'መጉዳእቲ ሕቘ' },
-  role: { manager: 'ኣሰልጣኒ', coach: 'ኣሰልጣኒ', captain: 'ሓለቓ ጋንታ', player: 'ተጻዋታይ', president: 'ፕረዚደንት', director: 'ዳይሬክተር' },
-  topic: { injuries: 'ኩነታት መጉዳእቲ ተጻወትቲ', transfers: 'ምስግጋር ተጻወትቲ', match: 'ዝመጽእ ጸወታ', title: 'ቅድድም ዋንጫ', form: 'ኩነታት ጋንታ' },
+  body: {
+    court: 'ቤት ፍርዲ', league: 'ሊግ', 'premier league': 'ፕሪምየር ሊግ', 'la liga': 'ላ ሊጋ', 'serie a': 'ሰሪ ኣ',
+    fa: 'ማሕበር ኩዕሶ እግሪ', uefa: 'ዩኤፋ', fifa: 'ፊፋ', caf: 'ካፍ', club: 'ክለብ', federation: 'ፈደረሽን',
+    panel: 'ኮሚቴ ዲሲፕሊን', tribunal: 'ቤት ፍርዲ ስፖርት', cas: 'ቤት ፍርዲ ስፖርት ዓለም',
+  },
+  offence: {
+    speeding: 'ብልዑል ፍጥነት ምዝዋር', 'red card': 'ቀይሕ ካርድ', 'violent conduct': 'ዓመጻዊ ተግባር',
+    dissent: 'ተቓውሞ', 'betting breach': 'ጥሕሰት ሕጊ ውርርድ', 'foul play': 'ሕማቕ ጸወታ',
+    'serious foul play': 'ከቢድ ጥሕሰት ጸወታ', 'abusive language': 'ጸርፊ', 'match fixing': 'ምጭብርባር ጸወታ',
+    doping: 'ጥሕሰት ሕጊ ጸረ-ዶፒንግ', 'financial breach': 'ጥሕሰት ፋይናንሳዊ ሕጊ', 'unsporting conduct': 'ዘይስፖርታዊ ባህሪ',
+    'pitch invasion': 'ናብ ሜዳ ምእታው', 'late tackle': 'ሕማቕ ምትሓዝ',
+  },
+  penalty: {
+    fine: 'መቕጻዕቲ ገንዘብ', ban: 'እገዳ', suspension: 'እገዳ ጸወታ', warning: 'መጠንቀቕታ',
+    'points deduction': 'ምጉዳል ነጥቢ', 'touchline ban': 'እገዳ ካብ መስመር ሜዳ', 'stadium ban': 'እገዳ ስታድዩም',
+    reprimand: 'ወቐሳ',
+  },
+  injury: {
+    hamstring: 'መጉዳእቲ ጭዋዳ ሕቘ እግሪ', knee: 'መጉዳእቲ ብርኪ', ankle: 'መጉዳእቲ ዓንኲር',
+    calf: 'መጉዳእቲ ጭዋዳ እግሪ', groin: 'መጉዳእቲ ጭዋዳ', acl: 'ከቢድ መጉዳእቲ ብርኪ',
+    mcl: 'መጉዳእቲ ጅማት ብርኪ', muscle: 'መጉዳእቲ ጭዋዳ', shoulder: 'መጉዳእቲ መንኩብ',
+    back: 'መጉዳእቲ ሕቘ', thigh: 'መጉዳእቲ ሰለፍ', foot: 'መጉዳእቲ እግሪ',
+    achilles: 'መጉዳእቲ ጅማት ዓንኲር', concussion: 'መጉዳእቲ ርእሲ', hip: 'መጉዳእቲ መቐመጫ',
+    rib: 'መጉዳእቲ መሰንገለ', wrist: 'መጉዳእቲ ኢድ', knock: 'ቀሊል መጉዳእቲ', illness: 'ሕማም',
+    surgery: 'መጥባሕቲ',
+  },
+  role: {
+    manager: 'ኣሰልጣኒ', coach: 'ኣሰልጣኒ', 'head coach': 'ዋና ኣሰልጣኒ', 'interim manager': 'ግዝያዊ ኣሰልጣኒ',
+    captain: 'ሓለቓ ጋንታ', player: 'ተጻዋታይ', president: 'ፕረዚደንት', director: 'ዳይሬክተር',
+    'sporting director': 'ዳይሬክተር ስፖርት', chairman: 'ኣቦ መንበር', owner: 'ዋና ክለብ', goalkeeper: 'ሓላው ማዕጾ',
+  },
+  topic: {
+    injuries: 'ኩነታት መጉዳእቲ ተጻወትቲ', transfers: 'ምስግጋር ተጻወትቲ', match: 'ዝመጽእ ጸወታ',
+    title: 'ቅድድም ዋንጫ', form: 'ኩነታት ጋንታ', contract: 'ሓድሽ ውዕል', future: 'መጻኢኡ',
+    relegation: 'ምውራድ ሊግ', refereeing: 'ዳይነት ጸወታ', squad: 'ኩነታት ጋንታ',
+  },
 });
 
 const NUMBER_WORDS_TI = Object.freeze({
@@ -106,16 +117,6 @@ const NUMBER_WORDS_TI = Object.freeze({
 
 function normKey(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-}
-
-function resolvePersonTi(name) {
-  const k = normKey(name);
-  if (!k) return '';
-  if (PEOPLE_TI[k]) return PEOPLE_TI[k];
-  // Check last name match
-  const parts = k.split(/\s+/);
-  if (parts.length > 1 && PEOPLE_TI[parts[parts.length - 1]]) return PEOPLE_TI[parts[parts.length - 1]];
-  return '';
 }
 
 function resolveOutletTi(outlet) {
