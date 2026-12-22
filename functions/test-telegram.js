@@ -596,7 +596,7 @@ async function runTests() {
   };
 
   const svgStr = buildMatchStatCardSvg(sampleMatch);
-  assert.ok(svgStr.includes('ፊስካ ስፖርት') && svgStr.includes('@FiskaSport'));
+  assert.ok(svgStr.includes('data:image/') && svgStr.includes('ስታቲስቲክስ ጸወታ'));
   assert.ok(svgStr.includes('ዋንነት ኩዕሶ') && !svgStr.includes('(Possession)'), 'Stat labels must be pure Tigrigna with zero English parentheses');
 
   const pngBuf = renderMatchStatCardPng(sampleMatch);
@@ -726,14 +726,12 @@ async function runTests() {
 
   console.log('PASS [11/11] G0 TELEGRAM_NEWS_MODE (admin/public/off), REVIEW header toggle, and hidden skip');
 
-  // 12. Player spotlight & Top 5 scorers table cards: caption formatting, dedupe keys & sendPhoto
+  // 12. Player spotlight card: caption formatting, dedupe key & sendPhoto
   const {
     formatPlayerCardCaptionHtml,
-    formatScorersTableCaptionHtml,
     publishPlayerCardsToTelegram,
-    publishScorersTableToTelegram,
   } = require('./telegram-publisher');
-  const { renderPlayerSpotlightPng, renderScorersTablePng } = require('./player-card-renderer');
+  const { renderPlayerSpotlightPng } = require('./player-card-renderer');
 
   const samplePlayer = {
     fixtureId: 'fix_901',
@@ -754,22 +752,6 @@ async function runTests() {
   assert.ok(pCap.includes('<b>ፊስካ ስፖርት</b>'));
   assert.ok(pCap.includes('ኮኾብ ጸወታ'));
   assert.ok(pCap.includes('https://fiskasport.com/'));
-
-  const sampleScorers = {
-    comp: 'PL',
-    seasonLabel: '2026/27',
-    scorers: [
-      { name: 'Erling Haaland', club: 'Manchester City', goals: 19, assists: 3, matches: 17 },
-      { name: 'Mohamed Salah', club: 'Liverpool', goals: 16, assists: 9, matches: 17 },
-      { name: 'Cole Palmer', club: 'Chelsea', goals: 14, assists: 6, matches: 17 },
-      { name: 'Bukayo Saka', club: 'Arsenal', goals: 12, assists: 8, matches: 17 },
-      { name: 'Alexander Isak', club: 'Newcastle United', goals: 11, assists: 4, matches: 16 },
-    ],
-  };
-  const sCap = formatScorersTableCaptionHtml(sampleScorers);
-  assert.ok(sCap.includes('<b>ፊስካ ስፖርት</b>'));
-  assert.ok(sCap.includes('መራሕቲ ሸቶታት'));
-  assert.ok(sCap.includes('https://fiskasport.com/'));
 
   const playerCardStore = { postedCardKeys: [] };
   const mockCardDb = {
@@ -809,31 +791,9 @@ async function runTests() {
   assert.equal(pc1.posted, 1);
   assert.equal(pc1.newlyPosted[0], 'player_card:fix_901:p_mbappe');
   assert.equal(pc2.posted, 0, 'Duplicate player_card key must be deduped');
+  assert.equal(cardPhotoCalls, 1);
 
-  const sc1 = await publishScorersTableToTelegram({
-    db: mockCardDb,
-    leagues: [sampleScorers],
-    now,
-    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
-    fetchImpl: mockCardPhotoFetch,
-    renderPngImpl: () => renderScorersTablePng(sampleScorers),
-    logger: noopLogger,
-  });
-  const sc2 = await publishScorersTableToTelegram({
-    db: mockCardDb,
-    leagues: [sampleScorers],
-    now,
-    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
-    fetchImpl: mockCardPhotoFetch,
-    renderPngImpl: () => renderScorersTablePng(sampleScorers),
-    logger: noopLogger,
-  });
-  assert.equal(sc1.posted, 1);
-  assert.ok(sc1.newlyPosted[0].startsWith('scorers_card:PL:2026-W'));
-  assert.equal(sc2.posted, 0, 'Duplicate scorers_card key must be deduped');
-  assert.equal(cardPhotoCalls, 2);
-
-  console.log('PASS [12/12] Player spotlight & Top 5 scorers table cards (PNG, captions, dedupe keys & sendPhoto)');
+  console.log('PASS [12/12] Star Player Spotlight card (PNG, caption, dedupe key & sendPhoto)');
 
   // 13. Part 17.4 stat-post-guard & Part 17.5 notification budget
   const { evaluateProjectionPost, evaluateXgPost } = require('./stat-post-guard');

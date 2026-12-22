@@ -1,112 +1,158 @@
 'use strict';
 
 /**
- * Local read-only dry-run script for Fiska Sport 3D Logo + Stadium Backdrop + Match/Player/Scorers PNG cards.
- * Writes ZERO Firestore docs and posts ZERO Telegram messages.
+ * Local read-only dry-run script verifying dynamic Premier League (PL) and Serie A (SA)
+ * Match Cards + Star Player Spotlight Cards (zero hardcoded values in renderers).
  *
  * Usage: node scripts/test-cards-dry-run.js
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { renderMatchStatCardPng } = require('../functions/match-card-renderer');
-const { renderPlayerSpotlightPng, renderScorersTablePng } = require('../functions/player-card-renderer');
-const {
-  formatPlayerCardCaptionHtml,
-  formatScorersTableCaptionHtml,
-  LEON_FOOTBALL_WEB_URL,
-} = require('../functions/telegram-publisher');
+const { renderMatchStatCardPngWithCrests } = require('../functions/match-card-renderer');
+const { renderPlayerSpotlightPngWithAssets } = require('../functions/player-card-renderer');
 
-function main() {
+const CRESTS = {
+  arsenal: 'https://crests.football-data.org/57.png',
+  liverpool: 'https://crests.football-data.org/64.png',
+  inter: 'https://crests.football-data.org/108.png',
+  juventus: 'https://crests.football-data.org/109.png',
+};
+
+const HEADSHOTS = {
+  saka: 'https://media.api-sports.io/football/players/1460.png',
+  lautaro: 'https://media.api-sports.io/football/players/217.png',
+};
+
+async function main() {
   const tmpDir = path.join(__dirname, '..', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
 
-  // 1. Match stat card
-  const sampleMatch = {
-    fixtureId: 'dryrun_match_1',
-    comp: 'PD',
-    matchday: 17,
-    dateTi: '20 ታሕሳስ 2026',
-    home: 'Deportivo Alavés',
-    away: 'Real Madrid',
-    homeScore: 0,
-    awayScore: 3,
-    htHome: 0,
+  // 1. Premier League Match + MOTM
+  const plMatch = {
+    fixtureId: 'pl_dry_18',
+    comp: 'PL',
+    matchday: 18,
+    dateTi: '22 ታሕሳስ 2026',
+    home: 'Arsenal',
+    away: 'Liverpool',
+    homeCrest: CRESTS.arsenal,
+    awayCrest: CRESTS.liverpool,
+    homeScore: 2,
+    awayScore: 1,
+    htHome: 1,
     htAway: 1,
     scorers: [
-      { min: 20, player: 'Kylian Mbappé (P)' },
-      { min: 65, player: 'Kylian Mbappé (Arda Güler)' },
-      { min: 78, player: 'Jude Bellingham (Kylian Mbappé)' },
+      { min: 14, player: 'Bukayo Saka' },
+      { min: 39, player: 'Mohamed Salah' },
+      { min: 76, player: 'Martin Ødegaard' },
     ],
     stats: {
-      poss: [38, 62],
-      shots: [7, 18],
-      sot: [2, 8],
-      passes: [312, 568],
-      corners: [3, 7],
-      fouls: [14, 9],
-      saves: [5, 2],
+      poss: [54, 46],
+      shots: [15, 11],
+      sot: [6, 4],
+      passes: [498, 421],
+      corners: [7, 4],
+      fouls: [10, 12],
+      saves: [3, 4],
     },
-    homeFormation: '4-4-2',
-    awayFormation: '4-3-3',
-    homeLineup: ['Sivera', 'Tenaglia', 'Abqar', 'Sedlar', 'Manu Sánchez', 'Vicente', 'Blanco', 'Guevara', 'Rioja', 'Kike García', 'Toni Martínez'],
-    awayLineup: ['Courtois', 'Vázquez', 'Rüdiger', 'Tchouaméni', 'Mendy', 'Valverde', 'Camavinga', 'Bellingham', 'Güler', 'Mbappé', 'Vinícius Jr'],
+    homeFormation: '4-3-3',
+    awayFormation: '4-2-3-1',
+    homeLineup: ['Raya', 'White', 'Saliba', 'Gabriel', 'Timber', 'Rice', 'Partey', 'Ødegaard', 'Saka', 'Havertz', 'Martinelli'],
+    awayLineup: ['Alisson', 'Alexander-Arnold', 'Konaté', 'van Dijk', 'Robertson', 'Gravenberch', 'Mac Allister', 'Salah', 'Szoboszlai', 'Díaz', 'Núñez'],
   };
-  const matchPng = renderMatchStatCardPng(sampleMatch, { verbose: true });
-  const matchOut = path.join(tmpDir, 'fiska-match-card-check.png');
-  fs.writeFileSync(matchOut, matchPng);
-
-  // 2. Player spotlight card (Mode A: 2 goals, 1 assist, 6 shots, 4 on target, 90', 18 matches)
-  const samplePlayer = {
-    fixtureId: 'dryrun_match_1',
-    playerId: 'mbappe_9',
+  const plPlayer = {
+    fixtureId: 'pl_dry_18',
+    playerId: 'saka_7',
     mode: 'MOTM',
-    name: 'Kylian Mbappé',
-    club: 'Real Madrid',
-    comp: 'PD',
-    scorelineTi: 'ላ ሊጋ  •  ደፖርቲቮ 0-3 ሪያል ማድሪድ',
-    jerseyNumber: 9,
-    goals: 2,
+    name: 'Bukayo Saka',
+    club: 'Arsenal',
+    clubCrest: CRESTS.arsenal,
+    headshotUrl: HEADSHOTS.saka,
+    comp: 'PL',
+    jerseyNumber: 7,
+    goals: 1,
     assists: 1,
-    shots: 6,
-    shotsOnTarget: 4,
+    shots: 5,
+    shotsOnTarget: 3,
     minutes: 90,
     matches: 18,
   };
-  const playerPng = renderPlayerSpotlightPng(samplePlayer, { verbose: true });
-  const playerOut = path.join(tmpDir, 'fiska-player-card-check.png');
-  fs.writeFileSync(playerOut, playerPng);
 
-  // 3. Top 5 Scorers Leaderboard Table (Mode C)
-  const sampleScorers = {
-    comp: 'PL',
-    seasonLabel: '2026/27',
+  // 2. Serie A Match + MOTM
+  const saMatch = {
+    fixtureId: 'sa_dry_17',
+    comp: 'SA',
+    matchday: 17,
+    dateTi: '22 ታሕሳስ 2026',
+    home: 'Inter Milan',
+    away: 'Juventus',
+    homeCrest: CRESTS.inter,
+    awayCrest: CRESTS.juventus,
+    homeScore: 3,
+    awayScore: 1,
+    htHome: 2,
+    htAway: 0,
     scorers: [
-      { name: 'Erling Haaland', club: 'Manchester City', goals: 19, assists: 3, matches: 17 },
-      { name: 'Mohamed Salah', club: 'Liverpool', goals: 16, assists: 9, matches: 17 },
-      { name: 'Cole Palmer', club: 'Chelsea', goals: 14, assists: 6, matches: 17 },
-      { name: 'Bukayo Saka', club: 'Arsenal', goals: 12, assists: 8, matches: 17 },
-      { name: 'Alexander Isak', club: 'Newcastle United', goals: 11, assists: 4, matches: 16 },
+      { min: 18, player: 'Lautaro Martínez' },
+      { min: 41, player: 'Marcus Thuram' },
+      { min: 64, player: 'Dušan Vlahović' },
+      { min: 82, player: 'Lautaro Martínez' },
     ],
+    stats: {
+      poss: [58, 42],
+      shots: [16, 9],
+      sot: [7, 3],
+      passes: [540, 389],
+      corners: [6, 3],
+      fouls: [11, 15],
+      saves: [2, 4],
+    },
+    homeFormation: '3-5-2',
+    awayFormation: '4-2-3-1',
+    homeLineup: ['Sommer', 'Pavard', 'Acerbi', 'Bastoni', 'Dumfries', 'Barella', 'Çalhanoğlu', 'Mkhitaryan', 'Dimarco', 'Thuram', 'Martínez'],
+    awayLineup: ['Di Gregorio', 'Savona', 'Gatti', 'Kalulu', 'Cambiaso', 'Locatelli', 'Thuram', 'Conceição', 'Koopmeiners', 'Yıldız', 'Vlahović'],
   };
-  const scorersPng = renderScorersTablePng(sampleScorers, { verbose: true });
-  const scorersOut = path.join(tmpDir, 'fiska-scorers-table-check.png');
-  fs.writeFileSync(scorersOut, scorersPng);
+  const saPlayer = {
+    fixtureId: 'sa_dry_17',
+    playerId: 'lautaro_10',
+    mode: 'MOTM',
+    name: 'Lautaro Martínez',
+    club: 'Inter Milan',
+    clubCrest: CRESTS.inter,
+    headshotUrl: HEADSHOTS.lautaro,
+    comp: 'SA',
+    jerseyNumber: 10,
+    goals: 2,
+    assists: 0,
+    shots: 6,
+    shotsOnTarget: 4,
+    minutes: 87,
+    matches: 17,
+  };
 
-  console.log('\n=== DRY-RUN PNG OUTPUTS ===');
-  console.log(`1. ${matchOut} (${(matchPng.length / 1024).toFixed(1)} KB)`);
-  console.log(`2. ${playerOut} (${(playerPng.length / 1024).toFixed(1)} KB)`);
-  console.log(`3. ${scorersOut} (${(scorersPng.length / 1024).toFixed(1)} KB)`);
+  const [plMatchPng, plPlayerPng, saMatchPng, saPlayerPng] = await Promise.all([
+    renderMatchStatCardPngWithCrests(plMatch, { verbose: true }),
+    renderPlayerSpotlightPngWithAssets(plPlayer, { verbose: true }),
+    renderMatchStatCardPngWithCrests(saMatch, { verbose: true }),
+    renderPlayerSpotlightPngWithAssets(saPlayer, { verbose: true }),
+  ]);
 
-  console.log('\n=== TELEGRAM HTML CAPTIONS ===');
-  console.log('--- Match Card Caption ---');
-  console.log(
-    `<b>ፊስካ ስፖርት</b> | 📊 <b>ደፖርቲቮ 0ብ3 ሪያል ማድሪድ</b>\nላ ሊጋ · 20' Kylian Mbappé (P) · 65' Kylian Mbappé (Arda Güler) · 78' Jude Bellingham (Kylian Mbappé)\n<a href="${LEON_FOOTBALL_WEB_URL}?tab=results">@FiskaSport</a>`
-  );
-  console.log('\n--- Player Card Caption ---');
-  console.log(formatPlayerCardCaptionHtml(samplePlayer));
-  console.log('\n--- Top 5 Scorers Caption ---');
-  console.log(formatScorersTableCaptionHtml(sampleScorers));
+  const outs = [
+    ['fiska-pl-match-check.png', plMatchPng],
+    ['fiska-pl-player-check.png', plPlayerPng],
+    ['fiska-sa-match-check.png', saMatchPng],
+    ['fiska-sa-player-check.png', saPlayerPng],
+  ];
+  console.log('\n=== DRY-RUN PNG OUTPUTS (PL + SERIE A) ===');
+  for (const [name, buf] of outs) {
+    const p = path.join(tmpDir, name);
+    fs.writeFileSync(p, buf);
+    console.log(`- ${p} (${(buf.length / 1024).toFixed(1)} KB)`);
+  }
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
