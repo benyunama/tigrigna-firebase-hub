@@ -46,6 +46,8 @@ const {
   evaluatePublishingGuards,
   buildArticleTraceDoc,
 } = require('./publishing-guards');
+const { runFactFirstShadow, resolveExtractConfig } = require('./fact-first-news');
+const { detectMatchAnglesV2 } = require('./angle-engine-v2');
 const {
   MAX_PL_UCL_FORMULA_STORIES,
   DEFAULT_ACTIVE_LEAGUES,
@@ -4243,9 +4245,40 @@ async function runSportsFeedSync({
           { merge: true }
         );
 
-        // G9: Write admin-only trace to apps/sports/article_traces/{articleId}
+        // G9 + Part 14 Shadow: Write admin-only trace to apps/sports/article_traces/{articleId}
         if (db && !evalMode) {
           try {
+            let factFirstShadow = null;
+            const ffCfg = resolveExtractConfig(process.env);
+            if (item.type === 'NEWS' && ffCfg.shadowEnabled && ffCfg.configured) {
+              try {
+                const ff = await runFactFirstShadow({
+                  enTitle: item.enTitle,
+                  enSnippet: item.enBody || item.enSummary || '',
+                  sourceOutlet: item.src || item.tag || '',
+                  sourceUrl: item.url || '',
+                  publishedAt: item.publishedAt ? new Date(item.publishedAt).toISOString() : now.toISOString(),
+                });
+                factFirstShadow = {
+                  status: ff.status,
+                  reason: ff.reason,
+                  modelUsed: ff.modelUsed || '',
+                  frame: ff.frame || null,
+                  tiText: ff.tiText || '',
+                  btVerdict: ff.btVerdict || null,
+                };
+              } catch (ffErr) {
+                factFirstShadow = { status: 'error', reason: ffErr?.message || String(ffErr) };
+              }
+            }
+
+            let angleV2Shadow = null;
+            if (item.type === 'MATCH' && item.matchData) {
+              try {
+                angleV2Shadow = detectMatchAnglesV2(item.matchData);
+              } catch (_) {}
+            }
+
             const traceDoc = buildArticleTraceDoc({
               articleId: item.articleId,
               enBodySent: finalEn,
@@ -4261,6 +4294,8 @@ async function runSportsFeedSync({
               src: item.src || item.tag || '',
               ts: now.toISOString(),
             });
+            if (factFirstShadow) traceDoc.factFirst = factFirstShadow;
+            if (angleV2Shadow) traceDoc.angleV2 = angleV2Shadow;
             await db.collection('apps').doc('sports').collection('article_traces').doc(item.articleId).set(traceDoc, { merge: true });
           } catch {
             // Non-fatal trace write

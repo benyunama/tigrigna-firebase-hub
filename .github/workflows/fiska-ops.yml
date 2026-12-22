@@ -1,0 +1,53 @@
+name: Fiska Sport Ops (Manual Dispatch Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Operation to run'
+        required: true
+        type: choice
+        options:
+          - test-g7-judge
+          - hide-flagged-articles-apply
+          - weekly-audit-apply
+
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install functions dependencies
+        run: npm --prefix functions ci --no-audit --no-fund
+
+      - name: Run G7 Judge Calibration (test-g7-judge.js)
+        if: ${{ inputs.job == 'test-g7-judge' }}
+        env:
+          BT_PROVIDER: ${{ vars.BT_PROVIDER || 'gemini' }}
+          BT_API_KEY: ${{ secrets.BT_API_KEY }}
+        run: node scripts/test-g7-judge.js
+
+      - name: Run G11 Hide Flagged Articles (hide-flagged-articles.js --apply)
+        if: ${{ inputs.job == 'hide-flagged-articles-apply' }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/hide-flagged-articles.js --apply
+
+      - name: Run Weekly Automated Audit (weekly-audit.js --apply)
+        if: ${{ inputs.job == 'weekly-audit-apply' }}
+        env:
+          BT_PROVIDER: ${{ vars.BT_PROVIDER || 'gemini' }}
+          BT_API_KEY: ${{ secrets.BT_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+        run: node scripts/weekly-audit.js --in fiska_news.jsonl --apply

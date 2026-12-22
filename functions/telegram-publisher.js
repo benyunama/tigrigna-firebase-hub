@@ -430,6 +430,10 @@ function evaluateTelegramCandidate(
   if (article.hidden === true) {
     return { pass: false, reason: 'hidden' };
   }
+  const g1Phase = Number(process.env.G1_PHASE || 2);
+  if (g1Phase >= 2 && (article.wouldHold === true || article.translationStatus === 'needs_review')) {
+    return { pass: false, reason: 'g1_held_unreviewed' };
+  }
   const isNews = isRssNewsArticle(article);
   if (isNews && newsMode === 'off') {
     return { pass: false, reason: 'news_mode_off' };

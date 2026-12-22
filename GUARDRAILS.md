@@ -1,6 +1,12 @@
 # Fiska Sport / Tigrigna LLM: playbook for Antigravity
 
-**Version 2, 22 Dec 2026.** This file replaces the 21 Dec version. It lives in the repo root as `GUARDRAILS.md`; read all of it at the start of every session. New in this version: Part 12 (angle engine for structured stories, with `config/angles_catalog.json`), Part 13 (model scoreboard) and a new stage plan. **Nebyu (a native Tigrigna speaker) is the final authority on language.** Wherever this file gives Tigrigna words, treat them as *proposals* for Nebyu to confirm.
+**Version 3.1, 22 Dec 2026.** This file replaces version 3 (only change: Golden Tigrigna removed; it is not native text). Version 3 replaced version 2. It lives in the repo root as `GUARDRAILS.md`; read all of it at the start of every session. New in version 3:
+- Part 14: fact-first news, replacing translation of RSS text;
+- Part 15: automatic scoring of RSS sources;
+- Part 16: automation policy;
+- updates to rule 5, Parts 12–13 and the stage plan.
+
+**Content now runs without Nebyu's review (Part 16).** Wherever an older line says Nebyu approves, confirms or writes language content, follow Part 16 instead. Production actions still need his yes (rule 3). Nebyu (a native Tigrigna speaker) can override any language decision at any time; otherwise the Part 16.2 rules decide. Tigrigna words given in this file are starting proposals, checked against those rules.
 
 Contents:
 - Part 1: standing rules
@@ -16,6 +22,9 @@ Contents:
 - Part 11: test fixtures from the audit
 - Part 12: angle engine for structured stories
 - Part 13: model scoreboard
+- Part 14: fact-first news
+- Part 15: RSS sources, scored and trialled
+- Part 16: automation policy
 
 ---
 
@@ -71,13 +80,8 @@ Contents:
    - Never use `purge_existing`.
    - Never delete: set `hidden: true` instead.
 4. **Never touch the frozen eval split** (`hitl_frozen_eval.jsonl`, the 15% hash split in `hitl-offline-batch.js`), or any held-out challenge set. Never train on them, edit them or regenerate them.
-5. **Language decisions belong to Nebyu.** These are proposals in `*_pending.json` files, which only Nebyu moves into the live config:
-   - spellings of names;
-   - word lists;
-   - terminology;
-   - house-style rules;
-   - idiom rewrites.
-6. **Never train on unreviewed model output.** Training data comes only from Nebyu's approved edits, approved templates, or native-written text (Hadas Ertra, Golden Tigrigna).
+5. **Language decisions are made by documented rules (Part 16.2)** and logged in `config/decisions_log.jsonl`. This covers spellings of names, word lists, terminology, house-style rules and idiom rewrites. Nebyu's overrides in `config/overrides_ti.json` always win, but he is never a blocking step.
+6. **Never train on model output**, even output that passed every check. Training data comes only from native-written text (Hadas Ertra and other native sources), Hadas Ertra fact sheet → article pairs, and Nebyu's edits if he makes any. **Golden Tigrigna is not native text and is never used** (Nebyu, 22 Dec).
 7. **No secrets** in code, commits, logs or chat.
 8. **Every guard logs why it fired** (`{guard, passed, reason, evidence}`) to the admin-only trace (G9).
 9. **Before each commit:** `npm --prefix functions run build` passes, and you show Nebyu a summary of the diff.
@@ -147,11 +151,17 @@ Don't push.
   - Part 13.1–13.4: model registry, the adapter check, re-run perplexity and bleed on `v5_sft` alone, and a first scoreboard on the suites that already exist.
 
   Then stop and report.
-- **Stage 2 (after Nebyu's review):**
-  - Part 12.2–12.7: adapters, history store, detectors, template files and tests, with the new engine in shadow (`ANGLE_ENGINE=v2` writes to the admin trace only);
-  - Part 13.6 blind rating, once Nebyu has corrected `fiska_sample30_review.csv`;
+- **Stage 2 (after Nebyu's yes to the Stage 1 report):**
+  - Part 12.2–12.7: adapters, history store, detectors, automated template building and tests, with the new engine in shadow (`ANGLE_ENGINE=v2` writes to the admin trace only);
+  - Part 14: fact-first news in shadow (ask Nebyu once for the extraction and back-translation provider and secrets), including G7 as its judge;
+  - Part 15.1–15.3: source scorecard, tiers, trial lane;
+  - Part 16.2 decision rules and 16.4 weekly automated audit;
   - G1 phase 2.
-- **Stage 3:** G1 phase 3, G4, G5, G7 shadow; switch the angle engine to v2 after Nebyu's yes; Part 12.8 learning log.
+- **Stage 3:**
+  - G1 phase 3, G4, G5;
+  - switch RSS news to fact-first (Part 14.9 rule) and the angle engine to v2, each after Nebyu's yes;
+  - Part 12.8 learning log;
+  - Part 13.6 blind rating only if Nebyu provides ratings.
 - **Stage 4:** Part 4 (D1–D7) A/B tests and Part 7 (v6), each judged on the Part 13 scoreboard.
 
 ### G1. Hold on failure
@@ -168,7 +178,7 @@ Don't push.
 - **Roll out in phases.** "Always publish" was chosen because the critic used to give false positives on RSS prose, so measure the review load before enforcing:
   - **Phase 1 (2–3 days), shadow:** record `wouldHold` and `holdReasons` in the trace, but publish as now. Report the daily count of items that would be held, and the top reasons.
   - **Phase 2:** held items stay on the website marked "unreviewed" but are **not posted to Telegram**.
-  - **Phase 3:** held items are hidden until Nebyu approves them.
+  - **Phase 3:** held items are never published; they're hidden automatically after 48 h (Part 16.3).
 
   Ask Nebyu before moving to each phase. If a reason fires on clean text, fix that check rather than dropping the hold.
 
@@ -445,7 +455,7 @@ These have now been recovered into `TRAINING_LOG.md` in the repo root. Read it b
    Error types: `reversal`, `invented_fact`, `invented_entity`, `entity_substitution`, `wrong_day`, `number_word`, `rank`, `idiom_literal`, `agreement`, `name_spelling`, `terminology`, `omission`, `garbled`, `style`, `script_leak`, `filter_leak`.
 
    Highest weight.
-2. **Targeted sets** of about 100–200 rows each, written or approved by Nebyu:
+2. **Targeted sets** of about 100–200 rows each, built from native Hadas Ertra sentences that match each category (Nebyu's own rows are welcome but optional):
    - rank phrases;
    - idioms → plain Tigrigna;
    - weekdays and dates;
@@ -459,7 +469,7 @@ These have now been recovered into `TRAINING_LOG.md` in the repo root. Read it b
    - pair headlines with their lead paragraphs;
    - temporal firewall (`issue_date < 2026-10-01`);
    - spot-check 100 for OCR noise.
-4. **Golden Tigrigna** (233 EN→TI headline pairs by Nebyu): use about 180 for training and keep **50 as a frozen headline eval set**.
+4. **Excluded: Golden Tigrigna.** It is not native-written text, and Nebyu has deleted it from the repo. Don't use it for training or evaluation. Check whether `stage2_sft_eritrean_clean_v5.jsonl` or any other training or eval file contains its rows, and report how many (don't edit the frozen eval split; rule 4). Headline training comes from Hadas Ertra headline → lead pairs (item 3).
 5. **The v4 base** (8,550 rows) to keep general fluency and 0% Amharic bleed.
 6. **Document-level rows** (whole brief → whole article) at about 25–30% of the SFT mix. The current 4% is too little to judge whole-brief mode.
 
@@ -485,7 +495,7 @@ These have now been recovered into `TRAINING_LOG.md` in the repo root. Read it b
 
 **Challenge set:** `eval/challenge_v1.jsonl`, frozen.
 - About 150 English inputs: roughly 15 per category, covering reversal, rank, idiom, weekday, number words, entity substitution, venue invention, rumour hedging, quotes, agreement, and junk/promo (expected: rejected).
-- Nebyu writes the references.
+- References come from native text where possible (Hadas Ertra sentences with an English equivalent), or from Nebyu if he chooses; otherwise score with the automated judge (Part 14.9).
 - Start from `fiska_sample30_review.csv` once Nebyu has labelled it.
 - **Report:** pass rate per category, overall serious-error rate with a 95% CI, chrF++ with paired-bootstrap CIs.
 
@@ -533,7 +543,7 @@ node scripts/replay-guards.js --in fiska_news.jsonl     # offline replay on the 
 node scripts/hide-flagged-articles.js --dry-run         # cleanup preview (read-only)
 node scripts/export-public-articles.js --type NEWS --out fiska_news_after.jsonl   # fresh read-only export
 node functions/test-angles.js                           # angle detector tests (Part 12.7)
-node scripts/render-template-review.js                  # renders approved templates for Nebyu (Part 12.7)
+node scripts/render-template-review.js                  # renders and auto-tests template variants (Parts 12.7, 14.5)
 node scripts/seed-history.js --dry-run                  # history store preview (Part 12.3)
 node scripts/ab-models.js --models v4,v5_sft,v5_dpo --suite gold_news_v1   # blind sheet (Part 13.6)
 node scripts/eval-report.js                             # scoreboard table (Part 13.7)
@@ -554,7 +564,7 @@ node scripts/seed-history.js --apply
 1. the deployed-code check;
 2. for each guard: files changed, tests added, pass or fail;
 3. the replay counts;
-4. the pending lists waiting for Nebyu (weekdays, numbers, ordinals, terms, people, idioms, venues);
+4. the language decisions made by the Part 16.2 rules this stage, with evidence counts;
 5. open questions (back-translation provider, when to enforce G7, best-of-n cost);
 6. the angle coverage map (`angle_coverage.md`) and API coverage for Ethiopia and Eritrea;
 7. the current `eval/SCOREBOARD.md`.
@@ -642,18 +652,18 @@ node scripts/seed-history.js --apply
   - `apps/sports/history/teams/{teamId}`: results list per season, current runs;
   - `apps/sports/history/players/{playerId}`: club goals and appearances, scoring run, last goal date;
   - `apps/sports/history/standings/{leagueId}_{season}_{round}`: snapshot after each round.
-- Seed from API-Football for the current season with `scripts/seed-history.js` (`--dry-run` default, `--apply` only after Nebyu's yes). Career milestones need a hand-checked starting count: put them in `config/player_milestones_pending.json` for Nebyu.
+- Seed from API-Football for the current season with `scripts/seed-history.js` (`--dry-run` default, `--apply` only after Nebyu's yes). Career milestones: seed from TheSportsDB `lookupmilestones` and API-Football career data. Where the two disagree, switch PL_MILESTONE off for that player.
 
 **12.4 Detection, scoring, selection.**
 - One pure function per angle (`trigger_fn` in the catalog), input = normalised match object + history; output `{fired, facts, evidence}`. No network calls inside detectors.
 - Score = `priority × context_weight` (followed club 1.5, Horn link 2.0). Apply `filters`, `suppress_rules`, `merge_rules`, `cooldowns` exactly as in the catalog. One lead angle; up to 2 support lines that add a different fact.
-- Editorial config files (all `*_pending.json` until Nebyu approves): `config/derbies.json`, `config/follow_clubs.json` (start from `DEFAULT_FAVORITE_CLUBS`), `config/horn_players.json` (player IDs with nationality or heritage), `config/african_follow.json`.
+- Editorial config files (resolved automatically by Part 16.2; `horn_players.json` is built from API nationality fields plus players named in the Horn Google News feeds, and checked against API-Football player records): `config/derbies.json`, `config/follow_clubs.json` (start from `DEFAULT_FAVORITE_CLUBS`), `config/horn_players.json` (player IDs with nationality or heritage), `config/african_follow.json`.
 
 **12.5 Templates and Tigrigna grammar.**
-- One file per angle: `config/templates_ti/{CODE}.json` with variants `{id, status: pending|approved, text_ti, slots[], gloss_en}` (see `template_schema_example` in the catalog). **Antigravity writes only the slot structure and the English gloss; Nebyu writes or approves every Tigrigna text.** Only `approved` variants render. Target 5–8 variants per angle that differ in what the sentence leads with (consequence, scorer, score, contrast), not synonyms.
+- One file per angle: `config/templates_ti/{CODE}.json` with variants `{id, status: pending|approved, text_ti, slots[], gloss_en}` (see `template_schema_example` in the catalog). Variants are built and accepted automatically by the method in Part 14.5 (house-style phrasing, Hadas Ertra patterns, model drafts that pass fact-lock and back-translation on 20+ synthetic matches). Only accepted variants render. Target 5–8 variants per angle that differ in what the sentence leads with (consequence, scorer, score, contrast), not synonyms.
 - Grammar comes from data, not from the model:
   - `entities_ti.json` gains `gender` and `number` per entity (clubs and national teams feminine singular; players masculine; see Part 5);
-  - `config/verbs_ti_pending.json`: each slot verb (win, lose, draw, score, lead, beat, sign, sack …) with its forms by gender, number and tense, for Nebyu to fill;
+  - `config/verbs_ti.json`: each slot verb (win, lose, draw, score, lead, beat, sign, sack …) with its forms by gender, number and tense, built automatically from forms attested in Hadas Ertra (Part 16.2);
   - weekdays, dates, minutes, ordinals and scores are computed in code (G3 config, `XብY`, `ኣብ መበል N ደቒቕ`).
 - If an angle has no approved variant, fall back to the next angle, finally FT_STANDARD. Never ask the LLM to write the fact sentence. An optional colour sentence from the model is allowed only behind `ANGLE_COLOUR_LINE=on`, and it must contain no number, name or date (checked).
 - Before publishing, `verifyFactBriefTigrigna` (or its successor) checks that every slot value in the Tigrigna matches the data. Failure → `needs_review`.
@@ -664,7 +674,7 @@ node scripts/seed-history.js --apply
 
 **12.7 Tests.**
 - `functions/test-angles.js` (add to `npm test`): for every catalog code, at least one stored match where it must fire and one where it must not. Edge cases: 0–0, own goal, penalty shootout, extra time, abandoned and postponed, a player scoring twice, a red card in stoppage time, missing statistics, women's fixtures (must be filtered before detection).
-- `scripts/render-template-review.js` writes `templates_review.csv`: every approved variant rendered against its test matches, for Nebyu to approve once. Snapshot the approved renders; a code change that alters one fails the tests.
+- `scripts/render-template-review.js` renders every accepted variant against its test matches and runs the automated acceptance (Part 14.5). Snapshot the accepted renders; a code change that alters one fails the tests.
 
 **12.8 Learning log.**
 - Write `apps/sports/angle_log/{postId}`: `angleCode`, `variantId`, `leagueId`, `ts`, then reactions and forwards. Check what the Telegram Bot API returns for channel posts: if view counts aren't available to the bot, log reactions and forwards and report how views could be added (weekly export or another API). Don't build the monthly priority update or the 80/20 variant bandit until there are 30 posts per angle.
@@ -694,14 +704,14 @@ Optional ceiling: one strong commercial translator. Ask Nebyu which one, and to 
 |---|---|---|
 | `eval/challenge_v1.jsonl` (Part 8) | about 150 | Primary: pass rate per error category |
 | `eval/gold_news_v1.jsonl` | 30 now, grow to 100+ | Real RSS briefs with Nebyu's corrected Tigrigna as references; split by event |
-| Golden Tigrigna frozen headlines | 50 | Headline quality (chrF++) |
+| Hadas Ertra frozen headlines | 50 | Headline quality (chrF++); pre-October-2026 headlines held out from all training |
 | Benchmark A (live RSS) / B (Hadas Ertra) | 15 / 10 | Continuity with past numbers only; too small to decide anything |
 | Q4 parallel pairs | 12, 22, 17 | Continuity only |
 | Q4 perplexity pages | 100 TI + 100 EN | Tigrigna fluency, English forgetting |
 | Amharic-bleed prompts | 50 | Report hit counts, not only a percentage |
 
 - `hitl_frozen_eval.jsonl` in the repo root is **0 bytes**. Report why and what it was meant to hold. Don't regenerate it (rule 4); Nebyu decides.
-- Build `gold_news_v1` from `fiska_sample30_review.csv` once Nebyu has corrected it. Ask before adding items.
+- `gold_news_v1` exists only if Nebyu corrects `fiska_sample30_review.csv` (optional). Until then, the automated judge (Part 16.4) is the primary decision metric, reported as an estimate.
 
 **13.3 Metrics per model per suite.**
 - chrF++ (sacrebleu; record the signature);
@@ -713,7 +723,7 @@ Optional ceiling: one strong commercial translator. Ask Nebyu which one, and to 
 - guard hold rate and critic pass rate (the production checks, same version for all models);
 - TI and EN perplexity;
 - speed: tokens per second and seconds per brief on the serving GPU;
-- **human blind rating** on `gold_news_v1`: serious / minor / clean per output (primary decision metric).
+- **human blind rating** on `gold_news_v1` when it exists; otherwise the automated back-translation judge (Part 14.9) gives the serious-error estimate (primary decision metric).
 
 **13.4 Protocol (identical for every model).**
 - Same prompt templates, chat template (D4), decoding settings (temperature 0, same max tokens), pipeline mode (sentence-by-sentence or whole brief, recorded), guard version and seed.
@@ -729,13 +739,13 @@ Optional ceiling: one strong commercial translator. Ask Nebyu which one, and to 
 
 **13.6 Blind human rating (`scripts/ab-models.js`; replaces the planned `ab-three-models.js`).**
 - `node scripts/ab-models.js --models v4,v5_sft,v5_dpo --suite gold_news_v1` writes `ab_blind_sheet.csv` (shuffled rows: `row_id`, `enBody`, `tiBody`, empty `severity`, `error_types`, `notes`; no model names) and a separate `ab_key.csv`.
-- After Nebyu rates it, `scripts/ab-score.js` joins the key and writes each model's serious-error rate with CI and the paired differences into the scoreboard.
+- If Nebyu rates it (optional), `scripts/ab-score.js` joins the key and writes each model's serious-error rate with CI and the paired differences into the scoreboard.
 
 **13.7 Report.**
 - `node scripts/eval-report.js` prints a markdown table: models as columns, metrics as rows, current production model first, best value per row marked, CIs in brackets, and "not decidable" where it applies. Save it as `eval/SCOREBOARD.md` after every run.
 
 **13.8 Release gate (replaces the last line of Part 8).** A new model goes live only if, against the production model on the same items:
-- its serious-error rate is lower, with the paired 95% CI of the difference below 0;
+- its serious-error rate (human rating, or the automated judge's estimate until human ratings exist) is lower, with the paired 95% CI of the difference below 0;
 - number, entity and weekday fidelity are not lower (paired CI does not exclude a drop larger than 2 percentage points);
 - Amharic bleed and invention rate are not higher;
 - English perplexity hasn't risen by more than 20% (forgetting check).
@@ -743,3 +753,190 @@ Optional ceiling: one strong commercial translator. Ask Nebyu which one, and to 
 Then ask Nebyu.
 
 `scripts/compare-models-firestore.js` compares published articles by `modelTag`. That is observational (different stories per model), so keep it for monitoring only, not for model decisions.
+
+---
+
+## Part 14. Fact-first news: replace translation of RSS text (fully automated)
+
+**Why.** Translating English news sentence by sentence is where the errors come from: 18 of 30 audited RSS items had serious errors, while the template stories were clean. A post from 22 Dec shows the pattern:
+
+- "City winger Doku" became ናይ ከተማ (a town) instead of Manchester City;
+- his £200,000 Mercedes became ብሽክለታ (a bicycle);
+- "caught speeding" became an unclear phrase;
+- the headline was repeated as the body's first sentence.
+
+The goal is to share the **information**, not to reproduce the English wording. RSS news is reduced to checked facts in English and rewritten in Tigrigna from those facts. No human step is in the loop; quality comes from automated checks.
+
+**14.1 Pipeline (every RSS item).**
+1. **Source filter:** G2 and Part 15.
+2. **English clean-up:** strip promo tails (G2), resolve nicknames, idioms and rank phrases (D1, G4). For example "City" → Manchester City, "Los Blancos" → Real Madrid.
+3. **Route match reports.** If the item is a match report and API-Football has the fixture, drop the RSS item and let the angle engine (Part 12) write the story from data.
+4. **Classify the story type** (14.2).
+5. **Extract the facts in English** into that type's frame (14.3).
+6. **Validate the frame against the source** (14.4). Invalid → not published.
+7. **Deduplicate by frame:** same type, same main person or club, same event within 24 h = one story. Keep the most complete frame and list every outlet that reported it.
+8. **Render the Tigrigna from the frame** (14.5).
+9. **Check:** fact-lock (every name, club, number and date in the Tigrigna equals a frame value), hard rules, G3, G8, and the back-translation meaning check (G7).
+10. **Publish or hold** (14.8).
+
+**14.2 Story types and their frames.** Required fields are marked `*`; a frame missing one is held.
+
+| Type | Fields |
+|---|---|
+| TRANSFER | `player*`, `from_club`, `to_club*`, `fee`, `fee_type` (permanent, loan, free, undisclosed), `contract_until`, `status*` (confirmed, agreed, talks, interest, rumour), `reported_by*` |
+| INJURY | `player*`, `club*`, `injury`, `expected_out`, `matches_missed`, `status*` |
+| MANAGER_CHANGE | `coach*`, `club*`, `change*` (appointed, sacked, resigned, left, interim), `replaces`, `contract_until` |
+| CONTRACT | `player*`, `club*`, `until`, `status*` (signed, offered, talks) |
+| DISCIPLINE | `who*`, `club`, `body*` (court, league, FA, UEFA, FIFA, club), `offence*`, `penalty*` (fine, ban, suspension), `amount`, `matches` |
+| STATEMENT | `speaker*`, `role*`, `club`, `topic*`, `paraphrase_en*` (one plain sentence) |
+| TEAM_NEWS | `club*`, `opponent`, `match_date`, `absentees[]`, `returns[]` |
+| RECORD | `who*`, `record*`, `number` |
+| AWARD | `who*`, `award*`, `awarded_by` |
+| OTHER | not published; logged with its title for the weekly report |
+
+Every frame also carries: `certainty*` (confirmed, reported, rumour), `source_outlet*`, `source_url*`, `published_at*` (from the feed, never guessed) and `evidence` (see 14.4).
+
+The 22 Dec item becomes:
+- type DISCIPLINE; who: Jérémy Doku (winger, Manchester City);
+- body: court; offence: speeding in his £200,000 Mercedes;
+- penalty: fine; amount: more than £1,000;
+- certainty: confirmed; source: ESPN; offence date not stated, so it is left out.
+
+**14.3 Extraction.**
+- Use a strong **English** model, chosen by `EXTRACT_PROVIDER` / `EXTRACT_API_KEY` (GitHub secrets). Ask Nebyu once which provider to use and to add the secret; the back-translation judge (G7, `BT_PROVIDER`) can be the same account but must be a different call.
+- Settings: temperature 0, JSON-schema output, one call per item, a daily cost cap (`EXTRACT_DAILY_USD_CAP`, report the expected cost first).
+- The prompt asks only for facts stated in the text, with an evidence quote for each field. It forbids filling a field from general knowledge.
+- If the provider fails or the cap is reached, the item is held. It is never sent down the old translation path as a fallback.
+
+**14.4 Frame validation (code, no model).**
+- Every string field's `evidence` must appear in the cleaned English text (case- and accent-insensitive). Every value must be supported by its evidence.
+- Numbers, fees and dates match exactly ("more than £1,000" stays "more than"; no rounding).
+- Names map to `entities_ti.json` / `people_ti.json` canonical entries. Unknown people are allowed but logged for 16.2.
+- `certainty` must agree with hedge words in the English ("could", "is set to", "reportedly", "in talks", "according to") → never `confirmed` when any hedge applies to the main event.
+- Women's football, politics and off-topic items fail here too (second line of defence after G2).
+
+**14.5 Rendering the Tigrigna (automated).**
+- **One template file per type**, `config/templates_ti/news/{TYPE}.json`, with 4–6 variants that differ in what leads (person, consequence, number). The variants are built automatically:
+  1. reuse the house-style phrasing already in `tigrigna-nlg-templates.js` and the canonical terms;
+  2. mine the pre-October-2026 Hadas Ertra sports text for sentences expressing each event (signing, injury, sacking, fine, award …) and turn them into slot patterns;
+  3. let the model draft extra variants from synthetic frames.
+- **A variant is accepted only if**, on at least 20 synthetic frames of its type:
+  - it passes every hard rule and G8;
+  - fact-lock passes;
+  - the independent back-translation recovers the event type, polarity, certainty and every slot value.
+
+  Rejected variants are logged with the failing frames. Re-run the acceptance test whenever the model, the checks or the term lists change.
+- **Agreement:** verb forms by gender and number come from `config/verbs_ti.json`, built automatically from forms attested in Hadas Ertra (16.2). Clubs and national teams are feminine singular, players masculine (Part 5).
+- **Certainty wording is fixed per value:** rumour or reported → ይግለጽ / ብመሰረት {outlet} with the reporting outlet named; talks → ኣብ ዘተ ይርከብ; confirmed → plain past tense, plus the [ወግዓዊ] badge only when the source is the club or competition itself.
+- **Later (v6):** the Tigrigna model may write the sentence from the frame (fact-to-text), trained on Hadas Ertra fact sheet → article pairs (Part 7). That output goes through the same fact-lock and back-translation checks, and falls back to the template when either fails. Compare it with templates on the scoreboard before using it.
+
+**14.6 One narrative: no separate title.**
+- **Stop joining "Title: description"** for RSS, and stop translating a separate `tiTitle`.
+- **Telegram post:**
+  - line 1, in bold: the lead sentence (who did what, 20 words or fewer); this *is* the headline;
+  - line 2, optional: one context sentence (one number, or what happens next);
+  - line 3: badge ([ወረ] / [ወግዓዊ] / [መጉዳእቲ] …), `— {outlet}`, time, link.
+- **Website:** the same lead sentence plus up to two more from the frame. `tiTitle` = the lead sentence (for cards), cut at a word boundary.
+- The EN button shows the English lead sentence rendered from the same frame, not the outlet's text.
+
+**14.7 Editorial choices made by rule (no human step).**
+- Skip OTHER.
+- Skip STATEMENT unless the speaker is a coach, captain or club or league official, or the statement is about a transfer, injury or sacking.
+- Skip DISCIPLINE items about private life unless a court, league or club issued the penalty.
+- A rumour needs a named outlet. If two outlets in the source list report the same rumour within 24 h, add "ብዙሓት ጸብጻባት" (several reports).
+
+**14.8 Publish rule.** Publish only if all of these pass:
+- frame valid;
+- fact-lock;
+- hard rules, G3 and G8;
+- back-translation verdict `pass`.
+
+Otherwise the item is `needs_review` (see 16.3). Phase it like G1:
+1. shadow (both pipelines run; only the old one publishes);
+2. fact-first publishes and the old pipeline is switched off for RSS.
+
+**14.9 Measurement (automated).**
+- **Shadow for 7 days.** For each RSS item, store both outputs (old translation, fact-first) in the trace.
+- **Automated judge:** an independent model back-translates both and returns `{event_ok, polarity_ok, entities_ok, numbers_ok, certainty_ok, invented:[…], verdict}`.
+- Report daily: publish rate, hold reasons, verdict pass rates per pipeline, a paired difference with 95% CI, and frames per story type.
+- **Switch rule:** fact-first's serious-error estimate is lower with the paired CI below 0, and it publishes at least 60% as many items as the old pipeline. Then ask Nebyu for the switch (one yes).
+- When Nebyu's corrected sheet exists, use it to check how well the automated judge agrees with a native speaker. Until then, report the judge's numbers as estimates.
+
+---
+
+## Part 15. RSS sources: scored, trialled and promoted automatically
+
+**What's there now.** `config/feeds.opml` has 14 football feeds plus cycling and athletics feeds. The 212 audited items came from 10 football feeds; ESPN's JSON news covers 4 leagues. Each run takes at most 3 items per source.
+
+**15.1 Source scorecard (weekly, automated).**
+- From `article_traces` and frames, write `eval/source_scorecard.md` and `.csv` with one row per source:
+  - items fetched, rejected (G2) and published;
+  - hold rate with reasons;
+  - frame-valid rate and share of OTHER;
+  - back-translation fail rate;
+  - duplicate rate (how often it only repeats a story another source broke).
+- Sort by hold rate.
+
+**15.2 Automatic tiers.**
+- **Core:** hold rate at or below the median of all sources. Normal per-run cap (3).
+- **Probation:** hold rate above the median, or above 40%. Cap 1 per run, and its items publish only when another source confirms the same frame.
+- **Off:** hold rate above 60% for two weeks, or its English contains factual errors caught by D6 (score mismatch with API data). Stop fetching; keep it in the OPML, commented out, with the reason and date.
+- **Start these three on probation:**
+  - Get Spanish Football News (errors in its own English, e.g. 4-0 against an actual 3-0);
+  - Diario AS English (promo tails, columns);
+  - Marca English (rarely usable).
+
+**15.3 Trial lane for new sources.**
+- New feeds go into `config/feeds_trial.opml`. They're fetched, framed and checked, but never published, for 7 days.
+- Promote to Core or Probation by the 15.2 rule. Drop if fewer than 5 valid frames in 7 days.
+- Add these to the trial now (find and test the working feed URL for each; drop any without a working RSS):
+  - **Horn of Africa (top priority):** Google News search feeds built like the existing Horn cycling and athletics ones, for:
+    - the Ethiopian Premier League;
+    - the Ethiopia national team (Walias);
+    - the Eritrea national team (Red Sea Boys);
+    - Eritrean and Ethiopian players abroad (from `config/horn_players.json`).
+  - **Africa:** BBC Sport African football; CAF's own news; AFCON and CAF club competitions.
+  - **More leagues, original reporting:** official Bundesliga English news; The Independent football; official club news feeds where they exist (source for [ወግዓዊ]).
+- **Never add:** tabloids, fan blogs, aggregators that rewrite others, betting-tip sites, listicle sites.
+
+**15.4 Volume.** Keep `MAX_NEW_ARTICLES_PER_RUN` and the per-source cap. More sources should mean better choice of stories, not more posts: the dedup step (14.1) merges the same story across outlets.
+
+---
+
+## Part 16. Automation policy (no human in the content loop)
+
+Nebyu has decided that content runs without his review. Where earlier parts say "Nebyu approves", "Nebyu confirms", "pending for Nebyu" or "Nebyu writes", apply the rules below instead. His overrides, if he ever makes any, go in `config/overrides_ti.json` and always win. He is never a blocking step for content.
+
+**16.1 What still needs Nebyu's yes** (rule 3, unchanged; these are one-word replies, not content work):
+- `git push`, `firebase deploy`, running a workflow;
+- adding a GitHub secret or a paid provider, raising an API budget or cost cap;
+- Firestore writes beyond the normal sync, and any `--apply`;
+- switching a phase (G1 phases, `ANGLE_ENGINE=v2`, fact-first going live).
+
+**16.2 Language decisions by rule.** Record every decision with its evidence in `config/decisions_log.jsonl`.
+- **Spelling of a name or term:**
+  1. the form used most in pre-October-2026 Hadas Ertra;
+  2. if none, the form in `entities_ti.json` / `tigrigna-nlg-templates.js`;
+  3. if none, the most frequent form in Fiska's own published text;
+  4. if none, the transliteration rules in Part 5.
+
+  This replaces the `*_pending.json` approval step: generate the pending list, resolve it by these rules weekly, and merge.
+- **Terminology:** the same order. Don't use a variant that occurs fewer than 3 times in Hadas Ertra when a more common one exists.
+- **Verb forms and agreement:** only forms attested in Hadas Ertra with the required gender and number.
+- **Idiom rewrites (D1):** added automatically when the extraction step flags a phrase it had to interpret; log them.
+
+**16.3 Held items.**
+- With nobody reviewing, `needs_review` items are **never published automatically**. After 48 h they become `hidden: true`, and the reason stays in the trace.
+- The admin page still lists them, in case Nebyu wants to approve one.
+
+**16.4 Weekly automated audit** (replaces the manual 30-item audit in Part 8).
+- Sample 30 published items at random.
+- Run the independent back-translation judge.
+- Report the serious-error estimate with a 95% CI against the 60% baseline, plus the top error types and the source scorecard.
+- Post the summary to Nebyu's admin Telegram chat every Monday.
+
+**16.5 Training data stays clean (rule 6, unchanged).**
+- Model outputs, even ones that passed every check, are **not** training data. Training uses native-written Tigrigna (Hadas Ertra and other native text; never Golden Tigrigna) and the automatically built fact sheet → article pairs from Hadas Ertra.
+- Nebyu's edits are used if he ever makes any.
+
+**16.6 Known limit.** The automated judge is itself a model: it will miss some errors and flag some correct text. Report its numbers as estimates. If Nebyu later corrects `fiska_sample30_review.csv`, measure the judge's agreement with him and tune the thresholds.

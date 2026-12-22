@@ -71,6 +71,15 @@ jobs:
           TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
           TELEGRAM_NEWS_MODE: ${{ vars.TELEGRAM_NEWS_MODE || 'public' }}
           TELEGRAM_REVIEW_HEADER: ${{ vars.TELEGRAM_REVIEW_HEADER || 'true' }}
+          G1_PHASE: ${{ vars.G1_PHASE || '2' }}
+          EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'gemini' }}
+          EXTRACT_API_KEY: ${{ secrets.EXTRACT_API_KEY }}
+          EXTRACT_DAILY_USD_CAP: ${{ vars.EXTRACT_DAILY_USD_CAP || '1.00' }}
+          BT_PROVIDER: ${{ vars.BT_PROVIDER || 'gemini' }}
+          BT_API_KEY: ${{ secrets.BT_API_KEY }}
+          FACT_FIRST_SHADOW: ${{ vars.FACT_FIRST_SHADOW || 'true' }}
+          ANGLE_ENGINE: ${{ vars.ANGLE_ENGINE || 'v1' }}
+          THESPORTSDB_KEY: ${{ secrets.THESPORTSDB_KEY }}
           ACTIVE_LEAGUES: ${{ inputs.active_leagues || vars.ACTIVE_LEAGUES || 'PL,PD,SA,CL' }}
           FAVORITE_CLUBS: ${{ vars.FAVORITE_CLUBS || '' }}
         run: node scripts/sync-sports-cli.js --max=${{ inputs.max_articles || '36' }} ${{ inputs.purge_existing && '--purge-existing' || '' }}
