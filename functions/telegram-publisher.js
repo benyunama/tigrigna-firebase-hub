@@ -422,8 +422,7 @@ function formatTelegramPostHtml(article, { includeReviewHeader = false, adminEdi
   const lines = [];
   if (includeReviewHeader && isRssNewsArticle(article)) {
     const srcLabel = resolveSourceCreditLabel(article) || String(article?.tag || 'RSS');
-    const retryCount = Number.isFinite(Number(article?.retryCount)) ? Number(article.retryCount) : 0;
-    lines.push(`🔎 REVIEW · ${escapeTelegramHtml(srcLabel)} · retry=${retryCount}`);
+    lines.push(`🔎 REVIEW · ${escapeTelegramHtml(srcLabel)}`);
   }
 
   // Line 1: emoji + bold lead sentence (no channel prefix)

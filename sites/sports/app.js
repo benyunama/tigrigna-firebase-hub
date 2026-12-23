@@ -1203,7 +1203,6 @@
           '<td class="pl-num sb-st">' + r.l + '</td>' +
           '<td class="pl-num">' + esc(gdStr) + '</td>' +
           '<td class="pl-num pl-hi">' + r.pts + '</td>' +
-          '<td>' + renderFormChips(r.form) + '</td>' +
           '</tr>'
         );
       })
@@ -1213,7 +1212,7 @@
     $('wire').innerHTML =
       subBar +
       '<div class="sb-wrap"><table class="sb-tbl">' +
-      '<thead><tr><th>#</th><th>' + (ti ? 'ክለብ' : 'CLUB') + '</th><th class="pl-num" title="ግጥማት">MP</th><th class="pl-num" title="ዓወት">W</th><th class="pl-num" title="ማዕረ">D</th><th class="pl-num" title="ስዕረት">L</th><th class="pl-num" title="ጸብለልታ ሸቶ">GD</th><th class="pl-num" title="ነጥቢ">PTS</th><th title="ውጽኢት ናይ ዝሓለፉ 5 ግጥማት">FORM</th></tr></thead>' +
+      '<thead><tr><th>#</th><th>' + (ti ? 'ክለብ' : 'CLUB') + '</th><th class="pl-num" title="ግጥማት">MP</th><th class="pl-num" title="ዓወት">W</th><th class="pl-num" title="ማዕረ">D</th><th class="pl-num" title="ስዕረት">L</th><th class="pl-num" title="ጸብለልታ ሸቶ">GD</th><th class="pl-num" title="ነጥቢ">PTS</th></tr></thead>' +
       '<tbody>' + bodyHtml + '</tbody></table></div>' +
       renderAbbrGlossaryHtml(ti) +
       '<div class="pl-foot">' +
@@ -1834,8 +1833,10 @@
       pushIfNew(m);
     }
     const sbAll = (S.scoreboard.fixtures || []).concat(S.scoreboard.results || []);
+    const LIVE_ALLOWED = new Set(['PL', 'PD', 'SA', 'CL']);
     for (const m of sbAll) {
       if (m.status !== 'IN_PLAY' && m.status !== 'PAUSED') continue;
+      if (!LIVE_ALLOWED.has(String(m.comp || '').toUpperCase())) continue;
       pushIfNew({
         id: 'sb-' + (m.id || m.home),
         comp: m.comp || 'PL',
@@ -2334,54 +2335,27 @@
         '<span>' + esc(S.fpl.updatedAt ? shortDate(S.fpl.updatedAt) : '') + '</span></div>'
       : '';
 
-    const subBar =
-      '<div class="pl-sub">' +
-      tabs
-        .map(
-          ([id, lbl]) =>
-            '<button class="pl-tab' + (S.plTab === id ? ' on' : '') + '" data-pltab="' + id + '" type="button">' +
-            esc(lbl) +
-            '</button>'
-        )
-        .join('') +
-      '</div>';
-
     const positions = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
-    const ctlBar =
-      '<div class="pl-ctl">' +
+    const filterBar =
+      '<div class="pl-ctl pl-filters">' +
       '<input id="plSearch" class="pl-search" type="search" autocomplete="off" placeholder="' +
       esc(ti ? 'ተጻዋታይ ድለ (ስም ወይ ክለብ)...' : 'Search all ' + S.fpl.players.length + ' PL players...') +
       '" value="' + esc(S.plQuery) + '">' +
-      '<div class="pl-pos">' +
-      positions
-        .map(
-          (pos) =>
-            '<button class="pl-pb' + (S.plPos === pos ? ' on' : '') + '" data-plpos="' + pos + '" type="button">' +
-            esc(ti ? PL_POS_LABELS_TI[pos] : pos) +
-            '</button>'
-        )
-        .join('') +
-      '</div></div>';
-
-    const clubBar = clubsPresent.length
-      ? '<div class="pl-clubs">' +
-        '<button class="pl-cb' + (S.plClub === 'ALL' ? ' on' : '') + '" data-plclub="ALL" type="button">ALL</button>' +
-        clubsPresent
-          .map(
-            (c) =>
-              '<button class="pl-cb' + (S.plClub === c ? ' on' : '') + '" data-plclub="' + esc(c) + '" type="button">' +
-              esc(c) +
-              '</button>'
-          )
-          .join('') +
-        '</div>'
-      : '';
+      '<select id="plTabSelect" class="pl-select" aria-label="Stat category">' +
+      tabs.map(([id, lbl]) => '<option value="' + esc(id) + '"' + (S.plTab === id ? ' selected' : '') + '>' + esc(lbl) + '</option>').join('') +
+      '</select>' +
+      '<select id="plClubSelect" class="pl-select" aria-label="Club filter">' +
+      '<option value="ALL"' + (S.plClub === 'ALL' ? ' selected' : '') + '>' + (ti ? 'ኵለን ጋንታታት' : 'All Clubs') + '</option>' +
+      clubsPresent.map((c) => '<option value="' + esc(c) + '"' + (S.plClub === c ? ' selected' : '') + '>' + esc(ti ? trPlCode(c) : c) + '</option>').join('') +
+      '</select>' +
+      '<select id="plPosSelect" class="pl-select" aria-label="Position filter">' +
+      positions.map((pos) => '<option value="' + esc(pos) + '"' + (S.plPos === pos ? ' selected' : '') + '>' + esc(ti ? PL_POS_LABELS_TI[pos] : pos) + '</option>').join('') +
+      '</select>' +
+      '</div>';
 
     $('wire').innerHTML =
       gwBanner +
-      subBar +
-      ctlBar +
-      clubBar +
+      filterBar +
       renderAbbrGlossaryHtml(ti) +
       '<div id="plTableHost">' + buildPlTableSectionHtml() + '</div>';
   }
@@ -3171,6 +3145,27 @@
     const eff = cur === 'en' || !(it && it.tiBody) ? 'en' : 'ti';
     S.itemLang[id] = eff === 'en' ? 'ti' : 'en';
     render();
+  });
+
+  $('wire').addEventListener('change', (e) => {
+    const id = e.target && e.target.id;
+    if (id === 'plTabSelect') {
+      S.plTab = e.target.value || 'SCORERS';
+      S.plSort = '';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlTableOnly();
+    } else if (id === 'plClubSelect') {
+      S.plClub = e.target.value || 'ALL';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlTableOnly();
+    } else if (id === 'plPosSelect') {
+      S.plPos = e.target.value || 'ALL';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlTableOnly();
+    }
   });
 
   $('wire').addEventListener('input', (e) => {

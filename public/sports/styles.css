@@ -309,3 +309,5 @@ a:hover{text-decoration:underline}
 .abbr-item b { color: #16c768; min-width: 38px; font-family: monospace; }
 .pl-abbr-inline { margin: 8px 0 6px; padding: 6px 8px; border-radius: 4px; background: rgba(22, 199, 104, 0.08); border-left: 2px solid #16c768; font-size: 11.5px; line-height: 1.45; color: #cbd5e1; }
 .pl-abbr-inline b { color: #f5a623; }
+.pl-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pl-select { background: #0f172a; color: #f8fafc; border: 1px solid var(--bd, #334155); border-radius: 6px; padding: 6px 8px; font-size: 12px; font-weight: 600; cursor: pointer; }

@@ -736,7 +736,8 @@ async function runTests() {
   assert.equal(resAdmin.skippedByReason.hidden, 1);
   const adminNewsCall = adminCalls.find((c) => c.chat_id === '999888');
   const adminMatchCall = adminCalls.find((c) => c.chat_id === '@public_chan');
-  assert.ok(adminNewsCall && adminNewsCall.text.startsWith('🔎 REVIEW · BBC Sport · retry=1'));
+  assert.ok(adminNewsCall && adminNewsCall.text.startsWith('🔎 REVIEW · BBC Sport'));
+  assert.ok(!adminNewsCall.text.includes('retry='), 'retry=N debug info must be removed from REVIEW header');
   assert.ok(adminNewsCall.text.includes('?admin=1&amp;article=g0_news'));
   assert.ok(adminMatchCall && !adminMatchCall.text.includes('🔎 REVIEW'));
   const stampedAdminNews = dbAdmin.collections.get('articles').get('g0_news');
@@ -755,7 +756,8 @@ async function runTests() {
   assert.equal(resPub.posted, 2);
   assert.equal(resPub.newsPostedPublic, 1);
   assert.ok(pubCalls.every((c) => c.chat_id === '@public_chan'));
-  assert.ok(pubCalls.some((c) => c.text.startsWith('🔎 REVIEW · BBC Sport · retry=1')));
+  assert.ok(pubCalls.some((c) => c.text.startsWith('🔎 REVIEW · BBC Sport')));
+  assert.ok(pubCalls.every((c) => !c.text.includes('retry=')));
 
   const pubNoHdrCalls = [];
   await publishArticlesToTelegram({
