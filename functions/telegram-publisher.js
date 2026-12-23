@@ -390,81 +390,101 @@ function resolveSourceCreditLabel(article) {
 
 function normalizeTelegramTigrignaText(raw) {
   return String(raw || '')
+    .replace(/[\r\n]+/g, ' ')
     .replace(/፣/g, '፡')
     .replace(/[።፡]*።[።፡]*/g, '።')
     .replace(/፡{2,}/g, '፡')
     // Never emit relative times ("ቅድሚ 3 ሰዓት") in Telegram posts (Telegram shows its own post time)
     .replace(/ቅድሚ\s+\d+\s*(?:ሰዓት|ደቒቕ|መዓልቲ)\s*[·•:\-]?\s*/g, '')
     .replace(/(?<!\d)(\d{1,2}:\d{2})(?!\.\d|\s*(?:GMT|UTC\+3))\b/gi, '$1 UTC+3')
-    .replace(/[ \t]+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
+function computeTextOverlapRatio(a, b) {
+  const tokA = String(a || '').replace(/[።፡.,!?;:()\[\]"'‘’“”]/g, ' ').split(/\s+/).filter((w) => w.length >= 2);
+  const tokB = new Set(String(b || '').replace(/[።፡.,!?;:()\[\]"'‘’“”]/g, ' ').split(/\s+/).filter((w) => w.length >= 2));
+  if (tokA.length === 0 || tokB.size === 0) return 0;
+  let shared = 0;
+  for (const w of tokA) if (tokB.has(w)) shared++;
+  return shared / tokA.length;
+}
+
+function splitBoldLeadAndRest(fullText) {
+  const s = String(fullText || '').replace(/\s+/g, ' ').trim();
+  if (!s) return { lead: DEFAULT_FISKA_BRAND_TI, rest: '' };
+
+  // 1. Prefer concise lead up to and including the first `፡` (or `:`) within ~80 chars
+  const colonIdx = s.search(/[፡:](?:\s|$)/);
+  if (colonIdx >= 2 && colonIdx <= 80) {
+    const lead = s.slice(0, colonIdx + 1).trim();
+    const rest = s.slice(colonIdx + 1).trim();
+    if (rest) return { lead, rest };
+  }
+
+  // 2. Otherwise cap bold lead at ~60 chars on a clean word boundary (never bold the entire post)
+  if (s.length > 60) {
+    let cut = s.lastIndexOf(' ', 60);
+    if (cut < 12) cut = s.indexOf(' ', 12);
+    if (cut > 0 && cut < s.length - 4) {
+      return { lead: s.slice(0, cut).trim(), rest: s.slice(cut).trim() };
+    }
+  }
+
+  // 3. Very short text (<= 60 chars): bold only the first 2-3 words if >= 5 words exist
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length >= 5) {
+    return { lead: words.slice(0, 3).join(' '), rest: words.slice(3).join(' ') };
+  }
+  return { lead: s, rest: '' };
+}
+
 /**
- * Part 17.1–17.3: Clean Telegram Post Format (no channel prefix, merged lead, fiskasport.com/n/{id}).
+ * Single-line, bold-lead, zero-source Telegram HTML format:
+ *   {emoji} <b>{lead}</b> {restOfText} · <a href="https://fiskasport.com">fiskasport.com</a>
  */
 function formatTelegramPostHtml(article, { includeReviewHeader = false, adminEditLink = false } = {}) {
   const tiTitleRaw = normalizeTelegramTigrignaText(article?.tiTitle || '');
   const bodyRaw = normalizeTelegramTigrignaText(article?.tiBody || article?.tiSummary || '');
-  let { lead, body: splitBody } = splitLeadAndBody(tiTitleRaw, bodyRaw);
 
-  if (!lead && splitBody) {
-    const words = splitBody.split(/\s+/).filter(Boolean);
-    lead = words.slice(0, Math.min(18, words.length)).join(' ').replace(/[፡:.,]+$/, '').trim();
+  // Merge headline + body without duplication (>75% overlap drops the duplicate headline)
+  let combined = '';
+  if (tiTitleRaw && bodyRaw) {
+    const cleanTitle = tiTitleRaw.replace(/[።፡.]+$/, '').trim();
+    if (bodyRaw.startsWith(cleanTitle) || computeTextOverlapRatio(cleanTitle, bodyRaw) > 0.75) {
+      combined = bodyRaw;
+    } else if (computeTextOverlapRatio(bodyRaw, cleanTitle) > 0.75) {
+      combined = tiTitleRaw;
+    } else {
+      combined = `${cleanTitle}፡ ${bodyRaw}`;
+    }
+  } else {
+    combined = bodyRaw || tiTitleRaw || DEFAULT_FISKA_BRAND_TI;
   }
-  if (!lead) lead = DEFAULT_FISKA_BRAND_TI;
 
-  // Never repeat the lead sentence in the body; keep context to 1 crisp sentence
-  let contextLine = '';
-  if (splitBody && splitBody !== lead) {
-    const cleanRest = splitBody.startsWith(lead) ? splitBody.slice(lead.length).replace(/^[።፡:.,\s]+/, '').trim() : splitBody;
-    const firstEnd = cleanRest.search(/[።!?](?:\s+|$)/);
-    contextLine = firstEnd > 0 ? cleanRest.slice(0, firstEnd + 1).trim() : cleanRest;
-    if (contextLine.length > 180) contextLine = `${contextLine.slice(0, 179).trim()}…`;
-  }
-
+  combined = combined.replace(/\s+/g, ' ').trim();
+  const { lead, rest } = splitBoldLeadAndRest(combined);
   const emoji = resolveStoryEmoji(article);
-  const lines = [];
+
+  const mainLine = `${emoji} <b>${escapeTelegramHtml(lead)}</b>${rest ? ` ${escapeTelegramHtml(rest)}` : ''} · <a href="https://fiskasport.com">fiskasport.com</a>`;
+
+  if (!includeReviewHeader && !adminEditLink) {
+    return mainLine;
+  }
+
+  const parts = [];
   if (includeReviewHeader && isRssNewsArticle(article)) {
     const srcLabel = resolveSourceCreditLabel(article) || String(article?.tag || 'RSS');
-    lines.push(`🔎 REVIEW · ${escapeTelegramHtml(srcLabel)}`);
+    parts.push(`🔎 REVIEW · ${escapeTelegramHtml(srcLabel)}`);
   }
-
-  // Line 1: emoji + bold lead sentence (no channel prefix)
-  lines.push(`${emoji} <b>${escapeTelegramHtml(lead)}</b>`);
-
-  // Line 2 (optional): one context sentence
-  if (contextLine) {
-    lines.push(escapeTelegramHtml(contextLine));
-  }
-
-  // Line 3 (optional): badge · outlet name (no country flag or league name — hashtag carries the league)
-  const lgMeta = resolveLeagueMetaForTelegram(article);
-  const stTag = String(article?.storyTag || '').trim().toUpperCase();
-  const badgePart =
-    stTag === 'RUMOR' ? '🟡 ወረ' : stTag === 'OFFICIAL' ? '✅ ወግዓዊ' : stTag === 'INJURY' ? '🚑 መጉዳእቲ' : '';
-  const outletFull = resolveSourceCreditLabel(article);
-  const metaParts = [];
-  if (badgePart) metaParts.push(badgePart);
-  if (outletFull && isRssNewsArticle(article)) metaParts.push(outletFull);
-  if (metaParts.length > 0) {
-    lines.push(escapeTelegramHtml(metaParts.join(' · ')));
-  }
-
-  // Line 4: Clean homepage CTA link
   const artId = String(article?.id || article?.articleId || '').trim();
   if (adminEditLink && artId) {
     const editUrl = `${FISKA_SPORT_WEB_URL}?admin=1&article=${encodeURIComponent(artId)}`;
-    lines.push(`ዝርዝር ሓበሬታ ኣብ: <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a> · <a href="${escapeTelegramHtml(editUrl)}">✏️ Edit</a>`);
+    parts.push(`${mainLine} · <a href="${escapeTelegramHtml(editUrl)}">✏️ Edit</a>`);
   } else {
-    lines.push(`ዝርዝር ሓበሬታ ኣብ: <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`);
+    parts.push(mainLine);
   }
-
-  if (lgMeta.hashtag) {
-    lines.push(lgMeta.hashtag);
-  }
-
-  return lines.join('\n');
+  return parts.join('\n');
 }
 
 /**

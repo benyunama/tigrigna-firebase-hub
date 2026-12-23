@@ -184,7 +184,7 @@ async function runTests() {
   );
   console.log('PASS [2/6] Critic safety gates, skip counters, 2:1 prioritization, and chronological batch ordering');
 
-  // 3. HTML formatting, escaping, double-punctuation collapse & zero-link MATCH policy
+  // 3. Single-line HTML formatting, bold lead only, zero source mention & inline fiskasport.com link
   const newsHtml = formatTelegramPostHtml({
     id: 'art_mail_1',
     type: 'NEWS',
@@ -194,27 +194,44 @@ async function runTests() {
     src: 'Mail Online',
     url: 'https://dailymail.co.uk/sport/football/1',
     tiTitle: 'ኣርሰናል ዓቢ ዓወት ኣመዝጊባ፡፡',
-    tiBody: 'ኣርሰናል <2ብ1> ኣብ 15:00 ተዓዊታ።፡',
+    tiBody: 'ኣርሰናል <2ብ1>\nኣብ 15:00 ተዓዊታ።፡',
   });
-  assert.ok(newsHtml.startsWith('🔁 <b>'), `Expected Part 17.1/17.2 rumor emoji + bold lead, got: ${newsHtml}`);
+  assert.ok(!newsHtml.includes('\n'), `Public Telegram post must be single-line, got: ${newsHtml}`);
+  assert.ok(newsHtml.startsWith('🔁 <b>'), `Expected rumor emoji + bold lead, got: ${newsHtml}`);
+  assert.ok(newsHtml.includes('</b> '), 'Bold tag must wrap ONLY the lead, leaving rest of text regular weight');
   assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ኣብ 15:00 UTC+3 ተዓዊታ።'));
   assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡') && !newsHtml.includes('፣'), 'Double punctuation and Amharic comma must be normalized');
-  assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
+  assert.ok(!newsHtml.includes('ምንጪ') && !newsHtml.includes('Mail Online') && !newsHtml.includes('🟡 ወረ'), 'Zero source/outlet name or ምንጪ in public Telegram post');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(newsHtml.includes('ዝርዝር ሓበሬታ ኣብ: <a href="https://fiskasport.com/">fiskasport.com</a>'));
+  assert.ok(newsHtml.includes(' · <a href="https://fiskasport.com">fiskasport.com</a>'));
   assert.ok(!newsHtml.includes('🏴󠁧󠁢󠁥󠁮󠁧󠁿') && !newsHtml.includes('🇪🇸') && !newsHtml.includes('🇮🇹'), 'League country flag must be stripped from Telegram posts');
   assert.ok(!newsHtml.includes('@FiskaSport'), 'Part 17.1: remove @FiskaSport from Telegram footer');
   assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Homepage link must be the ONLY link in Telegram posts');
 
+  // Verify >75% headline/body duplication is collapsed into one wire flash
+  const dupHtml = formatTelegramPostHtml({
+    type: 'NEWS',
+    tag: 'ESPN',
+    src: 'ESPN',
+    tiTitle: 'ደ ዘርቢ፡ ብዛዕባ ሪቻርሊሰን ኣብ ዝመጽእ ወርሒ ጥሪ ዝኾነ ምስግጋር የለን ኢሉ።',
+    tiBody: 'ደ ዘርቢ፡ ብዛዕባ ሪቻርሊሰን ኣብ ዝመጽእ ወርሒ ጥሪ ዝኾነ ምስግጋር የለን ኢሉ።',
+  });
+  assert.ok(!dupHtml.includes('\n'));
+  assert.ok(dupHtml.includes('<b>ደ ዘርቢ፡</b> ብዛዕባ ሪቻርሊሰን'), `Expected only lead before ፡ to be bold, got: ${dupHtml}`);
+  assert.ok(!dupHtml.includes('ESPN'), 'Outlet name ESPN must not appear in public post');
+  assert.equal((dupHtml.match(/ሪቻርሊሰን/g) || []).length, 1, 'Duplicate headline/body must be collapsed');
+
   const breakingHtml = formatTelegramPostHtml({
     type: 'NEWS',
     tag: 'BBC',
+    src: 'BBC Sport',
     storyTag: 'BREAKING',
     url: 'https://bbc.co.uk/sport/football/2',
     tiBody: validTi,
   });
-  assert.ok(!breakingHtml.includes('bbc.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(breakingHtml.includes('https://fiskasport.com/'));
+  assert.ok(!breakingHtml.includes('\n'));
+  assert.ok(!breakingHtml.includes('bbc.co.uk') && !breakingHtml.includes('BBC'));
+  assert.ok(breakingHtml.includes(' · <a href="https://fiskasport.com">fiskasport.com</a>'));
   assert.equal((breakingHtml.match(/<a href=/g) || []).length, 1, 'Web app link must be the ONLY link in Telegram posts');
 
   const matchHtml = formatTelegramPostHtml({
@@ -225,10 +242,11 @@ async function runTests() {
     url: 'https://should-not-appear.example',
     tiBody: validTi,
   });
+  assert.ok(!matchHtml.includes('\n'));
   assert.ok(matchHtml.startsWith('✅ <b>'));
-  assert.ok(matchHtml.includes('https://fiskasport.com/'));
+  assert.ok(matchHtml.includes(' · <a href="https://fiskasport.com">fiskasport.com</a>'));
   assert.ok(!matchHtml.includes('should-not-appear.example'));
-  console.log('PASS [3/6] Telegram HTML formatting (Part 17.1–17.2), double-punctuation collapse & zero-link MATCH policy');
+  console.log('PASS [3/6] Telegram single-line HTML formatting, bold-lead, zero-source & inline fiskasport.com link');
 
   // 4. Missing secrets graceful skip with clear reason
   const skippedNoEnv = await publishArticlesToTelegram({ db: createMockFirestore(), env: {}, now, logger: noopLogger });

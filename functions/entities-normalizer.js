@@ -768,6 +768,8 @@ function normalizeTigrignaCanonical(rawText) {
   out = out.replace(LEAGUE_PLUS_NATIONALITY_RE, '$1 $2');
   out = out.replace(NATIONALITY_PLUS_LEAGUE_RE, '$1 $2');
   out = out.replace(/\bw[ou]nderkids?\b/gi, 'ተኣምራታዊ በዓል ተውህቦ');
+  out = out.replace(/መስርሕ\s+ምስግጋር\s+ጥሪት\s+ጥሪ/g, 'መስኮት ምስግጋር ጥሪ');
+  out = out.replace(/ጥሪት\s+ጥሪ/g, 'መስኮት ምስግጋር ጥሪ');
   if (out !== beforeClubGram) repairs.push('club_grammar_normalized');
 
   // 5f. Media interview phrasing (`ምስ <media> ኣብ ዝገበሮ ቃለመሕትት`)

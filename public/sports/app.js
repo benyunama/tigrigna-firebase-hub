@@ -1762,16 +1762,33 @@
 
   function formatBodyFirstSentenceBold(text, useEn) {
     const s = String(text || '')
+      .replace(/[\r\n]+/g, ' ')
       .replace(/[።፡]*።[።፡]*/g, '።')
       .replace(/፡{2,}/g, '፡')
       .replace(/\s+([።፣፤፡])/g, '$1')
+      .replace(/\s+/g, ' ')
       .trim();
     if (!s) return '';
-    const m = s.match(/^(.+?(?:።|[.!?](?=\s|$)|፡(?=\s)))([\s\S]*)$/);
-    if (m && m[1].length >= 8 && m[1].length <= 220) {
-      return '<strong class="lead-sent">' + esc(m[1]) + '</strong>' + (m[2] ? ' ' + esc(m[2].trim()) : '');
+    // 1. Prefer concise subject lead up to and including the first `፡` (or `:` in EN), e.g. `ደ ዘርቢ፡`
+    const colonRe = useEn ? /^([^:]{2,90}:)\s+([\s\S]+)$/ : /^([^፡:]{2,90}[፡:])\s+([\s\S]+)$/;
+    const cm = s.match(colonRe);
+    if (cm && cm[2].trim()) {
+      return '<strong class="lead-sent">' + esc(cm[1]) + '</strong> ' + esc(cm[2].trim());
     }
-    return '<strong class="lead-sent">' + esc(s) + '</strong>';
+    // 2. Else bold only a concise first sentence when followed by remaining text
+    const sm = s.match(/^(.{6,120}?(?:።|[.!?](?=\s)))(\s+[\s\S]+)$/);
+    if (sm && sm[2].trim()) {
+      return '<strong class="lead-sent">' + esc(sm[1]) + '</strong> ' + esc(sm[2].trim());
+    }
+    // 3. Never bold the entire card: cap fallback lead cleanly at ~60 chars on a word boundary
+    if (s.length > 65) {
+      let cut = s.lastIndexOf(' ', 60);
+      if (cut < 12) cut = s.indexOf(' ', 12);
+      if (cut > 0 && cut < s.length - 4) {
+        return '<strong class="lead-sent">' + esc(s.slice(0, cut).trim()) + '</strong> ' + esc(s.slice(cut).trim());
+      }
+    }
+    return esc(s);
   }
 
   function renderArticles() {

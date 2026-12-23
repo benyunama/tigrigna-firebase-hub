@@ -3216,7 +3216,7 @@ async function main() {
     url: 'https://bbc.co.uk/sport/1',
     tiBody: 'ወግዓዊ፡፡ ኣርሰናል 2ብ1 ተዓዊታ።፡',
   });
-  assert.ok(!tgDoublePunct.includes('፡፡') && !tgDoublePunct.includes('።፡') && tgDoublePunct.includes('ወግዓዊ፡ ኣርሰናል 2ብ1 ተዓዊታ።'));
+  assert.ok(!tgDoublePunct.includes('፡፡') && !tgDoublePunct.includes('።፡') && tgDoublePunct.includes('<b>ወግዓዊ፡</b> ኣርሰናል 2ብ1 ተዓዊታ።'));
 
   // 21b. Feed diagnostics tracks per-source fetched->kept and rejection reasons
   const diag = createFeedDiagnostics('opml');
