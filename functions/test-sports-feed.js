@@ -3806,6 +3806,304 @@ async function main() {
   assert.ok(deriveSocialRssTitle('Official: Real Madrid agree deal for defender. Contract signed.').includes('Official:'));
   console.log('ALL Inbound Bluesky & Mastodon Social RSS parsing, filtering & dedup tests PASSED (28/28).');
 
+  // 29. Hard Entity-Lock, Hallucination Blocker, Number Fidelity, Runaway/Latin Leak, Promo/Slug Stripping & Classifier Fixes
+  const { checkMissingRequiredEntities, checkRunawayGeezAndLatinLeak } = require('./entities-normalizer');
+  const { stripPromoTails } = require('./publishing-guards');
+
+  // 29a. Missing entity: Real Madrid dropped
+  const missRm = verifyTigrignaHardRules(
+    'Real Madrid coach Xabi Alonso prepares for the weekend clash.',
+    'ኣሰልጣኒ ንናይ ቀዳም ጸወታ ይዳሎ ኣሎ።'
+  );
+  assert.equal(missRm.passed, false);
+  assert.ok(missRm.reasons.some((r) => r.includes('missing_entity') && r.includes('Real Madrid')));
+
+  // 29b. Christensen -> Eriksen hallucination & Keren hallucination
+  const hallEriksen = verifyTigrignaHardRules(
+    'Barcelona defender Andreas Christensen is set for talks.',
+    'ተኸላኻሊ ባርሴሎና ክሪስቲያን ኤሪክሰን ንዝርርብ ተዳልዩ ኣሎ።'
+  );
+  assert.equal(hallEriksen.passed, false);
+  assert.ok(hallEriksen.reasons.some((r) => r.includes('unmentioned_entity') && r.includes('ኤሪክሰን')));
+
+  const hallKeren = verifyTigrignaHardRules(
+    'Liverpool travel to London for the Premier League match.',
+    'ሊቨርፑል ናብ ከረን ንጸወታ ፕሪምየር ሊግ ተጓዒዛ ኣላ።'
+  );
+  assert.equal(hallKeren.passed, false);
+  assert.ok(hallKeren.reasons.some((r) => r.includes('unmentioned_entity') && r.includes('ከረን')));
+
+  // 29c. Number mutation (8 -> 6), untranslated English word ("provocative"), and runaway phonetic token (>22 chars)
+  const numMut = verifyTigrignaHardRules(
+    'Manchester City have won 8 Premier League titles.',
+    'ማንቸስተር ሲቲ 6 ዋንጫታት ፕሪምየር ሊግ ዓቲራ ኣላ።'
+  );
+  assert.equal(numMut.passed, false);
+  assert.ok(numMut.reasons.some((r) => r.includes('digit_mismatch')));
+
+  const latLeak = checkRunawayGeezAndLatinLeak('እዚ ተጻዋታይ provocative ቃላት ተዛሪቡ።');
+  assert.equal(latLeak.failed, true);
+  assert.ok(latLeak.latinWords.includes('provocative'));
+
+  const runTok = checkRunawayGeezAndLatinLeak('ትራብዞንሱፐርፖርቲቭስፖርትስክለብ ሎሚ ተዓዊታ።');
+  assert.equal(runTok.failed, true);
+  assert.equal(runTok.runawayTokens.length, 1);
+
+  // 29d. AS USA promo stripping & raw URL slug stripping
+  const promoCleaned = stripPromoTails('Barcelona win 2-0. Get closer to the game! Our AS USA app has it all. Dive into live coverage now.');
+  assert.equal(promoCleaned.text, 'Barcelona win 2-0.');
+  const slugCleaned = stripPromoTails('Liverpool youngster shines /rio-ngumoha-liverpool-debut-2026/');
+  assert.equal(slugCleaned.text, 'Liverpool youngster shines');
+
+  // 29e. Future fixture must be FIXTURE ([መደብ]), not RESULT; transfer quote must not be INJURY
+  const fixtBadge = classifyStoryBadge('Arsenal will face Liverpool next weekend in title clash', 'Both teams prepare.');
+  assert.equal(fixtBadge.storyTag, 'FIXTURE');
+  assert.equal(fixtBadge.storyBadgeTi, '[መደብ]');
+
+  // 29f. 24h same-source identical headline dedup + cross-source matching URL slug dedup
+  const sameSource24h = dedupeNewsItemsWithinWindow(
+    [
+      {
+        articleId: 'sky_dup_1',
+        type: 'NEWS',
+        tag: 'SKY',
+        src: 'Sky Sports',
+        enTitle: 'Manchester City submit formal appeal over Premier League ruling',
+        enBody: 'Manchester City have filed an appeal.',
+        publishedAt: new Date('2026-12-23T20:00:00Z'),
+      },
+    ],
+    [
+      {
+        articleId: 'sky_orig_1',
+        type: 'NEWS',
+        tag: 'SKY',
+        src: 'Sky Sports',
+        enTitle: 'Manchester City submit formal appeal over Premier League ruling',
+        enBody: 'Manchester City have filed an appeal.',
+        publishedAt: new Date('2026-12-23T02:00:00Z'), // 18h earlier -> must be blocked as same_source_24h
+      },
+    ]
+  );
+  assert.equal(sameSource24h.kept.length, 0, 'Identical same-source story within 24h must be dropped');
+
+  const slug24h = dedupeNewsItemsWithinWindow(
+    [
+      {
+        articleId: 'bsky_ath_1',
+        type: 'NEWS',
+        tag: 'BSKY',
+        src: 'The Athletic FC (Bluesky)',
+        enTitle: 'Rio Ngumoha lights up Liverpool training /rio-ngumoha-liverpool-debut-2026/',
+        sourceUrl: 'https://bsky.app/profile/theathleticfc.bsky.social/post/123',
+        publishedAt: new Date('2026-12-23T20:00:00Z'),
+      },
+    ],
+    [
+      {
+        articleId: 'ath_orig_1',
+        type: 'NEWS',
+        tag: 'ATH',
+        src: 'The Athletic',
+        enTitle: 'Inside Rio Ngumoha debut week at Anfield',
+        sourceUrl: 'https://www.nytimes.com/athletic/rio-ngumoha-liverpool-debut-2026/',
+        publishedAt: new Date('2026-12-23T01:00:00Z'), // 19h earlier -> matching slug must be dropped
+      },
+    ]
+  );
+  assert.equal(slug24h.kept.length, 0, 'Cross-source matching URL slug within 24h must be dropped');
+
+  // 29g. Canonical Tigrigna dictionary overrides & zero remaining `ፍልልይ ሸቶ` in tigrigna-nlg-templates.js
+  const overridesTi = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'config', 'overrides_ti.json'), 'utf8'));
+  assert.equal(overridesTi.overrides.trabzonspor, 'ትራብዞንስፖር');
+  assert.equal(overridesTi.overrides.southampton, 'ሳውዝሃምፕተን');
+  assert.equal(overridesTi.overrides.saints, 'ሳውዝሃምፕተን');
+  assert.equal(overridesTi.overrides.middlesbrough, 'ሚድልስብሮ');
+
+  const nlgSrc = require('node:fs').readFileSync(require('node:path').join(__dirname, 'tigrigna-nlg-templates.js'), 'utf8');
+  assert.equal(nlgSrc.includes('ፍልልይ ሸቶ'), false, 'All ፍልልይ ሸቶ occurrences must be replaced with ጸብለልታ ሸቶ');
+  assert.ok(nlgSrc.includes('ጸብለልታ ሸቶ'));
+  console.log('ALL Entity-Lock, Hallucination Blocker, Promo/Slug, Classifier, 24h Dedup & ጸብለልታ ሸቶ regression tests PASSED (29/29).');
+
+  // 30. Pre-Publish Fact-First + G7 Back-Translation Gate (pass, fail->retry->pass, fail->fail->quarantine)
+  function createGateMockDb() {
+    const cols = new Map();
+    const getCol = (name) => {
+      if (!cols.has(name)) cols.set(name, new Map());
+      return cols.get(name);
+    };
+    return {
+      cols,
+      articles: getCol('articles'),
+      traces: getCol('article_traces'),
+      collection() {
+        return {
+          doc() {
+            return {
+              collection(subName) {
+                const map = getCol(subName);
+                return {
+                  where() {
+                    return { limit() { return { async get() { return { docs: [] }; } }; } };
+                  },
+                  doc(id) {
+                    return {
+                      async get() {
+                        const data = map.get(id);
+                        return { exists: data !== undefined, data: () => data };
+                      },
+                      async set(payload, opts) {
+                        const prev = opts && opts.merge ? map.get(id) || {} : {};
+                        map.set(id, { ...prev, ...payload });
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+  }
+
+  const gateRssXml = (title, desc, guid) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>BBC Sport</title><item><title>${title}</title><description>${desc}</description><link>https://www.bbc.com/sport/football/${guid}</link><guid>${guid}</guid><pubDate>${new Date().toUTCString()}</pubDate></item></channel></rss>`;
+
+  // 30a. G7 PASS -> publishes normally with g7Verdict='pass' & pre-extracted clean English fed to translator
+  const dbPass = createGateMockDb();
+  let seenPreExtractedPrompt = '';
+  const summaryPass = await runSportsFeedSync({
+    db: dbPass,
+    env: { FACT_FIRST_GATE: 'true', FACT_FIRST_SHADOW: 'false', LLM_ENDPOINT_URL: 'https://demo.modal.run', LLM_API_KEY: 'tok', LLM_MODEL_TAG: 'full100_sft_v5' },
+    feeds: [{ id: 'bbc_gate_pass', tag: 'BBC', sourceName: 'BBC Sport', footballOnly: true, url: 'https://mock.local/rss-pass' }],
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      if (String(url).includes('rss-pass')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => gateRssXml('Arsenal beat Chelsea 2-1 at home', 'Arsenal secured a 2-1 Premier League victory over Chelsea at the Emirates Stadium after goals from Bukayo Saka and Martin Odegaard sealed three points.', 'gate-pass-1'),
+        };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    },
+    extractFactsImpl: async () => ({
+      ok: true,
+      modelUsed: 'gemini-2.5-flash',
+      sentences: ['Arsenal beat Chelsea 2-1 in the Premier League.'],
+    }),
+    callUpstream: async ({ payload }) => {
+      seenPreExtractedPrompt = (payload?.messages || []).map((m) => m.content).join('\n');
+      return { reply: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ንቸልሲ 2-1 ስዒራታ ኣላ።', model: 'full100_sft_v5' };
+    },
+    meaningCheckImpl: async () => ({
+      verdict: 'pass',
+      reason: '',
+      invented_facts: [],
+      who_did_what_ok: true,
+      polarity_ok: true,
+      numbers_ok: true,
+      entities_ok: true,
+      model: 'gemini-2.5-flash',
+    }),
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  assert.ok(seenPreExtractedPrompt.includes('Arsenal beat Chelsea 2-1 in the Premier League.'), 'Pre-extracted clean sentence must feed translator');
+  assert.equal(dbPass.articles.size, 1, 'G7 pass must publish to articles');
+  assert.equal([...dbPass.articles.values()][0].g7Verdict, 'pass');
+  assert.equal(summaryPass.g7Quarantined, 0);
+
+  // 30b. G7 FAIL -> 1 targeted repair retry with G7 reason -> PASS on retry -> publishes
+  const dbRetryPass = createGateMockDb();
+  let retryPromptSawReason = false;
+  let retryUpstreamCalls = 0;
+  let retryJudgeCalls = 0;
+  const summaryRetryPass = await runSportsFeedSync({
+    db: dbRetryPass,
+    env: { FACT_FIRST_GATE: 'true', FACT_FIRST_SHADOW: 'false', LLM_ENDPOINT_URL: 'https://demo.modal.run', LLM_API_KEY: 'tok', LLM_MODEL_TAG: 'full100_sft_v5' },
+    feeds: [{ id: 'bbc_gate_retry', tag: 'BBC', sourceName: 'BBC Sport', footballOnly: true, url: 'https://mock.local/rss-retry' }],
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      if (String(url).includes('rss-retry')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => gateRssXml('Liverpool sign new goalkeeper', 'Liverpool have completed the signing of a new goalkeeper from Valencia on a long-term Premier League contract ahead of the upcoming transfer window.', 'gate-retry-1'),
+        };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    },
+    extractFactsImpl: async () => ({
+      ok: true,
+      modelUsed: 'gemini-2.5-flash',
+      sentences: ['Liverpool have signed a new goalkeeper from Valencia.'],
+    }),
+    callUpstream: async ({ payload }) => {
+      retryUpstreamCalls++;
+      const joined = (payload?.messages || []).map((m) => m.content).join('\n');
+      if (joined.includes('wrong_club_substituted')) retryPromptSawReason = true;
+      return { reply: 'ሊቨርፑል ካብ ቫለንስያ ሓድሽ ሓላው ማዕጾ ፈሪማ ኣላ።', model: 'full100_sft_v5' };
+    },
+    meaningCheckImpl: async () => {
+      retryJudgeCalls++;
+      if (retryJudgeCalls === 1) {
+        return { verdict: 'fail', reason: 'wrong_club_substituted', invented_facts: ['Aston Villa'], model: 'gemini-2.5-flash' };
+      }
+      return { verdict: 'pass', reason: '', invented_facts: [], model: 'gemini-2.5-flash' };
+    },
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  assert.equal(retryPromptSawReason, true, 'Repair retry prompt must include exact G7 failure reason');
+  assert.equal(retryJudgeCalls, 2, 'G7 judge must run twice (initial + retry)');
+  assert.equal(dbRetryPass.articles.size, 1, 'G7 pass on retry must publish to articles');
+  const retryDoc = [...dbRetryPass.articles.values()][0];
+  assert.equal(retryDoc.g7Verdict, 'pass');
+  assert.ok(retryDoc.criticRepairs.includes('g7_repair_retry_passed'));
+  assert.equal(summaryRetryPass.g7Quarantined, 0);
+  assert.equal(summaryRetryPass.g7RepairedOnRetry, 1);
+
+  // 30c. G7 FAIL on BOTH attempts -> quarantined to article_traces, NOT written to articles (and never sent to Telegram)
+  const dbQuarantine = createGateMockDb();
+  let qJudgeCalls = 0;
+  const summaryQuarantine = await runSportsFeedSync({
+    db: dbQuarantine,
+    env: { FACT_FIRST_GATE: 'true', FACT_FIRST_SHADOW: 'false', LLM_ENDPOINT_URL: 'https://demo.modal.run', LLM_API_KEY: 'tok', LLM_MODEL_TAG: 'full100_sft_v5' },
+    feeds: [{ id: 'bbc_gate_quarantine', tag: 'BBC', sourceName: 'BBC Sport', footballOnly: true, url: 'https://mock.local/rss-quarantine' }],
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      if (String(url).includes('rss-quarantine')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => gateRssXml('Real Madrid reveal Player of the Month nominees', 'Real Madrid have officially announced their La Liga Player of the Month shortlist featuring five standout performers from December fixtures.', 'gate-quarantine-1'),
+        };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    },
+    extractFactsImpl: async () => ({
+      ok: true,
+      modelUsed: 'gemini-2.5-flash',
+      sentences: ['Real Madrid have announced their Player of the Month nominees.'],
+    }),
+    callUpstream: async () => ({
+      reply: 'ሪያል ማድሪድ ሕጹያት ብሉጽ ተጻዋታይ ወርሒ ኣፍሊጣ ኣላ።',
+      model: 'full100_sft_v5',
+    }),
+    meaningCheckImpl: async () => {
+      qJudgeCalls++;
+      return { verdict: 'fail', reason: 'reversed_meaning_and_dropped_subject', invented_facts: ['invented club'], model: 'gemini-2.5-flash' };
+    },
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  assert.equal(qJudgeCalls, 2, 'G7 judge must run on initial attempt and retry');
+  assert.equal(dbQuarantine.articles.size, 0, 'G7 fail on both attempts must NOT write to articles (and never reach Telegram)');
+  assert.equal(dbQuarantine.traces.size, 1, 'Quarantined item must be logged to article_traces');
+  const qTraceDoc = [...dbQuarantine.traces.values()][0];
+  assert.equal(qTraceDoc.quarantined, true);
+  assert.equal(qTraceDoc.g7Verdict, 'fail');
+  assert.equal(summaryQuarantine.g7Quarantined, 1);
+  console.log('ALL Pre-Publish Fact-First + G7 Gate tests (pass, fail->retry->pass, fail->fail->quarantine) PASSED (30/30).');
+
   if (process.env.PRINT_V6_HYBRID_SAMPLES === '1') {
     console.log('\n=== 4 DRY-RUN SAMPLE CARDS + HYBRID FALLBACK TRACE ===');
     console.log(`\n[1. MULTI-ANGLE BLEND (${multiAngleCard.primaryAngle} + ${multiAngleCard.secondaryAngle}) | ${multiAngleCard.format}]\n${multiAngleCard.tiBody}\nFACT_BRIEF: ${JSON.stringify(multiAngleCard.factBrief)}`);

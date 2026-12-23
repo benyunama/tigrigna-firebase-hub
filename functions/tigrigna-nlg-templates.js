@@ -600,9 +600,9 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       }
     } else {
       consequences = [
-        `${h} ካብ ${v.homePlayed} ጸወታታት ${v.homeGd} ፍልልይ ሸቶ ሒዛ ኣላ።`,
-        `ክሳብ ሕጂ ኣብ ${v.homePlayed} ጸወታታት ፕሪምየር ሊግ ${h} ${v.homeGd} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
-        `${h} ድሕሪ ${v.homePlayed} ጸወታታት ${v.homeGd} ፍልልይ ሸቶ ሒዛ ናብ ሜዳ ክትኣቱ እያ።`,
+        `${h} ካብ ${v.homePlayed} ጸወታታት ${v.homeGd} ጸብለልታ ሸቶ ሒዛ ኣላ።`,
+        `ክሳብ ሕጂ ኣብ ${v.homePlayed} ጸወታታት ፕሪምየር ሊግ ${h} ${v.homeGd} ጸብለልታ ሸቶ ኣመዝጊባ ኣላ።`,
+        `${h} ድሕሪ ${v.homePlayed} ጸወታታት ${v.homeGd} ጸብለልታ ሸቶ ሒዛ ናብ ሜዳ ክትኣቱ እያ።`,
       ];
     }
 
@@ -642,9 +642,9 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
               `${c4} ድሕሪ ${v.c4Played} ጸወታታት ብ${v.c4Pts} ነጥቢ ኣብ 4ይ ደረጃ ክትቅመጥ ከላ፡ ${c5} ብ${v.c5Gap} ነጥቢ ድሒራ ብ${v.c5Pts} ነጥቢ ትስዕባ ኣላ።`,
             ];
         consequences = [
-          `${c4} ኣብ ቅድድም ሻምፕዮንስ ሊግ ${v.c4Gd} ፍልልይ ሸቶ ሒዛ ኣላ።`,
-          `ኣብ ፍልልይ ሸቶ ድማ ${c4} ${v.c4Gd} ብምሓዝ ዕድላ ኣሐዪላ ኣላ።`,
-          `${c4} ክሳብ ሕጂ ${v.c4Gd} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
+          `${c4} ኣብ ቅድድም ሻምፕዮንስ ሊግ ${v.c4Gd} ጸብለልታ ሸቶ ሒዛ ኣላ።`,
+          `ኣብ ጸብለልታ ሸቶ ድማ ${c4} ${v.c4Gd} ብምሓዝ ዕድላ ኣሐዪላ ኣላ።`,
+          `${c4} ክሳብ ሕጂ ${v.c4Gd} ጸብለልታ ሸቶ ኣመዝጊባ ኣላ።`,
         ];
       }
     } else if (trigger === 'RELEGATION_CHANGE' && v.focusTeam) {
@@ -670,9 +670,9 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
               `${r17} ብ${v.r17Pts} ነጥቢ መበል 17 ደረጃ ክትሕዝ ከላ (${v.r17Played} ጸወታታት)፡ ${r18} ብ${v.rGap} ነጥቢ ድሒራ ብ${v.r18Pts} ነጥቢ ኣብ ዞባ ምውራድ ትርከብ።`,
             ];
         consequences = [
-          `${r18} ክሳብ ሕጂ ${v.r18Gd} ፍልልይ ሸቶ ሒዛ ካብ ምውራድ ንምድሓን ትቃለስ ኣላ።`,
-          `ኣብ ፍልልይ ሸቶ ድማ ${r18} ${v.r18Gd} ሒዛ ኣላ።`,
-          `${r18} ብ${v.r18Gd} ፍልልይ ሸቶ ኣብ ቃልሲ ድሕነት ፕሪምየር ሊግ ትርከብ ኣላ።`,
+          `${r18} ክሳብ ሕጂ ${v.r18Gd} ጸብለልታ ሸቶ ሒዛ ካብ ምውራድ ንምድሓን ትቃለስ ኣላ።`,
+          `ኣብ ጸብለልታ ሸቶ ድማ ${r18} ${v.r18Gd} ሒዛ ኣላ።`,
+          `${r18} ብ${v.r18Gd} ጸብለልታ ሸቶ ኣብ ቃልሲ ድሕነት ፕሪምየር ሊግ ትርከብ ኣላ።`,
         ];
       }
     } else if (trigger === 'STREAK_MILESTONE' && v.streakKind === 'WIN_STREAK' && v.focusTeam) {
@@ -690,9 +690,9 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
         `በዚ ጽቡቕ ጉዕዞ ${ft} ድሕሪ ${v.focusPlayed || v.played1} ጸወታታት ብ${v.focusPts} ነጥቢ ${fRankAb} ተቐሚጣ ኣላ።`,
       ];
       consequences = [
-        `${ft} ክሳብ ሕጂ ${v.focusGd || v.gd1} ፍልልይ ሸቶ ሒዛ ኣላ።`,
-        `ኣብ ፍልልይ ሸቶ ድማ ${ft} ${v.focusGd || v.gd1} ብምምዝጋብ ሓያል መጥቃዕቲ ኣርእያ ኣላ።`,
-        `${ft} ኣብዚ ጉዕዞ ${v.focusGd || v.gd1} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
+        `${ft} ክሳብ ሕጂ ${v.focusGd || v.gd1} ጸብለልታ ሸቶ ሒዛ ኣላ።`,
+        `ኣብ ጸብለልታ ሸቶ ድማ ${ft} ${v.focusGd || v.gd1} ብምምዝጋብ ሓያል መጥቃዕቲ ኣርእያ ኣላ።`,
+        `${ft} ኣብዚ ጉዕዞ ${v.focusGd || v.gd1} ጸብለልታ ሸቶ ኣመዝጊባ ኣላ።`,
       ];
     } else if (trigger === 'NEW_LEADER') {
       hooks = [
@@ -712,9 +712,9 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       evidences =
         v.gap === 0
           ? [
-              `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-              `ኣብ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
-              `${t1} ካብ ${v.played1} ጸወታታት ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብማዕረ ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+              `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ጸብለልታ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+              `ኣብ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ጸብለልታ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
+              `${t1} ካብ ${v.played1} ጸወታታት ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብማዕረ ${v.points2} ነጥቢን ${v.gd2} ጸብለልታ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
             ]
           : [
               `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ትስዕባ ኣላ።`,
@@ -737,9 +737,9 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
               `ክሳብ ሕጂ ${t1} ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣመዝጊባ ኣላ።`,
             ]
           : [
-              `${t1} ${v.gd1} ፍልልይ ሸቶ ሒዛ ኣላ።`,
-              `ኣብ ፍልልይ ሸቶ ድማ ${t1} ${v.gd1} ሒዛ ኣላ።`,
-              `${t1} ክሳብ ሕጂ ${v.gd1} ፍልልይ ሸቶ ኣመዝጊባ ኣላ።`,
+              `${t1} ${v.gd1} ጸብለልታ ሸቶ ሒዛ ኣላ።`,
+              `ኣብ ጸብለልታ ሸቶ ድማ ${t1} ${v.gd1} ሒዛ ኣላ።`,
+              `${t1} ክሳብ ሕጂ ${v.gd1} ጸብለልታ ሸቶ ኣመዝጊባ ኣላ።`,
             ];
     }
 
@@ -1105,13 +1105,13 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       // Inverted Pyramid: S1 gives exact played/points/gap without repeating the lead verb
       const s1 =
         v.gap === 0
-          ? `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ፍልልይ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`
+          ? `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.points2} ነጥቢን ${v.gd2} ጸብለልታ ሸቶን ካልኣይቲ ኮይና ትስዕባ ኣላ።`
           : `ድሕሪ ${v.played1} ጸወታታት ${t1} ${v.points1} ነጥቢ ክትእክብ ከላ፡ ${t2} ብ${v.gap} ነጥቢ ድሒራ ብ${v.points2} ነጥቢ ካልኣይቲ ኮይና ትስዕባ ኣላ።`;
       const s2 = v.hasHome
         ? v.homeL === 0 && v.homeW >= 3
           ? `${t1} ኣብ ሜዳኣ ናይ ዘይተሳዓርነት ጉዕዞ ብምዕቃብ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`
           : `${t1} ኣብ ሜዳኣ ${v.homeW} ዓወት፣ ${v.homeD} ማዕረን ${v.homeL} ስዕረትን ኣለዋ።`
-        : `${t1} ${v.gd1} ፍልልይ ሸቶ ሒዛ ኣላ።`;
+        : `${t1} ${v.gd1} ጸብለልታ ሸቶ ሒዛ ኣላ።`;
       rendered = `${lead} ${s1} ${s2}`;
       break;
     }
@@ -1181,7 +1181,7 @@ function renderDeterministicTigrignaWithMeta(nlg, seedKey = '', { avoidSkeletonI
       } else if (v.homeScorer && v.awayScorer) {
         s2 = `${transliterateNameToTi(v.homeScorer)} ${v.homeScorerGoals} ሸቶታት ከለዎ ${transliterateNameToTi(v.awayScorer)} ${v.awayScorerGoals} ሸቶታት ኣመዝጊቡ።`;
       } else {
-        s2 = `${h} ካብ ${v.homePlayed} ጸወታታት ${v.homeGd} ፍልልይ ሸቶ ሒዛ ኣላ።`;
+        s2 = `${h} ካብ ${v.homePlayed} ጸወታታት ${v.homeGd} ጸብለልታ ሸቶ ሒዛ ኣላ።`;
       }
       rendered = `${lead} ${s1} ${s2}`;
       break;

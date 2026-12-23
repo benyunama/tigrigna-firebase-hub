@@ -2,6 +2,10 @@
   "_note": "Nebyu's explicit language overrides (GUARDRAILS.md Rule 5 / Part 16). Entries here always win over automated Part 16.2 rules.",
   "overrides": {
     "xabi alonso": "ዣቢ ኣሎንሶ",
-    "giant": "ዓርሞሸሽ"
+    "giant": "ዓርሞሸሽ",
+    "trabzonspor": "ትራብዞንስፖር",
+    "southampton": "ሳውዝሃምፕተን",
+    "saints": "ሳውዝሃምፕተን",
+    "middlesbrough": "ሚድልስብሮ"
   }
 }

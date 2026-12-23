@@ -75,6 +75,9 @@ const PROMO_TAIL_PATTERNS = [
   /\s*[^.!?]{0,80}\blive\s+on\s+Sky(?:\s+Sports)?\.?\s*$/i,
   /\s*[^.!?]{0,120}\bon\s+the\s+Football\s+Italia\s+Liveblog\.?\s*$/i,
   /\s*[^.!?]{0,120}\bour\s+AS\s+USA\s+app[^.!?]*\.?\s*$/i,
+  /\s*Get\s+closer\s+to\s+the\s+game![\s\S]*$/i,
+  /\s*Dive\s+into\s+live\s+coverage[\s\S]*$/i,
+  /\s*\/[a-z0-9]+(?:-[a-z0-9]+){2,}\/?\s*\.?\s*$/i,
 ];
 
 const LOW_INFO_FORMAT_RE =

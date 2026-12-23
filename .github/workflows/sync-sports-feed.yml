@@ -78,7 +78,8 @@ jobs:
           EXTRACT_DAILY_USD_CAP: ${{ vars.EXTRACT_DAILY_USD_CAP || '1.00' }}
           BT_PROVIDER: ${{ vars.BT_PROVIDER || 'gemini' }}
           BT_API_KEY: ${{ secrets.BT_API_KEY }}
-          FACT_FIRST_SHADOW: ${{ vars.FACT_FIRST_SHADOW || 'true' }}
+          FACT_FIRST_GATE: ${{ vars.FACT_FIRST_GATE || 'true' }}
+          FACT_FIRST_SHADOW: ${{ vars.FACT_FIRST_SHADOW || 'false' }}
           ANGLE_ENGINE: ${{ vars.ANGLE_ENGINE || 'v1' }}
           THESPORTSDB_KEY: ${{ secrets.THESPORTSDB_KEY }}
           ACTIVE_LEAGUES: ${{ inputs.active_leagues || vars.ACTIVE_LEAGUES || 'PL,PD,SA,CL' }}

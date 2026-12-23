@@ -542,6 +542,42 @@ async function runFactFirstShadow(
   };
 }
 
+function buildCleanFactsPrompt(cleanedEnText, { sourceOutlet = '' } = {}) {
+  return [
+    'Distill the English football news item below into 1 to 3 short, crystal-clear, strictly factual English sentences ready for literal translation into Tigrigna.',
+    'Rules:',
+    '- Preserve EVERY club name, player name, manager name, competition, and number verbatim (expand nicknames like "Los Blancos" -> "Real Madrid", "City" -> "Manchester City").',
+    '- Preserve hedging accurately ("could", "reportedly", "in talks") — NEVER upgrade rumours to confirmed facts.',
+    '- Strip clickbait, rhetorical questions, editorial fluff, URL slugs, and app promos.',
+    '- NEVER add any fact, club, player, or number not explicitly present in the input.',
+    `Source outlet: "${sourceOutlet}".`,
+    'Return ONLY valid JSON: {"clean_sentences":["Sentence 1.","Sentence 2."]}',
+    '',
+    `Input:\n${cleanedEnText}`,
+  ].join('\n');
+}
+
+async function extractCleanEnglishFactsForTranslation(
+  { enTitle = '', enSnippet = '', sourceOutlet = '' } = {},
+  { env = process.env, fetchImpl = fetch, timeoutMs = 20000 } = {}
+) {
+  const cfg = resolveExtractConfig(env);
+  const cleanedEn = cleanEnglishForExtraction(enTitle, enSnippet);
+  if (!cfg.configured) {
+    return { ok: false, reason: 'missing_extract_api_key', sentences: [], cleanedEn, modelUsed: '' };
+  }
+  const modelUsed = cfg.model || (await resolveNewestGeminiFlashModel(cfg.apiKey, { fetchImpl }));
+  const prompt = buildCleanFactsPrompt(cleanedEn, { sourceOutlet });
+  const raw = await callGeminiJson({ apiKey: cfg.apiKey, model: modelUsed, prompt, fetchImpl, timeoutMs });
+  const sentences = Array.isArray(raw?.clean_sentences)
+    ? raw.clean_sentences.map((s) => String(s || '').replace(/\s+/g, ' ').trim()).filter((s) => s.length >= 12).slice(0, 3)
+    : [];
+  if (sentences.length === 0) {
+    return { ok: false, reason: 'empty_clean_sentences', sentences: [], cleanedEn, modelUsed };
+  }
+  return { ok: true, reason: '', sentences, cleanedEn, modelUsed };
+}
+
 module.exports = {
   STORY_TYPES,
   REQUIRED_FIELDS_BY_TYPE,
@@ -550,5 +586,6 @@ module.exports = {
   validateFactFrame,
   buildFrameDedupeKey,
   renderFactFrameToTigrigna,
+  extractCleanEnglishFactsForTranslation,
   runFactFirstShadow,
 };

@@ -46,7 +46,12 @@ const {
   evaluatePublishingGuards,
   buildArticleTraceDoc,
 } = require('./publishing-guards');
-const { runFactFirstShadow, resolveExtractConfig } = require('./fact-first-news');
+const {
+  runFactFirstShadow,
+  resolveExtractConfig,
+  extractCleanEnglishFactsForTranslation,
+} = require('./fact-first-news');
+const { runMeaningCheck, resolveBackTranslationConfig } = require('./meaning-check');
 const { detectMatchAnglesV2 } = require('./angle-engine-v2');
 const {
   MAX_PL_UCL_FORMULA_STORIES,
@@ -102,6 +107,8 @@ const {
   checkHallucinatedGarbleTokens,
   checkMixedGeezLatinToken,
   checkUnmentionedEntityHallucination,
+  checkMissingRequiredEntities,
+  checkRunawayGeezAndLatinLeak,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
@@ -121,6 +128,7 @@ const MAX_NEWS_PER_SOURCE_PER_RUN = 3;
 const MAX_FORMULA_STORIES_PER_RUN = 7;
 const MAX_RSS_AGE_HOURS = 72;
 const DEDUP_WINDOW_HOURS = 12;
+const SAME_SOURCE_DEDUP_WINDOW_HOURS = 24;
 const DEDUP_JACCARD_THRESHOLD = 0.45;
 const STORY_BADGE_MAP = Object.freeze({
   OFFICIAL: '[ወግዓዊ]',
@@ -2602,17 +2610,24 @@ function classifyStoryBadge(enTitle = '', enBody = '', { type = 'NEWS', formula 
   const text = `${titleText} ${String(enBody || '')}`.trim();
   if (!text) return { storyTag: '', storyBadgeTi: '' };
 
+  if (/\b(?:will\s+face|set\s+to\s+face|to\s+face|faces?\s+(?:a\s+trip|away|at\s+home)|ahead\s+of\s+(?:the\s+)?(?:clash|match|fixture|derby|tie))\b/i.test(titleText)) {
+    return { storyTag: 'FIXTURE', storyBadgeTi: '[መደብ]' };
+  }
   if (/\b(?:official|officially|confirmed|announces?|announced|appointed|appoints|unveiled|club\s+statement)\b/i.test(text)) {
     return { storyTag: 'OFFICIAL', storyBadgeTi: STORY_BADGE_MAP.OFFICIAL };
   }
-  if (/\b(?:breaking|sacked|fired|dismissed|resigns?|steps?\s+down|points?\s+deduction|charged\s+by|stripped\s+of|banned\s+for|suspended\s+for)\b/i.test(text)) {
+  if (/\b(?:breaking|sacked|fired|dismissed|resigns?|steps?\s+down|points?\s+deduction|charged\s+by|stripped\s+of|banned\s+for|suspended\s+for)\b/i.test(titleText)) {
     return { storyTag: 'BREAKING', storyBadgeTi: STORY_BADGE_MAP.BREAKING };
   }
   const rumorRe = /\b(?:rumou?rs?|linked\s+with|eyeing|eyes\s+move|target(?:s|ing)?|interest(?:ed)?\s+in|monitor(?:s|ing)?|weigh(?:s|ing)?\s+up|plot(?:s|ting)?|set\s+to\s+bid|transfer\s+race|rival(?:s)?\s+for|want(?:s)?\s+to\s+sign|talks\s+over)\b/i;
   if (rumorRe.test(titleText)) {
     return { storyTag: 'RUMOR', storyBadgeTi: STORY_BADGE_MAP.RUMOR };
   }
-  if (/\b(?:injur(?:y|ed|ies)|ruled\s+out|hamstring|acl|knee\s+injury|ankle\s+injury|calf\s+injury|groin|thigh|surgery|sidelined|fitness\s+doubt|fracture|ligament)\b/i.test(text)) {
+  // Require injury terms in the headline OR explicit injury/absence phrasing in body (avoids false positives on transfer quotes)
+  if (
+    /\b(?:injur(?:y|ed|ies)|ruled\s+out|hamstring|acl|knee|ankle|calf|groin|thigh|surgery|sidelined|fitness\s+doubt|fracture|ligament)\b/i.test(titleText) ||
+    /\b(?:ruled\s+out\s+(?:for|with)|suffered\s+(?:an?\s+)?(?:hamstring|acl|knee|ankle|calf|groin|thigh)\s+injury|undergo(?:ne)?\s+surgery)\b/i.test(text)
+  ) {
     return { storyTag: 'INJURY', storyBadgeTi: STORY_BADGE_MAP.INJURY };
   }
   if (/\b(?:contract|extension|extends?|extended|new\s+deal|signs?\s+(?:a\s+)?new|signs?\s+for|agrees?\s+(?:a\s+)?deal|permanent\s+deal|release\s+clause|buyout\s+clause)\b/i.test(text)) {
@@ -2794,6 +2809,15 @@ function getItemEntitySignature(item) {
   return sig;
 }
 
+function extractDedupUrlSlug(item) {
+  const sources = [item?.sourceUrl, item?.link, item?.enTitle, item?.enBody].filter(Boolean);
+  for (const s of sources) {
+    const m = String(s).match(/\/([a-z0-9]+(?:-[a-z0-9]+){2,})\/?(?:[?#].*)?$/i);
+    if (m && m[1] && m[1].length >= 12) return m[1].toLowerCase();
+  }
+  return '';
+}
+
 function isStoryDuplicateWithinWindow(
   cand,
   existing,
@@ -2807,8 +2831,29 @@ function isStoryDuplicateWithinWindow(
 
   const tCand = itemTimestampMs(cand);
   const tExist = itemTimestampMs(existing);
+  const ageDiffMs = tCand > 0 && tExist > 0 ? Math.abs(tCand - tExist) : 0;
+  const sameSourceWindowMs = SAME_SOURCE_DEDUP_WINDOW_HOURS * 3600 * 1000;
+
+  // Strict 24h duplicate guard: matching URL slug across sources (e.g. Bluesky/Athletic)
+  // or identical/near-identical headline from the same source within 24h.
+  if (ageDiffMs <= sameSourceWindowMs) {
+    const slugA = extractDedupUrlSlug(cand);
+    const slugB = extractDedupUrlSlug(existing);
+    if (slugA && slugB && slugA === slugB) {
+      return { dup: true, reason: 'matching_slug_24h' };
+    }
+    const tagA = String(cand.tag || cand.src || '').trim().toUpperCase();
+    const tagB = String(existing.tag || existing.src || '').trim().toUpperCase();
+    if (tagA && tagB && tagA === tagB) {
+      const sameSourceOv = titleJaccardOverlap(cand.enTitle || cand.enBody, existing.enTitle || existing.enBody);
+      if (sameSourceOv >= 0.75) {
+        return { dup: true, reason: 'same_source_24h' };
+      }
+    }
+  }
+
   const windowMs = Math.max(1, Number(windowHours) || DEDUP_WINDOW_HOURS) * 3600 * 1000;
-  if (tCand > 0 && tExist > 0 && Math.abs(tCand - tExist) > windowMs) {
+  if (tCand > 0 && tExist > 0 && ageDiffMs > windowMs) {
     return { dup: false, reason: '' };
   }
 
@@ -2889,7 +2934,8 @@ async function fetchRecentArticlesForDedup(db, { now = new Date(), windowHours =
   if (!db) return [];
   try {
     const colRef = db.collection('apps').doc('sports').collection('articles');
-    const cutoffDate = new Date(now.getTime() - windowHours * 3600 * 1000);
+    const fetchHours = Math.max(SAME_SOURCE_DEDUP_WINDOW_HOURS, Number(windowHours) || DEDUP_WINDOW_HOURS);
+    const cutoffDate = new Date(now.getTime() - fetchHours * 3600 * 1000);
     if (typeof colRef.where === 'function') {
       const cutoffVal = TimestampClass ? TimestampClass.fromDate(cutoffDate) : cutoffDate.toISOString();
       const snap = await colRef.where('publishedAt', '>=', cutoffVal).limit(120).get();
@@ -2902,6 +2948,7 @@ async function fetchRecentArticlesForDedup(db, { now = new Date(), windowHours =
             type: data.type || 'NEWS',
             tag: data.tag || '',
             src: data.src || '',
+            sourceUrl: data.sourceUrl || '',
             enTitle: data.enTitle || '',
             enBody: data.enBody || data.enSummary || '',
             publishedAt: data.publishedAt,
@@ -3391,6 +3438,20 @@ function verifyTigrignaHardRules(
     reasons.push(`unmentioned_entity(${entHall.entities.slice(0, 3).join(',')})`);
     severity += 9;
   }
+  const missingEnt = checkMissingRequiredEntities(srcText, tiCandidate);
+  if (missingEnt.missing) {
+    reasons.push(`missing_entity(${missingEnt.entities.slice(0, 3).join(',')})`);
+    severity += 9;
+  }
+  const runawayCheck = checkRunawayGeezAndLatinLeak(tiCandidate);
+  if (runawayCheck.runawayTokens.length > 0) {
+    reasons.push(`runaway_phonetic_token(${runawayCheck.runawayTokens[0].slice(0, 24)})`);
+    severity += 8;
+  }
+  if (runawayCheck.latinWords.length > 0) {
+    reasons.push(`untranslated_latin_word(${runawayCheck.latinWords.slice(0, 3).join(',')})`);
+    severity += 8;
+  }
   const ageConflict = checkConflictingAgesInBrief(tiCandidate);
   if (ageConflict.conflicting) {
     reasons.push(`conflicting_ages(${ageConflict.ages.join(',')})`);
@@ -3454,7 +3515,15 @@ function verifyTigrignaHardRules(
 
 async function translateWireItem(
   item,
-  { completionsUrl, apiKey, modelTag, timeoutMs, callUpstream = postUpstreamCompletion, wholeArticleMode = false }
+  {
+    completionsUrl,
+    apiKey,
+    modelTag,
+    timeoutMs,
+    callUpstream = postUpstreamCompletion,
+    wholeArticleMode = false,
+    g7RepairHint = '',
+  }
 ) {
   const isMatch = item.type === 'MATCH';
   const isStrictFormula = Boolean(item.strictFormula || item.sourceType === 'leon-data');
@@ -3710,10 +3779,13 @@ async function translateWireItem(
   const finalLines = [];
   const keptEnLines = [];
 
+  const cleanRepairHint = String(g7RepairHint || '').trim();
   for (const srcLine of summaryLines) {
-    const lineInstruction = isMatch
-      ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
-      : `Translate this football news sentence accurately into natural Eritrean Tigrigna:\n\n${srcLine}`;
+    const lineInstruction = cleanRepairHint
+      ? `Translate ONLY the exact facts, clubs, players, and numbers in the English sentence below literally into pure Eritrean Tigrigna. Previous attempt failed verification because: ${cleanRepairHint}. Fix that exact issue and NEVER invent or drop any club, player, or number:\n\n${srcLine}`
+      : isMatch
+        ? `Translate this football match sentence accurately into Eritrean Tigrigna. Do NOT invent stadium names, venues, scorers, or any facts not stated below:\n\n${srcLine}`
+        : `Translate this football news sentence accurately into natural Eritrean Tigrigna:\n\n${srcLine}`;
     const rawBest1 = await callTranslate(lineInstruction, 200);
     let best = stage1RepairSentence(rawBest1);
     let v1 = verifyTigrignaHardRules(srcLine, best, { isMatch, isStrictFormula: false, rawTi: rawBest1 });
@@ -4135,6 +4207,8 @@ async function runSportsFeedSync({
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
   callUpstream,
+  extractFactsImpl,
+  meaningCheckImpl,
   logger = console,
 }) {
   const activeCfg = resolveActiveLeagues(activeLeagues !== undefined ? activeLeagues : env);
@@ -4423,8 +4497,14 @@ async function runSportsFeedSync({
   let retried = 0;
   let pending = 0;
   let hardGateRejected = 0;
+  let g7Quarantined = 0;
+  let g7Passed = 0;
+  let g7RepairedOnRetry = 0;
   let consecutiveGpuErrors = 0;
   let gpuOffline = !hasTranslator;
+  const factFirstGateEnabled = String(env.FACT_FIRST_GATE || '').trim().toLowerCase() === 'true';
+  const extractCfgForGate = resolveExtractConfig(env);
+  const btCfgForGate = resolveBackTranslationConfig(env);
   const recentEnrichFactTypes = [...(editorialState.lastEnrichmentTypes || [])];
   const recentEnrichedPlayers = [...(editorialState.recentEnrichedPlayers || [])];
   const enrichedPlayerKeys = new Set(recentEnrichedPlayers.map((e) => e.k).filter(Boolean));
@@ -4490,11 +4570,46 @@ async function runSportsFeedSync({
     }
 
     if (!gpuOffline && hasTranslator) {
+      // Pre-Translation Fact-First Input (for NEWS items when FACT_FIRST_GATE=true):
+      // Distill bloated tabloid prose into clean, resolved English sentences before calling full100_sft_v5.
+      let itemForTranslation = item;
+      let preExtractMeta = null;
+      if (factFirstGateEnabled && item.type === 'NEWS' && (extractFactsImpl || extractCfgForGate.configured)) {
+        try {
+          const exFn = extractFactsImpl || extractCleanEnglishFactsForTranslation;
+          const exRes = await exFn(
+            {
+              enTitle: item.enTitle,
+              enSnippet: item.enBody || item.enSummary || '',
+              sourceOutlet: item.src || item.tag || '',
+            },
+            { env, fetchImpl }
+          );
+          if (exRes && exRes.ok && Array.isArray(exRes.sentences) && exRes.sentences.length > 0) {
+            itemForTranslation = {
+              ...item,
+              summaryLines: exRes.sentences,
+              enBody: exRes.sentences.join(' '),
+              enSummary: exRes.sentences.join(' '),
+              inlineLead: '',
+            };
+            preExtractMeta = { modelUsed: exRes.modelUsed || '', sentenceCount: exRes.sentences.length };
+          }
+        } catch (exErr) {
+          if (logger?.warn) {
+            logger.warn('[FactFirstGate] Pre-translation Gemini extraction error; falling back to cleaned RSS text', {
+              articleId: item.articleId,
+              error: exErr?.message || String(exErr),
+            });
+          }
+        }
+      }
+
       let lastErr = null;
       let tr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          tr = await translateWireItem(item, {
+          tr = await translateWireItem(itemForTranslation, {
             completionsUrl,
             apiKey,
             modelTag,
@@ -4549,7 +4664,7 @@ async function runSportsFeedSync({
         }
 
         // G1 Phase 1 (shadow) + G3 (weekday auto-repair) + G8 (final script/dialect) + G9 (admin trace)
-        const guardEval = evaluatePublishingGuards({
+        let guardEval = evaluatePublishingGuards({
           enTitle: item.enTitle,
           enBody: finalEn,
           tiTitle: '',
@@ -4568,6 +4683,158 @@ async function runSportsFeedSync({
           finalTi = guardEval.repairedTiBody;
         }
 
+        // Pre-Publish G7 Back-Translation Gate (when FACT_FIRST_GATE=true for NEWS items)
+        let g7VerdictLabel = '';
+        let g7Attempts = [];
+        if (factFirstGateEnabled && item.type === 'NEWS' && (meaningCheckImpl || btCfgForGate.configured)) {
+          const judgeFn = meaningCheckImpl || runMeaningCheck;
+          const g7SourceEn = `${itemForTranslation.enTitle || item.enTitle || ''}. ${finalEn || ''}`.trim();
+          let firstJudge = null;
+          let g7ApiFailed = false;
+          try {
+            firstJudge = await judgeFn(g7SourceEn, finalTi, { env, fetchImpl });
+          } catch (g7Err) {
+            g7ApiFailed = true;
+            g7VerdictLabel = 'api_error';
+            if (logger?.warn) {
+              logger.warn('[FactFirstGate] G7 API error (not a verdict failure); proceeding with regex-verified output', {
+                articleId: item.articleId,
+                error: g7Err?.message || String(g7Err),
+              });
+            }
+          }
+
+          if (!g7ApiFailed && firstJudge) {
+            g7Attempts.push({ attempt: 1, ...firstJudge });
+            if (firstJudge.verdict === 'pass') {
+              g7VerdictLabel = 'pass';
+              g7Passed++;
+            } else if (firstJudge.verdict === 'skipped') {
+              g7VerdictLabel = 'skipped';
+            } else {
+              // G7 FAILED -> trigger 1 targeted repair retry on full100_sft_v5 with exact G7 failure reason
+              const failParts = [firstJudge.reason];
+              if (Array.isArray(firstJudge.invented_facts) && firstJudge.invented_facts.length > 0) {
+                failParts.push(`invented_facts=${firstJudge.invented_facts.join('; ')}`);
+              }
+              const g7RepairHint = failParts.filter(Boolean).join(' | ') || 'semantic_mismatch';
+              let retryTr = null;
+              let retryTi = '';
+              let secondJudge = null;
+              let retryApiFailed = false;
+              try {
+                retryTr = await translateWireItem(itemForTranslation, {
+                  completionsUrl,
+                  apiKey,
+                  modelTag,
+                  timeoutMs,
+                  wholeArticleMode: Boolean(wholeArticleMode),
+                  g7RepairHint,
+                  ...(callUpstream ? { callUpstream } : {}),
+                });
+              } catch (retryErr) {
+                if (logger?.warn) {
+                  logger.warn('[FactFirstGate] G7 targeted repair retry failed on translator', {
+                    articleId: item.articleId,
+                    error: retryErr?.message || String(retryErr),
+                  });
+                }
+              }
+
+              if (retryTr && retryTr.tiBody && hasSufficientGeez(retryTr.tiBody)) {
+                retryTi = retryTr.tiBody;
+                const retryGuard = evaluatePublishingGuards({
+                  enTitle: item.enTitle,
+                  enBody: retryTr.enBody || finalEn,
+                  tiTitle: '',
+                  tiBody: retryTi,
+                  url: item.url || '',
+                  categories: [],
+                  criticVerdicts: [{ passed: true, severity: 'ok', reasons: [] }],
+                });
+                if (retryGuard.weekdayRepaired && retryGuard.repairedTiBody) {
+                  retryTi = retryGuard.repairedTiBody;
+                }
+                try {
+                  secondJudge = await judgeFn(g7SourceEn, retryTi, { env, fetchImpl });
+                } catch (g7Err2) {
+                  retryApiFailed = true;
+                  if (logger?.warn) {
+                    logger.warn('[FactFirstGate] G7 API error on retry verification', {
+                      articleId: item.articleId,
+                      error: g7Err2?.message || String(g7Err2),
+                    });
+                  }
+                }
+              }
+
+              if (secondJudge) g7Attempts.push({ attempt: 2, ...secondJudge });
+
+              if (!retryApiFailed && secondJudge && secondJudge.verdict === 'pass') {
+                finalTi = retryTi;
+                finalEn = retryTr.enBody || finalEn;
+                guardEval = evaluatePublishingGuards({
+                  enTitle: item.enTitle,
+                  enBody: finalEn,
+                  tiTitle: '',
+                  tiBody: finalTi,
+                  url: item.url || '',
+                  categories: [],
+                  criticVerdicts: [{ passed: true, severity: 'ok', reasons: ['g7_repair_retry_passed'] }],
+                });
+                tr.retryTriggered = true;
+                tr.retryCount = (Number(tr.retryCount) || 0) + 1;
+                tr.criticRepairs = [...new Set([...(Array.isArray(tr.criticRepairs) ? tr.criticRepairs : []), 'g7_repair_retry_passed'])];
+                g7VerdictLabel = 'pass';
+                g7Passed++;
+                g7RepairedOnRetry++;
+              } else if (retryApiFailed) {
+                g7VerdictLabel = 'api_error';
+              } else {
+                // Retry STILL FAILED G7 -> quarantine to article_traces, do NOT publish to articles or Telegram
+                g7Quarantined++;
+                const qReason = secondJudge?.reason || firstJudge.reason || 'g7_failed_after_retry';
+                if (logger?.warn) {
+                  logger.warn('[FactFirstGate] Quarantined article after G7 failure on both attempts', {
+                    articleId: item.articleId,
+                    reason: qReason,
+                  });
+                }
+                if (db && !evalMode) {
+                  try {
+                    const qTrace = buildArticleTraceDoc({
+                      articleId: item.articleId,
+                      enBodySent: finalEn,
+                      promptTemplateIds: [tr.translationMode || 'sentence_by_sentence'],
+                      rawTiLines: [tr.tiBody],
+                      repairedTiLines: [retryTi || finalTi],
+                      criticVerdicts: [{ passed: false, severity: 'quarantined', reasons: [qReason] }],
+                      guardResults: guardEval.guardResults,
+                      wouldHold: true,
+                      holdReasons: [`g7_quarantined:${qReason}`],
+                      retryCount: (Number(tr.retryCount) || 0) + 1,
+                      modelTag: tr.modelTag || modelTag,
+                      src: item.src || item.tag || '',
+                      ts: now.toISOString(),
+                    });
+                    qTrace.quarantined = true;
+                    qTrace.quarantineReason = qReason;
+                    qTrace.g7Verdict = 'fail';
+                    qTrace.g7Attempts = g7Attempts;
+                    qTrace.attemptedTi = finalTi;
+                    qTrace.retryTi = retryTi;
+                    if (preExtractMeta) qTrace.preExtract = preExtractMeta;
+                    await db.collection('apps').doc('sports').collection('article_traces').doc(item.articleId).set(qTrace, { merge: true });
+                  } catch {
+                    // Non-fatal quarantine trace write
+                  }
+                }
+                continue;
+              }
+            }
+          }
+        }
+
         await docRef.set(
           {
             ...compactBase,
@@ -4581,6 +4848,7 @@ async function runSportsFeedSync({
             holdReasons: guardEval.holdReasons,
             modelTag: tr.modelTag,
             ...(tr.translationMode ? { translationMode: tr.translationMode } : {}),
+            ...(g7VerdictLabel ? { g7Verdict: g7VerdictLabel } : {}),
             criticRepairs: Array.isArray(tr.criticRepairs) ? tr.criticRepairs : [],
             retryCount: Number(tr.retryCount) || 0,
           },
@@ -4591,8 +4859,8 @@ async function runSportsFeedSync({
         if (db && !evalMode) {
           try {
             let factFirstShadow = null;
-            const ffCfg = resolveExtractConfig(process.env);
-            if (item.type === 'NEWS' && ffCfg.shadowEnabled && ffCfg.configured) {
+            const ffCfg = resolveExtractConfig(env);
+            if (!factFirstGateEnabled && item.type === 'NEWS' && ffCfg.shadowEnabled && ffCfg.configured) {
               try {
                 const ff = await runFactFirstShadow({
                   enTitle: item.enTitle,
@@ -4638,6 +4906,9 @@ async function runSportsFeedSync({
             });
             if (factFirstShadow) traceDoc.factFirst = factFirstShadow;
             if (angleV2Shadow) traceDoc.angleV2 = angleV2Shadow;
+            if (g7VerdictLabel) traceDoc.g7Verdict = g7VerdictLabel;
+            if (g7Attempts.length > 0) traceDoc.g7Attempts = g7Attempts;
+            if (preExtractMeta) traceDoc.preExtract = preExtractMeta;
             await db.collection('apps').doc('sports').collection('article_traces').doc(item.articleId).set(traceDoc, { merge: true });
           } catch {
             // Non-fatal trace write
@@ -4837,6 +5108,9 @@ async function runSportsFeedSync({
     enrichedRssCount,
     retried,
     hardGateRejected,
+    g7Passed,
+    g7RepairedOnRetry,
+    g7Quarantined,
     pending,
     gpuOffline,
     feedErrors,
@@ -4977,6 +5251,8 @@ module.exports = {
   checkHallucinatedGarbleTokens,
   checkMixedGeezLatinToken,
   checkUnmentionedEntityHallucination,
+  checkMissingRequiredEntities,
+  checkRunawayGeezAndLatinLeak,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,

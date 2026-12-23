@@ -205,13 +205,18 @@ const HALLUCINATION_GUARD_ENTITIES = Object.freeze([
   { kind: 'club', tiRe: /ሊቨርፑል/, enRe: /\b(?:liverpool|anfield|reds)\b/i, label: 'ሊቨርፑል' },
   { kind: 'club', tiRe: /ቸልሲ/, enRe: /\b(?:chelsea|stamford\s+bridge)\b/i, label: 'ቸልሲ' },
   { kind: 'club', tiRe: /ቶተንሃም/, enRe: /\b(?:tottenham|spurs)\b/i, label: 'ቶተንሃም' },
-  { kind: 'club', tiRe: /ባየርን\s+ሙኒክ/, enRe: /\b(?:bayern|munich)\b/i, label: 'ባየርን ሙኒክ' },
+  { kind: 'club', tiRe: /ባየር(?:ን)?\s+ሙኒክ/, enRe: /\b(?:bayern|munich)\b/i, label: 'ባየርን ሙኒክ' },
   { kind: 'club', tiRe: /ፓሪስ\s+ሳን[- ]?ዠርመን/, enRe: /\b(?:paris|psg|saint[- ]germain)\b/i, label: 'ፓሪስ ሳን-ዠርመን' },
   { kind: 'club', tiRe: /ጁቬንቱስ/, enRe: /\b(?:juventus|juve|bianconeri)\b/i, label: 'ጁቬንቱስ' },
   { kind: 'club', tiRe: /ኢንተር\s+ሚላን/, enRe: /\b(?:inter\s+milan|internazionale|\binter\b|nerazzurri)\b/i, label: 'ኢንተር ሚላን' },
   { kind: 'club', tiRe: /ኤሲ\s+ሚላን/, enRe: /\b(?:ac\s+milan|\bmilan\b|rossoneri)\b/i, label: 'ኤሲ ሚላን' },
+  { kind: 'club', tiRe: /ፓርማ/, enRe: /\bparma\b/i, label: 'ፓርማ' },
+  { kind: 'club', tiRe: /ሳሱኦሎ/, enRe: /\bsassuolo\b/i, label: 'ሳሱኦሎ' },
+  { kind: 'location', tiRe: /ከረን/, enRe: /\bkeren\b/i, label: 'ከረን' },
   { kind: 'player', tiRe: /(?:ሪያድ\s+)?ማሕረዝ/, enRe: /\bmahrez\b/i, label: 'ሪያድ ማሕረዝ' },
-  { kind: 'player', tiRe: /ሳድዮ\s+ማኔ/, enRe: /\bman[eé]\b/i, label: 'ሳድዮ ማኔ' },
+  { kind: 'player', tiRe: /ሳድዮ\s+ማ[ኔነ]/, enRe: /\bman[eé]\b/i, label: 'ሳድዮ ማኔ' },
+  { kind: 'player', tiRe: /(?:ማርኩስ\s+)?ራሽፎርድ/, enRe: /\brashford\b/i, label: 'ራሽፎርድ' },
+  { kind: 'player', tiRe: /(?:ክሪስቲያን\s+|ክርስትያን\s+)?ኤሪክሰን/, enRe: /\beriksen\b/i, label: 'ክሪስቲያን ኤሪክሰን' },
   { kind: 'player', tiRe: /መሓመድ\s+ሳላሕ/, enRe: /\bsalah\b/i, label: 'መሓመድ ሳላሕ' },
   { kind: 'player', tiRe: /ክርስትያኖ\s+ሮናልዶ/, enRe: /\bronaldo\b/i, label: 'ክርስትያኖ ሮናልዶ' },
   { kind: 'player', tiRe: /ሊዮነል\s+ሜሲ/, enRe: /\bmessi\b/i, label: 'ሊዮነል ሜሲ' },
@@ -226,6 +231,53 @@ function checkMixedGeezLatinToken(rawText) {
   const withoutDomains = String(rawText || '').replace(GEEZ_DOMAIN_SUFFIX_RE, '$1');
   const hits = withoutDomains.match(MIXED_GEEZ_LATIN_RE) || [];
   return { mixed: hits.length > 0, tokens: [...new Set(hits)] };
+}
+
+const REQUIRED_ENTITY_LOCK_RULES = Object.freeze([
+  { label: 'Real Madrid', enRe: /\bReal\s+Madrid\b/i, tiRe: /ሪያል\s+ማድሪድ|ማድሪድ/ },
+  { label: 'Barcelona', enRe: /\bBarcelona\b/i, tiRe: /ባርሴሎና|ባርሳ/ },
+  { label: 'Arsenal', enRe: /\bArsenal\b/i, tiRe: /ኣርሰናል/ },
+  { label: 'Liverpool', enRe: /\bLiverpool\b/i, tiRe: /ሊቨርፑል/ },
+  { label: 'Chelsea', enRe: /\bChelsea\b/i, tiRe: /ቸልሲ/ },
+  { label: 'Manchester City', enRe: /\bManchester\s+City\b/i, tiRe: /ማንቸስተር\s+ሲቲ|ሲቲ/ },
+  { label: 'Manchester United', enRe: /\bManchester\s+United\b/i, tiRe: /ማንቸስተር\s+ዩናይትድ|ዩናይትድ/ },
+  { label: 'Tottenham', enRe: /\bTottenham\b/i, tiRe: /ቶተንሃም|ስፐርስ/ },
+  { label: 'Bayern Munich', enRe: /\bBayern\s+Munich\b/i, tiRe: /ባየር(?:ን)?\s+ሙኒክ|ባየርን/ },
+  { label: 'Juventus', enRe: /\bJuventus\b/i, tiRe: /ጁቬንቱስ/ },
+  { label: 'Inter Milan', enRe: /\bInter\s+Milan\b/i, tiRe: /ኢንተር(?:\s+ሚላን)?/ },
+  { label: 'AC Milan', enRe: /\bAC\s+Milan\b/i, tiRe: /ኤሲ\s+ሚላን|ሚላን/ },
+  { label: 'Xabi Alonso', enRe: /\bXabi\s+Alonso\b/i, tiRe: /ዣቢ\s+ኣሎንሶ|ዛቢ\s+ኣሎንሶ|ኣሎንሶ/ },
+  { label: 'Andreas Christensen', enRe: /\b(?:Andreas\s+)?Christensen\b/i, tiRe: /ክሪስተንሰን|ክርስተንሰን|ክሪስቴንሰን/ },
+]);
+
+function checkMissingRequiredEntities(sourceEn, tiText) {
+  const src = String(sourceEn || '').trim();
+  const ti = String(tiText || '').trim();
+  if (!src || !ti) return { missing: false, entities: [] };
+  const missing = [];
+  for (const rule of REQUIRED_ENTITY_LOCK_RULES) {
+    if (rule.enRe.test(src) && !rule.tiRe.test(ti)) {
+      missing.push(rule.label);
+    }
+  }
+  return { missing: missing.length > 0, entities: missing };
+}
+
+const ALLOWED_LATIN_ACRONYMS_RE = /^(?:UEFA|FIFA|VAR|FPL|UTC|GMT|BBC|ESPN|UCL|EPL|WSL|AFCON|CAN|CAF|MLS|NBA|NFL|F1|UCI|GC|xG|xA|xGI|xPTS|CLUBELO|PSG|FC|CF|AC|AS|SS|SC|RB|CD|UD|SD|RC|OG|HT|FT|ET|PEN)$/i;
+
+function checkRunawayGeezAndLatinLeak(tiText) {
+  const ti = String(tiText || '').trim();
+  if (!ti) return { failed: false, runawayTokens: [], latinWords: [] };
+  const tokens = ti.split(/[\s።፣፤.,!?;:()\[\]"'‘’“”/]+/).filter(Boolean);
+  const runawayTokens = tokens.filter((tok) => /^[\u1200-\u135A]+$/.test(tok) && tok.length >= 20);
+  const latinWords = tokens.filter(
+    (tok) => /^[A-Za-z]{4,}$/.test(tok) && !ALLOWED_LATIN_ACRONYMS_RE.test(tok)
+  );
+  return {
+    failed: runawayTokens.length > 0 || latinWords.length > 0,
+    runawayTokens: [...new Set(runawayTokens)],
+    latinWords: [...new Set(latinWords)],
+  };
 }
 
 function checkUnmentionedEntityHallucination(sourceEn, tiText) {
@@ -1124,6 +1176,8 @@ module.exports = {
   checkHallucinatedGarbleTokens,
   checkMixedGeezLatinToken,
   checkUnmentionedEntityHallucination,
+  checkMissingRequiredEntities,
+  checkRunawayGeezAndLatinLeak,
   checkCyclingPriorDrift,
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
