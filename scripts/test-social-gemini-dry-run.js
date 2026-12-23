@@ -39,19 +39,24 @@ async function main() {
   let wouldPublish = 0;
   for (let i = 0; i < samples.length; i++) {
     const it = samples[i];
-    const res = await runFactFirstShadow({
-      enTitle: it.enTitle,
-      enSnippet: it.enBody || it.enSummary || '',
-      sourceOutlet: it.src || it.tag || '',
-      sourceUrl: it.url || '',
-      publishedAt: it.publishedAt ? new Date(it.publishedAt).toISOString() : new Date().toISOString(),
-    });
-    if (res.status === 'would_publish') wouldPublish++;
-    console.log(`\n[${i + 1}] ${it.src} (${it.tag}) | status=${res.status} | reason=${res.reason || 'ok'} | model=${res.modelUsed || ''}`);
-    console.log(`  EN: ${it.enBody}`);
-    console.log(`  TI: ${res.tiText || '(held)'}`);
-    if (res.btVerdict) {
-      console.log(`  G7: verdict=${res.btVerdict.verdict} | reason=${res.btVerdict.reason || ''}`);
+    try {
+      const res = await runFactFirstShadow({
+        enTitle: it.enTitle,
+        enSnippet: it.enBody || it.enSummary || '',
+        sourceOutlet: it.src || it.tag || '',
+        sourceUrl: it.url || '',
+        publishedAt: it.publishedAt ? new Date(it.publishedAt).toISOString() : new Date().toISOString(),
+      });
+      if (res.status === 'would_publish') wouldPublish++;
+      console.log(`\n[${i + 1}] ${it.src} (${it.tag}) | status=${res.status} | reason=${res.reason || 'ok'} | model=${res.modelUsed || ''}`);
+      console.log(`  EN: ${it.enBody}`);
+      console.log(`  TI: ${res.tiText || '(held)'}`);
+      if (res.btVerdict) {
+        console.log(`  G7: verdict=${res.btVerdict.verdict} | reason=${res.btVerdict.reason || ''}`);
+      }
+    } catch (err) {
+      console.log(`\n[${i + 1}] ${it.src} (${it.tag}) | status=error | reason=${err?.message || String(err)}`);
+      console.log(`  EN: ${it.enBody}`);
     }
   }
   console.log(`\nSUMMARY: ${wouldPublish}/${samples.length} would_publish`);

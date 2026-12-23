@@ -106,7 +106,7 @@ function normalizeJudgeVerdict(rawObj) {
   };
 }
 
-async function callGeminiJson({ apiKey, model, prompt, fetchImpl = fetch, timeoutMs = DEFAULT_BT_TIMEOUT_MS }) {
+async function callGeminiJson({ apiKey, model, prompt, fetchImpl = fetch, timeoutMs = 35000 }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
