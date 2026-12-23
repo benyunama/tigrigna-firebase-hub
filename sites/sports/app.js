@@ -1769,28 +1769,45 @@
         const useEn = lang === 'en' || !it.tiBody;
         const text = useEn ? it.enBody || it.tiBody : it.tiBody;
         const isFormula = it.sourceType === 'leon-data' || it.type === 'MATCH';
-        const badge =
-          isFormula
-            ? it.tag && it.tag.includes('·')
-              ? '[' + it.tag + ']'
-              : it.tag && it.tag !== 'MATCH'
-                ? '[MATCH·' + it.tag + ']'
-                : '[MATCH]'
-            : '[' + it.tag + ']';
+        const OUTLET_NAMES = {
+          MAST: 'Mastodon', BSKY: 'Bluesky', GFNS: 'Get Football News Spain', FITA: 'Football Italia',
+          OPTA: 'OptaJoe', PLB: 'Premier Briefly', ATH: 'The Athletic', GDN: 'The Guardian',
+          BBC: 'BBC Sport', SKY: 'Sky Sports', FES: 'Football España', ESPN: 'ESPN',
+          MAIL: 'Mail Online', TEL: 'The Telegraph', IND: 'The Independent', CYC: 'Cycling', ATHL: 'Athletics',
+        };
+        const rawTagUp = String(it.tag || '').toUpperCase();
+        const outletLabel = isFormula
+          ? (it.src && !/^[A-Z0-9·_-]{2,8}$/.test(it.src) ? it.src : 'ፊስካ ስፖርት')
+          : (OUTLET_NAMES[rawTagUp] || it.src || 'ዜና');
+
+        const resolveTypeBadge = () => {
+          const st = String(it.storyTag || '').toUpperCase();
+          const fm = String(it.formula || '').toUpperCase();
+          if (rawTagUp.startsWith('PROJ') || fm.includes('PROJECTION')) return [useEn ? '[PROJECTION]' : '[ግምት]', 'bdg-proj'];
+          if (rawTagUp.startsWith('XG') || rawTagUp.startsWith('STAT') || rawTagUp.startsWith('TABLE')) return [useEn ? '[STATS]' : '[ስታቲስቲክስ]', 'bdg-stats'];
+          if (st === 'FT' || st === 'RESULT' || fm.includes('RESULT') || fm.includes('FT')) return [useEn ? '[RESULT]' : '[ውጽኢት]', 'bdg-result'];
+          if (st === 'HT' || st === 'LIVE') return [useEn ? '[LIVE]' : '[ቀጥታ]', 'bdg-live'];
+          if (rawTagUp.startsWith('FIXT') || fm.includes('FIXTURE')) return [useEn ? '[FIXTURE]' : '[መደብ]', 'bdg-fixture'];
+          if (st === 'CONTRACT' || st === 'TRANSFER') return [useEn ? '[TRANSFER]' : '[ዝውውር]', 'bdg-transfer'];
+          if (st === 'RUMOR') return [useEn ? '[RUMOUR]' : '[ወረ]', 'bdg-rumor'];
+          if (st === 'OFFICIAL') return [useEn ? '[OFFICIAL]' : '[ወግዓዊ]', 'bdg-official'];
+          if (st === 'INJURY') return [useEn ? '[INJURY]' : '[መጉዳእቲ]', 'bdg-injury'];
+          if (st === 'DISCIPLINE' || st === 'BREAKING') return [useEn ? '[DISCIPLINE]' : '[መቕጻዕቲ]', 'bdg-discipline'];
+          if (isFormula) return [useEn ? '[RESULT]' : '[ውጽኢት]', 'bdg-result'];
+          return [useEn ? '[NEWS]' : '[ዜና]', 'bdg-news'];
+        };
+        const [typeTxt, typeCls] = resolveTypeBadge();
         const link = safeAttrUrl(it.url, isFormula);
-        const nextLang = useEn ? 'TI' : 'EN';
+        const nextLang = useEn ? 'ትግ' : 'EN';
         const canToggle = Boolean(it.tiBody && it.enBody);
         const tip = sourceTooltip(it);
 
         const tagEl =
           !isFormula && link
-            ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(tip) + '">' + esc(badge) + '</a>'
-            : '<span class="tg' + (isFormula ? ' match' : '') + '" title="' + esc(tip) + '">' + esc(badge) + '</span>';
+            ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(tip) + '">' + esc(outletLabel) + '</a>'
+            : '<span class="tg' + (isFormula ? ' match' : '') + '" title="' + esc(tip) + '">' + esc(outletLabel) + '</span>';
 
-        const bDef = it.storyTag && STORY_BADGE_LABELS[it.storyTag];
-        const bText = bDef ? (useEn ? bDef[1] : bDef[0]) : !useEn && it.storyBadgeTi ? it.storyBadgeTi : '';
-        const bCls = bDef ? ' ' + bDef[2] : '';
-        const storyBadgeHtml = bText ? '<span class="st-bdg' + bCls + '">' + esc(bText) + '</span>' : '';
+        const storyBadgeHtml = '<span class="st-bdg ' + typeCls + '">' + esc(typeTxt) + '</span>';
 
         const relHtml =
           !isFormula && Array.isArray(it.relatedSources) && it.relatedSources.length > 0
@@ -2810,7 +2827,7 @@
   }
 
   function setUpdated(ts) {
-    $('updAt').textContent = hhmm(ts || new Date().toISOString());
+    if ($('updAt')) $('updAt').textContent = hhmm(ts || new Date().toISOString());
   }
 
   function fetchJson(url, ms) {
@@ -2972,12 +2989,17 @@
       renderGlossary();
     });
   }
-  $('btnRef').addEventListener('click', () => {
-    if (S.filter === 'TABLES') loadTables(true);
-    if (S.filter === 'PL_STATS') loadFpl(true);
-    loadLivePl();
-    loadAll(true);
-  });
+  if ($('btnRef')) {
+    $('btnRef').addEventListener('click', () => {
+      if (S.filter === 'TABLES') loadTables(true);
+      if (S.filter === 'PL_STATS') loadFpl(true);
+      loadLivePl();
+      loadAll(true);
+    });
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
   $('liveTag').addEventListener('click', () => {
     const strip = $('liveStrip');
     if (strip && !strip.classList.contains('hide')) {

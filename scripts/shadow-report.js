@@ -2,14 +2,16 @@
 'use strict';
 
 /**
- * Part 14.9: Daily Shadow Report (`scripts/shadow-report.js`)
- * -----------------------------------------------------------
- * Reads `apps/sports/article_traces` from Firestore (or `--in <file.jsonl>`) and compares
- * old RSS translation vs Part 14 Gemini fact-first shadow:
- *   - items processed, would-publish rates, G7 judge pass rates
- *   - paired difference with 95% CI, top 5 hold reasons, Gemini model used
- *   - 10 random side-by-side examples
- *   - optional `--notify-admin` to post the summary to `TELEGRAM_ADMIN_CHAT_ID`
+ * Part 14.9 + 24h Ops Report (`scripts/shadow-report.js`)
+ * -------------------------------------------------------
+ * Reads `apps/sports/article_traces`, `apps/sports/articles`, and `internal/telegram_state`
+ * from Firestore (or `--in <file.jsonl>`) and prints:
+ *   - Old vs Fact-First shadow publish rates, paired diff ± 95% CI, G7 verdicts, top 5 hold reasons
+ *   - 24h Guardrail counts (G1-G11: fired / held / passed)
+ *   - 24h Angle Engine v2 shadow traces & top fired angles
+ *   - 24h Post counts (website published, Telegram loud / silent / digested)
+ *   - Up to 10 side-by-side examples (EN | old TI | fact-first TI | G7 verdict)
+ *   - Optional `--notify-admin` to post the summary to `TELEGRAM_ADMIN_CHAT_ID`
  */
 
 const fs = require('node:fs');
@@ -24,17 +26,33 @@ function parseServiceAccount(raw) {
   return JSON.parse(Buffer.from(s, 'base64').toString('utf8').trim());
 }
 
-async function loadTracesFromFirestore() {
+async function loadFromFirestore() {
   const saRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (!saRaw) return [];
+  if (!saRaw) return { traces: [], articles24h: [], tgState: null };
   const fnReq = createRequire(path.join(__dirname, '..', 'functions', 'package.json'));
   const admin = fnReq('firebase-admin');
   if (!admin.apps.length) {
     const sa = parseServiceAccount(saRaw);
     admin.initializeApp({ credential: admin.credential.cert(sa), projectId: sa.project_id || 'tigrigna-heritage-hub' });
   }
-  const snap = await admin.firestore().collection('apps').doc('sports').collection('article_traces').orderBy('ts', 'desc').limit(500).get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const db = admin.firestore();
+  const sinceIso = new Date(Date.now() - 24 * 3600000).toISOString();
+
+  const [traceSnap, artSnap, tgSnap] = await Promise.all([
+    db.collection('apps').doc('sports').collection('article_traces').orderBy('ts', 'desc').limit(500).get(),
+    db.collection('apps').doc('sports').collection('articles').orderBy('publishedAt', 'desc').limit(200).get(),
+    db.collection('apps').doc('sports').collection('internal').doc('telegram_state').get().catch(() => null),
+  ]);
+
+  const traces = traceSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const articles24h = artSnap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((a) => {
+      const iso = typeof a.publishedAt?.toDate === 'function' ? a.publishedAt.toDate().toISOString() : String(a.publishedAt || '');
+      return iso >= sinceIso;
+    });
+  const tgState = tgSnap && tgSnap.exists ? tgSnap.data() : null;
+  return { traces, articles24h, tgState };
 }
 
 async function main() {
@@ -42,14 +60,23 @@ async function main() {
   const inFile = inIdx >= 0 ? process.argv[inIdx + 1] : '';
   const notifyAdmin = process.argv.includes('--notify-admin');
 
-  let rows = [];
+  let traces = [];
+  let articles24h = [];
+  let tgState = null;
   if (inFile && fs.existsSync(path.resolve(inFile))) {
-    rows = fs.readFileSync(path.resolve(inFile), 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+    traces = fs.readFileSync(path.resolve(inFile), 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
   } else {
-    rows = await loadTracesFromFirestore();
+    const loaded = await loadFromFirestore();
+    traces = loaded.traces;
+    articles24h = loaded.articles24h;
+    tgState = loaded.tgState;
   }
 
-  const withShadow = rows.filter((r) => r && r.factFirst);
+  const since24h = new Date(Date.now() - 24 * 3600000).toISOString();
+  const traces24h = traces.filter((t) => String(t.ts || '') >= since24h);
+
+  // 1. Fact-First Shadow metrics
+  const withShadow = traces.filter((r) => r && r.factFirst);
   const total = withShadow.length;
   let oldPub = 0;
   let ffPub = 0;
@@ -76,6 +103,31 @@ async function main() {
     }
   }
 
+  // 2. 24h Guardrail counts (G1-G11)
+  const guardStats = {};
+  for (const t of traces24h) {
+    const gr = t.guardResults || {};
+    for (const [g, val] of Object.entries(gr)) {
+      if (!guardStats[g]) guardStats[g] = { fired: 0, held: 0, passed: 0 };
+      guardStats[g].fired++;
+      if (val && (val.hold || val.reject || val.pass === false)) guardStats[g].held++;
+      else guardStats[g].passed++;
+    }
+  }
+
+  // 3. 24h Angle Engine v2 shadow traces
+  const angleTraces = traces24h.filter((t) => t && t.angleV2);
+  const angleCounts = {};
+  for (const t of angleTraces) {
+    const lead = t.angleV2?.lead?.id || t.angleV2?.lead || 'none';
+    angleCounts[lead] = (angleCounts[lead] || 0) + 1;
+  }
+
+  // 4. 24h Post counts
+  const webCount24h = articles24h.filter((a) => !a.hidden && a.translationStatus === 'done').length;
+  const tgPosted24h = articles24h.filter((a) => a.telegramMessageId || a.telegramAdminMessageId).length;
+  const loudUsed = Number(tgState?.loudUsedToday || 0);
+
   const oldRate = total ? (oldPub / total) * 100 : 0;
   const ffRate = total ? (ffPub / total) * 100 : 0;
   const meanDiff = total ? (diffs.reduce((a, b) => a + b, 0) / total) * 100 : 0;
@@ -85,13 +137,15 @@ async function main() {
   const topModel = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0] || 'n/a';
 
   const summaryLines = [
-    `📊 Daily Shadow Report (n=${total})`,
+    `📊 Daily Shadow & Ops Report (shadow n=${total}, 24h traces=${traces24h.length})`,
     `Old would-publish: ${oldPub}/${total} (${oldRate.toFixed(1)}%)`,
     `Fact-first would-publish: ${ffPub}/${total} (${ffRate.toFixed(1)}%)`,
     `Paired diff (FF - Old): ${meanDiff.toFixed(1)} pp (±${ci95.toFixed(1)} pp 95% CI)`,
-    `Fact-first G7 judge pass: ${ffJudgePass}/${ffJudgeTotal}`,
-    `Gemini model: ${topModel}`,
+    `Fact-first G7 judge pass: ${ffJudgePass}/${ffJudgeTotal} | Model: ${topModel}`,
     `Top hold reasons: ${top5Holds.map(([k, v]) => `${k}=${v}`).join(', ') || 'none'}`,
+    `24h Guards: ${Object.entries(guardStats).map(([k, v]) => `${k}(f=${v.fired}/h=${v.held}/p=${v.passed})`).join(', ') || 'none'}`,
+    `24h AngleV2 traces: ${angleTraces.length} (${Object.entries(angleCounts).slice(0, 5).map(([k, v]) => `${k}=${v}`).join(', ') || 'none'})`,
+    `24h Posts: web=${webCount24h}, tg=${tgPosted24h}, loudToday=${loudUsed}/15`,
   ];
 
   console.log(summaryLines.join('\n'));
@@ -113,7 +167,7 @@ async function main() {
         text: summaryLines.join('\n'),
         parseMode: 'HTML',
       });
-      console.log('\n[ADMIN] Posted daily shadow report to TELEGRAM_ADMIN_CHAT_ID.');
+      console.log('\n[ADMIN] Posted daily shadow & ops report to TELEGRAM_ADMIN_CHAT_ID.');
     }
   }
 }

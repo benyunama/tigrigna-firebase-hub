@@ -10,6 +10,7 @@ on:
         options:
           - test-g7-judge
           - test-social-gemini-dry-run
+          - fix-giant-spelling-apply
           - hide-flagged-articles-apply
           - weekly-audit-apply
 
@@ -46,6 +47,12 @@ jobs:
           BT_PROVIDER: ${{ vars.BT_PROVIDER || 'gemini' }}
           BT_API_KEY: ${{ secrets.BT_API_KEY }}
         run: node scripts/test-social-gemini-dry-run.js
+
+      - name: Re-render stored articles (መጋበርያ/ዓርሞሽሽ -> ዓርሞሸሽ)
+        if: ${{ inputs.job == 'fix-giant-spelling-apply' }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/fix-giant-spelling.js --apply
 
       - name: Run G11 Hide Flagged Articles (hide-flagged-articles.js --apply)
         if: ${{ inputs.job == 'hide-flagged-articles-apply' }}
