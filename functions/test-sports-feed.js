@@ -3757,6 +3757,55 @@ async function main() {
   assert.equal(isHornPriorityMatch('World Athletics announces 2026 Diamond League schedule', ''), false, 'Generic World Athletics story must NOT trigger hornHighlight');
   console.log('ALL Google News Cleanup, Profile Filter, Anti-Politics & Horn of Africa Priority Boost tests PASSED (27/27).');
 
+  // 28. Inbound Bluesky & Mastodon Social RSS parsing, reply/short-post/promo filtering, scrubbing & deduplication
+  const { SOCIAL_RSS_FEEDS, scrubSocialRssText, deriveSocialRssTitle, dedupeSocialRssItems } = require('./sports-feed');
+  assert.ok(Array.isArray(SOCIAL_RSS_FEEDS) && SOCIAL_RSS_FEEDS.length >= 9, 'SOCIAL_RSS_FEEDS must include Bluesky + Mastodon feeds');
+  assert.ok(SOCIAL_RSS_FEEDS.every((f) => f.sourceType === 'social_rss' && (f.tier === 'primary' || f.tier === 'secondary')));
+
+  const scrubbedQuote = scrubSocialRssText('🧵 1/2 💭 Vinícius Júnior: “Football never felt like a job to me.” 👇 https://example.com/news #LaLiga #RealMadrid');
+  assert.ok(scrubbedQuote.startsWith('Vinícius Júnior:'), `Expected speaker preserved after scrubbing, got: ${scrubbedQuote}`);
+  assert.ok(!scrubbedQuote.includes('🧵') && !scrubbedQuote.includes('#LaLiga') && !scrubbedQuote.includes('https://'), 'Emojis, thread counters, URLs, and hashtags must be stripped');
+
+  const bskyXml = `<?xml version="1.0" encoding="UTF-8"?>
+  <rss version="2.0"><channel><title>OptaJoe</title>
+    <item>
+      <link>https://bsky.app/profile/optajoe.com/post/abc1</link>
+      <description>100 - Arsenal have won 100 Premier League matches under Mikel Arteta at the Emirates Stadium, the fastest manager to reach the milestone for the club. Fortress.</description>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+    </item>
+    <item>
+      <link>https://bsky.app/profile/optajoe.com/post/reply1</link>
+      <description>@someone Yes, that Premier League record still stands since 2004 after Arsenal went unbeaten all season.</description>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+    </item>
+    <item>
+      <link>https://bsky.app/profile/optajoe.com/post/short1</link>
+      <description>Big goal for Arsenal!</description>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+    </item>
+    <item>
+      <link>https://bsky.app/profile/premierbriefly.bsky.social/post/ad1</link>
+      <description>Make the English Premier League feed your own and combine it with others, add your own takes, at Briefly. Ad free! briefly.co/anchor/English_Premier_League.</description>
+      <pubDate>${plNow.toUTCString()}</pubDate>
+    </item>
+  </channel></rss>`;
+  const bskyParsed = parseRssXml(
+    bskyXml,
+    { tag: 'OPTA', sport: 'football', sourceType: 'social_rss', tier: 'primary', sourceName: 'OptaJoe (Bluesky)', url: 'https://bsky.app/profile/optajoe.com/rss' },
+    { now: plNow }
+  );
+  assert.equal(bskyParsed.length, 1, 'Bluesky RSS must parse description-only item and drop replies, short posts, and app-promo ads');
+  assert.equal(bskyParsed[0].sourceType, 'social_rss');
+  assert.ok(bskyParsed[0].enTitle.includes('Arsenal have won 100 Premier League matches'), 'Derived title must come from first sentence of description');
+
+  const dedupedSocial = dedupeSocialRssItems(bskyParsed, [
+    { url: 'https://bbc.co.uk/sport/football/999', enTitle: bskyParsed[0].enTitle },
+  ]);
+  assert.equal(dedupedSocial.kept.length, 0, 'Duplicate breaking story from Bluesky and BBC must be deduped by normalized text hash');
+  assert.equal(dedupedSocial.dropped, 1);
+  assert.ok(deriveSocialRssTitle('Official: Real Madrid agree deal for defender. Contract signed.').includes('Official:'));
+  console.log('ALL Inbound Bluesky & Mastodon Social RSS parsing, filtering & dedup tests PASSED (28/28).');
+
   if (process.env.PRINT_V6_HYBRID_SAMPLES === '1') {
     console.log('\n=== 4 DRY-RUN SAMPLE CARDS + HYBRID FALLBACK TRACE ===');
     console.log(`\n[1. MULTI-ANGLE BLEND (${multiAngleCard.primaryAngle} + ${multiAngleCard.secondaryAngle}) | ${multiAngleCard.format}]\n${multiAngleCard.tiBody}\nFACT_BRIEF: ${JSON.stringify(multiAngleCard.factBrief)}`);

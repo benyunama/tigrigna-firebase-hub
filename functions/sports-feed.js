@@ -65,6 +65,10 @@ const {
   publishPlayerCardsToTelegram,
 } = require('./telegram-publisher');
 const {
+  publishMatchStatCardsToFacebook,
+  publishPlayerCardsToFacebook,
+} = require('./facebook-publisher');
+const {
   fetchPlSquadDobMap,
   matchPremierLeaguePlayer,
   enrichRssArticleWithPlayerContext,
@@ -495,19 +499,117 @@ function parseOpmlXml(xmlString) {
   return feeds;
 }
 
+const SOCIAL_RSS_TIMEOUT_MS = 6000;
+const SOCIAL_RSS_MIN_CHARS_DEFAULT = 50;
+
+const SOCIAL_RSS_FEEDS = Object.freeze([
+  // Primary Bluesky football accounts
+  { id: 'bsky_fabrizio', tag: 'BSKY', sport: 'football', sourceType: 'social_rss', tier: 'primary', sourceName: 'Fabrizio Romano (Bluesky)', url: 'https://bsky.app/profile/fabrizioromano.yopro20.com/rss' },
+  { id: 'bsky_optajoe', tag: 'OPTA', sport: 'football', sourceType: 'social_rss', tier: 'primary', sourceName: 'OptaJoe (Bluesky)', url: 'https://bsky.app/profile/optajoe.com/rss' },
+  { id: 'bsky_athletic', tag: 'ATH', sport: 'football', sourceType: 'social_rss', tier: 'primary', sourceName: 'The Athletic FC (Bluesky)', url: 'https://bsky.app/profile/theathleticfc.bsky.social/rss' },
+  { id: 'bsky_fitalia', tag: 'FITA', sport: 'football', sourceType: 'social_rss', tier: 'primary', sourceName: 'Football Italia (Bluesky)', url: 'https://bsky.app/profile/football-italia.bsky.social/rss' },
+  { id: 'bsky_plbriefly', tag: 'PLB', sport: 'football', sourceType: 'social_rss', tier: 'primary', sourceName: 'Premier Briefly (Bluesky)', url: 'https://bsky.app/profile/premierbriefly.bsky.social/rss' },
+  { id: 'bsky_guardian', tag: 'GDN', sport: 'football', sourceType: 'social_rss', tier: 'primary', footballOnly: true, sourceName: 'Guardian Sport (Bluesky)', url: 'https://bsky.app/profile/sport.theguardian.com/rss' },
+  // Secondary Mastodon hashtag feeds (strict football keyword + min length)
+  { id: 'mast_pl', tag: 'MAST', sport: 'football', sourceType: 'social_rss', tier: 'secondary', footballOnly: true, minChars: 80, sourceName: 'Mastodon #PremierLeague', url: 'https://mastodon.social/tags/PremierLeague.rss' },
+  { id: 'mast_laliga', tag: 'MAST', sport: 'football', sourceType: 'social_rss', tier: 'secondary', footballOnly: true, minChars: 80, sourceName: 'Mastodon #LaLiga', url: 'https://mastodon.social/tags/LaLiga.rss' },
+  { id: 'mast_seriea', tag: 'MAST', sport: 'football', sourceType: 'social_rss', tier: 'secondary', footballOnly: true, minChars: 80, sourceName: 'Mastodon #SerieA', url: 'https://mastodon.social/tags/SerieA.rss' },
+]);
+
+const SOCIAL_PROMO_AD_RE =
+  /\b(?:ad\s*free!|wrapped\s+around\s+bluesky|briefly\.co\/anchor|make\s+the\s+.*feed\s+your\s+own|combine\s+it\s+with\s+others|follow\s+for\s+more\s+updates)\b/i;
+
+function scrubSocialRssText(raw) {
+  return String(raw || '')
+    // Strip thread counters like "🧵 1/2", "1/3", "[2/4]"
+    .replace(/(?:🧵\s*)?(?:\[)?\b\d{1,2}\/\d{1,2}\b(?:\])?/g, ' ')
+    // Strip inline URLs (including broken-space Mastodon URLs like "https:// example.com/...")
+    .replace(/https?:\/\/\s*\S+(?:\s+-\S+)?/gi, ' ')
+    .replace(/\b(?:briefly\.co|bit\.ly|tinyurl\.com|t\.co)\/\S+/gi, ' ')
+    // Strip hashtags (including spaced "# PremierLeague")
+    .replace(/#\s*[A-Za-z0-9_]+/g, ' ')
+    // Strip emoji / pictographs / variation selectors
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^\s*[:\-–—•·|]+\s*/, '')
+    .trim();
+}
+
+function deriveSocialRssTitle(rawText) {
+  const cleaned = scrubSocialRssText(rawText);
+  if (!cleaned) return '';
+  const firstSent = cleaned.match(/^(.+?[.!?])(?:\s+|$)/);
+  const candidate = firstSent && firstSent[1].length >= 24 && firstSent[1].length <= 180 ? firstSent[1] : cleaned;
+  if (candidate.length <= 160) return candidate.replace(/\.$/, '').trim();
+  const cut = candidate.slice(0, 160).replace(/\s+\S*$/, '').replace(/[.,;:!?-]+$/, '').trim();
+  return cut || candidate.slice(0, 160).trim();
+}
+
+function normalizeSocialDedupKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/#[a-z0-9_]+/gi, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function dedupeSocialRssItems(socialItems = [], existingItems = []) {
+  const seenUrls = new Set();
+  const seenTextHashes = new Set();
+  const hashText = (t) => crypto.createHash('sha1').update(t).digest('hex').slice(0, 16);
+
+  for (const ex of Array.isArray(existingItems) ? existingItems : []) {
+    if (!ex) continue;
+    const u = canonicalizeUrl(ex.url || '');
+    if (u) seenUrls.add(u);
+    const norm = normalizeSocialDedupKey(ex.enTitle || ex.enBody || ex.enSummary || '');
+    if (norm.length >= 24) seenTextHashes.add(hashText(norm));
+  }
+
+  const kept = [];
+  let dropped = 0;
+  for (const item of Array.isArray(socialItems) ? socialItems : []) {
+    if (!item) continue;
+    const u = canonicalizeUrl(item.url || '');
+    const norm = normalizeSocialDedupKey(item.enTitle || item.enBody || item.enSummary || '');
+    const th = norm.length >= 24 ? hashText(norm) : '';
+    if ((u && seenUrls.has(u)) || (th && seenTextHashes.has(th))) {
+      dropped++;
+      continue;
+    }
+    if (u) seenUrls.add(u);
+    if (th) seenTextHashes.add(th);
+    kept.push(item);
+  }
+  return { kept, dropped };
+}
+
 function loadConfiguredFeedsWithMeta(opmlPath = DEFAULT_OPML_PATH) {
+  const includeSocial = String(process.env.ENABLE_SOCIAL_RSS ?? 'true').trim().toLowerCase() !== 'false';
+  const mergeSocial = (baseFeeds) => {
+    if (!includeSocial) return baseFeeds;
+    const existingUrls = new Set(baseFeeds.map((f) => String(f?.url || '').trim().toLowerCase()));
+    const extra = SOCIAL_RSS_FEEDS.filter((f) => !existingUrls.has(f.url.toLowerCase()));
+    return [...baseFeeds, ...extra];
+  };
   try {
     if (opmlPath && fs.existsSync(opmlPath)) {
       const xml = fs.readFileSync(opmlPath, 'utf8');
       const parsed = parseOpmlXml(xml);
       if (parsed.length > 0) {
-        return { feeds: parsed, source: 'opml', opmlPath };
+        return { feeds: mergeSocial(parsed), source: 'opml', opmlPath };
       }
     }
   } catch {
     // Fall back to default curated football feeds
   }
-  return { feeds: [...DEFAULT_FOOTBALL_FEEDS, ...DEFAULT_CYCLING_FEEDS, ...DEFAULT_ATHLETICS_FEEDS], source: 'default_fallback', opmlPath };
+  return {
+    feeds: mergeSocial([...DEFAULT_FOOTBALL_FEEDS, ...DEFAULT_CYCLING_FEEDS, ...DEFAULT_ATHLETICS_FEEDS]),
+    source: 'default_fallback',
+    opmlPath,
+  };
 }
 
 const DEFAULT_CYCLING_FEEDS = [
@@ -2235,12 +2337,41 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
     const rawDate = extractTagContent(block, ['pubDate', 'published', 'updated', 'dc:date']);
     const rawLink = extractAtomLink(block) || extractTagContent(block, ['guid']);
 
-    const enTitle = scrubRssSnippetBylines(stripHtmlToSnippet(rawTitle, 220)).replace(/\.$/, '').trim();
+    const isSocialRss =
+      String(feedMeta?.sourceType || '').toLowerCase() === 'social_rss' ||
+      /bsky\.app\/profile\/|mastodon\./i.test(String(feedMeta?.url || ''));
+
+    const rawTitleClean = scrubRssSnippetBylines(stripHtmlToSnippet(rawTitle, 220)).replace(/\.$/, '').trim();
+    const rawSocialText = isSocialRss ? String(enSnippet || rawTitleClean).trim() : '';
+
+    if (isSocialRss) {
+      if (/^@/.test(rawSocialText) || /^@/.test(rawTitleClean)) {
+        bumpRejection(diagnostics, 'social_reply');
+        continue;
+      }
+      if (SOCIAL_PROMO_AD_RE.test(rawSocialText) || SOCIAL_PROMO_AD_RE.test(rawTitleClean)) {
+        bumpRejection(diagnostics, 'social_promo_ad');
+        continue;
+      }
+    }
+
+    const socialScrubbedSnippet = isSocialRss ? scrubSocialRssText(enSnippet) : enSnippet;
+    const socialScrubbedTitle = isSocialRss ? scrubSocialRssText(rawTitleClean) : rawTitleClean;
+    const enTitle = socialScrubbedTitle || (isSocialRss ? deriveSocialRssTitle(socialScrubbedSnippet) : '');
     const url = canonicalizeUrl(rawLink);
 
     if (!enTitle || !url) {
       bumpRejection(diagnostics, 'empty_title_or_url');
       continue;
+    }
+
+    if (isSocialRss) {
+      const cleanSocialBody = String(socialScrubbedSnippet || enTitle).trim();
+      const minLen = Number(feedMeta?.minChars) || SOCIAL_RSS_MIN_CHARS_DEFAULT;
+      if (cleanSocialBody.length < minLen) {
+        bumpRejection(diagnostics, 'social_too_short');
+        continue;
+      }
     }
 
     const publishedAt = parsePubDate(rawDate);
@@ -2260,7 +2391,7 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       /news\.google\.com\/rss/i.test(String(feedMeta?.url || ''));
 
     let cleanTitle = enTitle;
-    let workingSnippet = enSnippet;
+    let workingSnippet = isSocialRss ? socialScrubbedSnippet : enSnippet;
     if (isGoogleNews) {
       cleanTitle = cleanGoogleNewsTitle(enTitle);
       // Reject 1-3 word athlete profile pages and non-news profile URLs
@@ -2355,7 +2486,7 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
         continue;
       }
 
-      if (!isGoogleNews) {
+      if (!isGoogleNews && !isSocialRss) {
         const g2Thin = shouldRejectSource({ title: cleanTitle, snippet: workingSnippet, url, categories: [], checkThin: true });
         if (g2Thin.reject) {
           bumpRejection(diagnostics, `g2_${g2Thin.reason}`);
@@ -2393,7 +2524,7 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
       type: 'NEWS',
       tag: itemTag,
       src: feedMeta.sourceName || itemTag,
-      ...(isGoogleNews ? { sourceType: 'google_news' } : {}),
+      ...(isGoogleNews ? { sourceType: 'google_news' } : isSocialRss ? { sourceType: 'social_rss', tier: feedMeta.tier || 'primary' } : {}),
       ...(hornMatch ? { hornHighlight: true } : {}),
       editorialPriority,
       url,
@@ -2412,10 +2543,14 @@ function parseRssXml(xmlString, feedMeta, { now = new Date(), maxAgeHours = MAX_
 
 async function fetchRssFeedItems(
   feedMeta,
-  { fetchImpl = fetch, timeoutMs = RSS_FETCH_TIMEOUT_MS, now = new Date(), activeLeagues = 'ALL', fplPlayers = [], diagnostics = null } = {}
+  { fetchImpl = fetch, timeoutMs, now = new Date(), activeLeagues = 'ALL', fplPlayers = [], diagnostics = null } = {}
 ) {
+  const isSocial =
+    String(feedMeta?.sourceType || '').toLowerCase() === 'social_rss' ||
+    /bsky\.app\/profile\/|mastodon\./i.test(String(feedMeta?.url || ''));
+  const effectiveTimeout = Number.isFinite(Number(timeoutMs)) ? Number(timeoutMs) : isSocial ? SOCIAL_RSS_TIMEOUT_MS : RSS_FETCH_TIMEOUT_MS;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
   const tag = feedMeta.tag || deriveShortTag(feedMeta.sourceName, feedMeta.url);
   try {
     const res = await fetchImpl(feedMeta.url, {
@@ -3865,6 +4000,7 @@ function buildMatchStatCardPayloads(enrichedResults = [], { rawFdResults = [], e
           shots: compactStats.shots || (detail ? [detail.hs ?? 0, detail.as ?? 0] : [0, 0]),
           sot: compactStats.sot || (detail ? [detail.hot ?? 0, detail.aot ?? 0] : [0, 0]),
           passes: compactStats.passes || [0, 0],
+          ...(compactStats.passAcc ? { passAcc: compactStats.passAcc } : {}),
           corners: compactStats.corners || (detail ? [detail.hc ?? 0, detail.ac ?? 0] : [0, 0]),
           fouls: compactStats.fouls || [0, 0],
           saves: compactStats.saves || (detail ? [detail.hsv ?? 0, detail.asv ?? 0] : [0, 0]),
@@ -3884,6 +4020,7 @@ function buildMatchStatCardPayloads(enrichedResults = [], { rawFdResults = [], e
       .map((ev) => ({
         min: ev.min,
         player: ev.og ? `${ev.player} (OG)` : ev.pen ? `${ev.player} (P)` : ev.player,
+        team: ev.team || '',
       }));
 
     seenIds.add(fid);
@@ -4602,6 +4739,39 @@ async function runSportsFeedSync({
     playerCardsSummary = { enabled: true, posted: 0, skipped: cardPlayerPayloads.length, error: cardErr?.message || String(cardErr) };
   }
 
+  let fbStatCardsSummary = { enabled: false, posted: 0, skipped: cardMatchPayloads.length, reason: 'not_run' };
+  let fbPlayerCardsSummary = { enabled: false, posted: 0, skipped: cardPlayerPayloads.length, reason: 'not_run' };
+  try {
+    fbStatCardsSummary = await publishMatchStatCardsToFacebook({
+      db,
+      matches: cardMatchPayloads,
+      env,
+      dryRun,
+      evalMode,
+      shadowMode,
+      fetchImpl,
+      logger,
+    });
+  } catch (fbErr) {
+    if (logger?.warn) logger.warn('[Fiska Facebook] Match stat cards batch error:', fbErr?.message || String(fbErr));
+    fbStatCardsSummary = { enabled: true, posted: 0, skipped: cardMatchPayloads.length, error: fbErr?.message || String(fbErr) };
+  }
+  try {
+    fbPlayerCardsSummary = await publishPlayerCardsToFacebook({
+      db,
+      players: cardPlayerPayloads,
+      env,
+      dryRun,
+      evalMode,
+      shadowMode,
+      fetchImpl,
+      logger,
+    });
+  } catch (fbErr) {
+    if (logger?.warn) logger.warn('[Fiska Facebook] Player spotlight cards batch error:', fbErr?.message || String(fbErr));
+    fbPlayerCardsSummary = { enabled: true, posted: 0, skipped: cardPlayerPayloads.length, error: fbErr?.message || String(fbErr) };
+  }
+
   return {
     ok: true,
     evalMode: Boolean(evalMode),
@@ -4616,6 +4786,8 @@ async function runSportsFeedSync({
     tables: tablesSummary,
     statCards: statCardsSummary,
     playerCards: playerCardsSummary,
+    fbStatCards: fbStatCardsSummary,
+    fbPlayerCards: fbPlayerCardsSummary,
     plUclSources: plUclSourceStatus,
     plUclFormulaCount,
     fetched: allFetched.length,
@@ -4815,6 +4987,10 @@ module.exports = {
   applyEditorialCooldownAndBudget,
   enrichRssArticleWithPlayerContext,
   buildPlEditorialStories,
+  SOCIAL_RSS_FEEDS,
+  scrubSocialRssText,
+  deriveSocialRssTitle,
+  dedupeSocialRssItems,
   parseRssXml,
   fetchRssFeedItems,
   translateWireItem,

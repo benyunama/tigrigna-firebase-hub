@@ -7,8 +7,8 @@
     "node": "20"
   },
   "scripts": {
-    "lint": "node --check index.js && node --check gateway-utils.js && node --check entities-normalizer.js && node --check tigrigna-nlg-templates.js && node --check player-enricher.js && node --check story-angle-engine.js && node --check angle-engine-v2.js && node --check thesportsdb.js && node --check people-resolver.js && node --check stat-post-guard.js && node --check meaning-check.js && node --check fact-first-news.js && node --check pl-ucl-data-sources.js && node --check publishing-guards.js && node --check match-card-renderer.js && node --check player-card-renderer.js && node --check sports-feed.js && node --check telegram-publisher.js && node --check test-gateway.js && node --check test-sports-feed.js && node --check test-telegram.js && node --check test-guards.js && node --check test-angles.js",
-    "test": "node test-gateway.js && node test-sports-feed.js && node test-telegram.js && node test-guards.js && node test-angles.js",
+    "lint": "node --check index.js && node --check gateway-utils.js && node --check entities-normalizer.js && node --check tigrigna-nlg-templates.js && node --check player-enricher.js && node --check story-angle-engine.js && node --check angle-engine-v2.js && node --check thesportsdb.js && node --check people-resolver.js && node --check stat-post-guard.js && node --check meaning-check.js && node --check fact-first-news.js && node --check pl-ucl-data-sources.js && node --check publishing-guards.js && node --check match-card-renderer.js && node --check player-card-renderer.js && node --check sports-feed.js && node --check telegram-publisher.js && node --check facebook-publisher.js && node --check test-gateway.js && node --check test-sports-feed.js && node --check test-telegram.js && node --check test-facebook.js && node --check test-guards.js && node --check test-angles.js",
+    "test": "node test-gateway.js && node test-sports-feed.js && node test-telegram.js && node test-facebook.js && node test-guards.js && node test-angles.js",
     "build": "npm run lint && npm test"
   },
   "dependencies": {

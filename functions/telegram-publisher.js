@@ -325,12 +325,12 @@ function resolveStoryEmoji(article) {
 }
 
 const LEAGUE_META_TG = Object.freeze({
-  PL: { flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', nameTi: 'ፕሪምየር ሊግ', hashtag: '#ፕሪምየር_ሊግ' },
-  PD: { flag: '🇪🇸', nameTi: 'ላ ሊጋ', hashtag: '#ላ_ሊጋ' },
-  LIGA: { flag: '🇪🇸', nameTi: 'ላ ሊጋ', hashtag: '#ላ_ሊጋ' },
-  SA: { flag: '🇮🇹', nameTi: 'ሰሪ ኣ', hashtag: '#ሰሪ_ኣ' },
-  SERA: { flag: '🇮🇹', nameTi: 'ሰሪ ኣ', hashtag: '#ሰሪ_ኣ' },
-  CL: { flag: '⭐', nameTi: 'ሻምፒዮንስ ሊግ', hashtag: '#ሻምፒዮንስ_ሊግ' },
+  PL: { flag: '🏴󠁧󠁢󠁥󠁮󠁧󠁿', nameTi: 'ፕሪምየር ሊግ', hashtag: '#PremierLeague' },
+  PD: { flag: '🇪🇸', nameTi: 'ላ ሊጋ', hashtag: '#LaLiga' },
+  LIGA: { flag: '🇪🇸', nameTi: 'ላ ሊጋ', hashtag: '#LaLiga' },
+  SA: { flag: '🇮🇹', nameTi: 'ሰሪ ኣ', hashtag: '#SerieA' },
+  SERA: { flag: '🇮🇹', nameTi: 'ሰሪ ኣ', hashtag: '#SerieA' },
+  CL: { flag: '⭐', nameTi: 'ሻምፒዮንስ ሊግ', hashtag: '#ChampionsLeague' },
 });
 
 function resolveLeagueMetaForTelegram(article) {
@@ -434,32 +434,26 @@ function formatTelegramPostHtml(article, { includeReviewHeader = false, adminEdi
     lines.push(escapeTelegramHtml(contextLine));
   }
 
-  // Line 3: meta (league flag + league name · badge · full outlet name)
+  // Line 3 (optional): badge · outlet name (no country flag or league name — hashtag carries the league)
   const lgMeta = resolveLeagueMetaForTelegram(article);
   const stTag = String(article?.storyTag || '').trim().toUpperCase();
   const badgePart =
     stTag === 'RUMOR' ? '🟡 ወረ' : stTag === 'OFFICIAL' ? '✅ ወግዓዊ' : stTag === 'INJURY' ? '🚑 መጉዳእቲ' : '';
   const outletFull = resolveSourceCreditLabel(article);
-  const metaParts = [`${lgMeta.flag} ${lgMeta.nameTi}`];
+  const metaParts = [];
   if (badgePart) metaParts.push(badgePart);
   if (outletFull && isRssNewsArticle(article)) metaParts.push(outletFull);
-  lines.push(escapeTelegramHtml(metaParts.join(' · ')));
+  if (metaParts.length > 0) {
+    lines.push(escapeTelegramHtml(metaParts.join(' · ')));
+  }
 
-  // Line 4: fiskasport.com/n/{id} (or /m/{fixtureId}) — no @FiskaSport
+  // Line 4: Clean homepage CTA link
   const artId = String(article?.id || article?.articleId || '').trim();
-  const isMatch = String(article?.type || '').toUpperCase() === 'MATCH' && article?.fixtureId;
-  const pageUrl = isMatch
-    ? `${FISKA_SPORT_WEB_URL}m/${encodeURIComponent(article.fixtureId)}`
-    : artId
-      ? `${FISKA_SPORT_WEB_URL}n/${encodeURIComponent(artId)}`
-      : FISKA_SPORT_WEB_URL;
-  const displayUrl = pageUrl.replace(/^https?:\/\//, '');
-
   if (adminEditLink && artId) {
     const editUrl = `${FISKA_SPORT_WEB_URL}?admin=1&article=${encodeURIComponent(artId)}`;
-    lines.push(`🌐 <a href="${escapeTelegramHtml(pageUrl)}">${escapeTelegramHtml(displayUrl)}</a> · <a href="${escapeTelegramHtml(editUrl)}">✏️ Edit</a>`);
+    lines.push(`ዝርዝር ሓበሬታ ኣብ: <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a> · <a href="${escapeTelegramHtml(editUrl)}">✏️ Edit</a>`);
   } else {
-    lines.push(`🌐 <a href="${escapeTelegramHtml(pageUrl)}">${escapeTelegramHtml(displayUrl)}</a>`);
+    lines.push(`ዝርዝር ሓበሬታ ኣብ: <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`);
   }
 
   if (lgMeta.hashtag) {
@@ -1376,11 +1370,11 @@ async function sendTelegramPhoto({
 }
 
 function formatMatchStatCardCaptionHtml(match = {}) {
-  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
+  const { trClubTi } = require('./tigrigna-nlg-templates');
   const comp = String(match?.comp || match?.competition || 'PL').toUpperCase();
+  const lgMeta = resolveLeagueMetaForTelegram({ tag: comp, comp });
   const homeTi = trClubTi(match.home || '');
   const awayTi = trClubTi(match.away || '');
-  const compTi = trCompTi(comp);
   const scorersStr = (Array.isArray(match.scorers) ? match.scorers : [])
     .slice(0, 5)
     .map((s) => `${s.min ? `${s.min}' ` : ''}${s.player || ''}`)
@@ -1389,8 +1383,9 @@ function formatMatchStatCardCaptionHtml(match = {}) {
 
   return [
     `<b>${DEFAULT_FISKA_BRAND_TI}</b> | 📊 <b>${escapeTelegramHtml(homeTi)} ${match.homeScore}ብ${match.awayScore} ${escapeTelegramHtml(awayTi)}</b>`,
-    scorersStr ? `${escapeTelegramHtml(compTi)} · ${escapeTelegramHtml(scorersStr)}` : escapeTelegramHtml(compTi),
-    `🌐 <a href="${FISKA_SPORT_WEB_URL}?tab=results">fiskasport.com</a>`,
+    ...(scorersStr ? [escapeTelegramHtml(scorersStr)] : []),
+    `ዝርዝር ሓበሬታ ኣብ: <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`,
+    ...(lgMeta.hashtag ? [lgMeta.hashtag] : []),
   ].join('\n');
 }
 
@@ -1506,17 +1501,19 @@ async function publishMatchStatCardsToTelegram({
 }
 
 function formatPlayerCardCaptionHtml(player = {}) {
-  const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
+  const { trClubTi } = require('./tigrigna-nlg-templates');
   const mode = String(player.mode || 'MOTM').toUpperCase();
   const badgeTi = mode === 'TOP_SCORER' ? 'መራሒ ሸቶታት' : 'ኮኾብ ጸወታ';
   const name = escapeTelegramHtml(player.nameTi || player.name || 'Player');
   const clubTi = escapeTelegramHtml(trClubTi(player.club || player.team || ''));
-  const compTi = escapeTelegramHtml(trCompTi(player.comp || player.competition || 'PL'));
+  const comp = String(player.comp || player.competition || 'PL').toUpperCase();
+  const lgMeta = resolveLeagueMetaForTelegram({ tag: comp, comp });
   const stats = `${player.goals ?? 0} ሸቶ · ${player.assists ?? 0} ሓገዝ · ${player.shots ?? 0} ፈተነታት · ${player.minutes ?? 90}'`;
   return [
     `<b>${DEFAULT_FISKA_BRAND_TI}</b> | ⭐ <b>${badgeTi}፡ ${name} (${clubTi})</b>`,
-    `${compTi} · ${escapeTelegramHtml(stats)}`,
-    `🌐 <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`,
+    escapeTelegramHtml(stats),
+    `ዝርዝር ሓበሬታ ኣብ: <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`,
+    ...(lgMeta.hashtag ? [lgMeta.hashtag] : []),
   ].join('\n');
 }
 

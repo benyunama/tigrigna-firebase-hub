@@ -110,6 +110,8 @@
     plClub: 'ALL',
     plPos: 'ALL',
     plQuery: '',
+    sbQuery: '',
+    tblQuery: '',
     plSort: '',
     plDir: 'desc',
     plLimit: 50,
@@ -172,7 +174,7 @@
     {
       ti: 'ጋንታ ኣብ መወዳእታ ዓመት ካብ ላዕለዋይ ሊግ ናብ ታሕተዋይ ሊግ ምውራድ እንታይ ይበሃል?',
       en: 'What is dropping to a lower division at season end called?',
-      optsTi: ['ምውራድ ሊግ (Relegation)', 'ብልቓሕ (Loan)', 'ቅጽዓት ፍጹም (Penalty)', 'ፍልልይ ሸቶ (GD)'],
+      optsTi: ['ምውራድ ሊግ (Relegation)', 'ብልቓሕ (Loan)', 'ቅጽዓት ፍጹም (Penalty)', 'ጸብለልታ ሸቶ (GD)'],
       optsEn: ['Relegation', 'Loan', 'Penalty', 'Goal Difference'],
       ans: 0,
     },
@@ -232,7 +234,7 @@
     ['xPTS', 'ዝተጸበየ ነጥቢ', 'Expected Points — league points a club should earn based on chances created and conceded.'],
     ['Elo', 'ደረጃ ሓይሊ', 'ClubElo strength rating measuring long-term club power; 100+ gap flags a major upset.'],
     ['Clean Sheet', 'ሸቶ ዘይተመዝገቦ', 'Match finished by a goalkeeper or defender without conceding a goal.'],
-    ['Goal Diff (GD)', 'ፍልልይ ሸቶ', 'Goals scored minus goals conceded; used to break ties in league tables.'],
+    ['Goal Diff (GD)', 'ጸብለልታ ሸቶ', 'Goals scored minus goals conceded; used to break ties in league tables.'],
     ['Relegation', 'ምውራድ ሊግ', 'Dropping into a lower division at the end of the season (bottom 3 in the Premier League).'],
     ['Offside', 'ኦፍሳይድ', 'Attacker positioned closer to the goal line than the second-last opponent when played through.'],
     ['VAR', 'ዳኛ ቪድዮ (VAR)', 'Video Assistant Referee reviewing goals, penalties, red cards, and mistaken identity.'],
@@ -261,7 +263,7 @@
 
   function sourceTooltip(it) {
     if (it.sourceType === 'leon-data' || it.type === 'MATCH') {
-      return 'Verified Data · ' + (it.src || 'LEON Football');
+      return 'Verified Data · ' + (it.src || 'Fiska Sport');
     }
     const t = String(it.tag || '').toUpperCase();
     const s = String(it.src || t || 'Football News');
@@ -811,13 +813,15 @@
   }
 
   function shareText(text, btnEl) {
-    const payload = String(text || '').trim() + '\n' + SITE_URL;
+    const brandHead = S.lang === 'ti' ? 'ፊስካ ስፖርት | FISKA SPORT' : 'FISKA SPORT | ፊስካ ስፖርት';
+    const raw = String(text || '').trim();
+    const payload = (raw.startsWith('ፊስካ ስፖርት') || raw.startsWith('FISKA SPORT') ? raw : brandHead + '\n' + raw) + '\n' + SITE_URL + '/';
     if (window.LeonFootballAndroid && typeof window.LeonFootballAndroid.shareText === 'function') {
-      window.LeonFootballAndroid.shareText('LEON FOOTBALL', payload);
+      window.LeonFootballAndroid.shareText('ፊስካ ስፖርት | FISKA SPORT', payload);
       return;
     }
     if (navigator.share) {
-      navigator.share({ title: 'LEON FOOTBALL', text: payload }).catch(() => {});
+      navigator.share({ title: 'ፊስካ ስፖርት | FISKA SPORT', text: payload, url: SITE_URL + '/' }).catch(() => {});
       return;
     }
     const flash = (lbl) => {
@@ -1034,16 +1038,58 @@
 
   const ACTIVE_RESULTS_LEAGUES = new Set(['PL', 'PD', 'SA']);
 
+  const ABBR_GLOSSARY_TI = [
+    ['xG', 'ዝተጸበየ ሸቶ'],
+    ['xA', 'ዝተጸበየ ሓገዝ'],
+    ['CS', 'ንጹህ መርበብ / ሸቶ ዘይተቐበለ'],
+    ['SV', 'ምድሓን ሸቶ'],
+    ['YC', 'ብጫ ካርድ'],
+    ['RC', 'ቀይሕ ካርድ'],
+    ['G', 'ሸቶታት'],
+    ['A', 'ሓገዝ'],
+    ['MP', 'ግጥማት'],
+    ['GD', 'ጸብለልታ ሸቶ'],
+    ['PTS', 'ነጥቢ'],
+    ['FORM', 'ውጽኢት ናይ ዝሓለፉ 5 ግጥማት (ዓ=ዓወት, ማ=ማዕረ, ስ=ስዕረት)'],
+  ];
+
+  function renderAbbrGlossaryHtml(ti) {
+    const title = ti ? 'መግለጺ ኣሕጽሮተ-ቃላት (xG, xA, CS, GD, FORM...)' : 'Tigrigna Abbreviations Guide (xG, xA, CS, GD, FORM...)';
+    return (
+      '<details class="abbr-gloss">' +
+      '<summary>' + esc(title) + '</summary>' +
+      '<div class="abbr-grid">' +
+      ABBR_GLOSSARY_TI.map(
+        ([k, v]) => '<div class="abbr-item"><b>' + esc(k) + '</b><span>' + esc(v) + '</span></div>'
+      ).join('') +
+      '</div></details>'
+    );
+  }
+
   function renderScoreboard(mode) {
     const rawAll = mode === 'RESULTS' ? S.scoreboard.results : S.scoreboard.fixtures;
     const all = (Array.isArray(rawAll) ? rawAll : []).filter((m) => ACTIVE_RESULTS_LEAGUES.has(String(m?.comp || '').toUpperCase()));
     renderLeagueBar(all);
-    const list = S.league === 'ALL' ? all : all.filter((m) => m.comp === S.league);
+    const q = String(S.sbQuery || '').trim().toLowerCase();
+    const byLg = S.league === 'ALL' ? all : all.filter((m) => m.comp === S.league);
+    const list = q
+      ? byLg.filter((m) => {
+          const hay = (String(m.home || '') + ' ' + String(m.away || '') + ' ' + trClub(m.home) + ' ' + trClub(m.away)).toLowerCase();
+          return hay.includes(q);
+        })
+      : byLg;
     if ($('meta')) $('meta').textContent = '';
+
+    const ti = S.lang === 'ti';
+    const searchHtml =
+      '<div class="pl-ctl"><input id="sbSearch" class="pl-search" type="search" autocomplete="off" placeholder="' +
+      esc(ti ? 'ጋንታ ድለ (ብትግርኛ ወይ እንግሊዝ)...' : 'Filter matches by club...') +
+      '" value="' + esc(S.sbQuery) + '"></div>';
 
     if (!list.length) {
       $('wire').innerHTML =
-        '<div class="empty">NO ' + mode + ' AVAILABLE YET — RUN SYNC TO REFRESH FROM FOOTBALL-DATA.ORG</div>';
+        searchHtml +
+        '<div class="empty">' + (q ? (ti ? 'ዝተረኽበ ጸወታ የለን' : 'No matching fixtures/results') : 'NO ' + mode + ' AVAILABLE YET — RUN SYNC TO REFRESH FROM FOOTBALL-DATA.ORG') + '</div>';
       return;
     }
 
@@ -1088,12 +1134,7 @@
       .join('');
 
     $('wire').innerHTML =
-      '<div class="sb-note">' +
-      '<span>' + esc(mode) + ' · ' + esc(S.lang === 'ti' ? 'ትግርኛ' : 'ENGLISH') + ' · TAP ROW FOR MATCH CENTER</span>' +
-      '<span>SOURCE: <a href="' + FD_SITE + '" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a>' +
-      (S.scoreboard.updatedAt ? ' · ' + esc(shortDate(S.scoreboard.updatedAt)) : '') +
-      '</span>' +
-      '</div>' +
+      searchHtml +
       '<div class="sb-wrap"><table class="sb-tbl">' +
       '<thead><tr><th>COMP</th><th>' + (isRes ? 'STATUS' : 'TIME') + '</th><th class="sb-home">HOME</th><th class="sb-sc">' + (isRes ? 'SCORE' : 'KO') + '</th><th>AWAY</th><th class="sb-ht">' + (isRes ? 'HT' : 'ROUND') + '</th><th></th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>';
@@ -1114,12 +1155,17 @@
       return;
     }
     if (!avail.includes(S.tblLeague)) S.tblLeague = avail[0];
-    const rows = lgMap[S.tblLeague] || [];
-    const totalTeams = rows.length;
+    const allRows = lgMap[S.tblLeague] || [];
+    const qTbl = String(S.tblQuery || '').trim().toLowerCase();
+    const rows = qTbl
+      ? allRows.filter((r) => (String(r.team || '') + ' ' + trClub(r.team)).toLowerCase().includes(qTbl))
+      : allRows;
+    const totalTeams = allRows.length;
     const isUcl = S.tblLeague === 'CL';
     const topCut = isUcl ? 8 : 4;
     const relStart = isUcl ? 999 : totalTeams >= 20 ? 18 : Math.max(16, totalTeams - 2);
     const lgLabel = lgBadge(S.tblLeague);
+    const ti = S.lang === 'ti';
 
     const subBar =
       '<div class="pl-sub">' +
@@ -1131,7 +1177,10 @@
             '</button>'
         )
         .join('') +
-      '</div>';
+      '</div>' +
+      '<div class="pl-ctl"><input id="tblSearch" class="pl-search" type="search" autocomplete="off" placeholder="' +
+      esc(ti ? 'ክለብ ድለ...' : 'Filter clubs in table...') +
+      '" value="' + esc(S.tblQuery) + '"></div>';
 
     const shareSummary =
       lgLabel + ' TOP 6:\n' +
@@ -1164,8 +1213,9 @@
     $('wire').innerHTML =
       subBar +
       '<div class="sb-wrap"><table class="sb-tbl">' +
-      '<thead><tr><th>#</th><th>CLUB</th><th class="pl-num">P</th><th class="pl-num">W</th><th class="pl-num">D</th><th class="pl-num">L</th><th class="pl-num">GD</th><th class="pl-num">PTS</th><th>FORM</th></tr></thead>' +
+      '<thead><tr><th>#</th><th>' + (ti ? 'ክለብ' : 'CLUB') + '</th><th class="pl-num" title="ግጥማት">MP</th><th class="pl-num" title="ዓወት">W</th><th class="pl-num" title="ማዕረ">D</th><th class="pl-num" title="ስዕረት">L</th><th class="pl-num" title="ጸብለልታ ሸቶ">GD</th><th class="pl-num" title="ነጥቢ">PTS</th><th title="ውጽኢት ናይ ዝሓለፉ 5 ግጥማት">FORM</th></tr></thead>' +
       '<tbody>' + bodyHtml + '</tbody></table></div>' +
+      renderAbbrGlossaryHtml(ti) +
       '<div class="pl-foot">' +
       '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE]</button>' +
       '<span>SOURCE: <a href="' + FD_SITE + '" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a>' +
@@ -2056,6 +2106,10 @@
         .join('') +
       '</div>' +
       (r.nw ? '<div class="pl-card-nw">' + esc(r.nw) + '</div>' : '') +
+      '<div class="pl-abbr-inline">' +
+      '<b>' + (ti ? 'መግለጺ ኣሕጽሮተ-ቃላት፡ ' : 'Row Key (TI): ') + '</b>' +
+      '<span><b>xG</b>=ዝተጸበየ ሸቶ · <b>xA</b>=ዝተጸበየ ሓገዝ · <b>CS</b>=ንጹህ መርበብ · <b>SV</b>=ምድሓን ሸቶ · <b>YC</b>=ብጫ ካርድ · <b>RC</b>=ቀይሕ ካርድ · <b>PTS</b>=ነጥቢ</span>' +
+      '</div>' +
       '<div class="pl-card-ft">' +
       '<button class="sb-shr" type="button" data-sbshr="' + esc(playerShare) + '">[SHARE]</button>' +
       '<span>' + (ti ? 'ነዚ ረድፊ ደጊምካ ብምጥዋቕ ዕጸዎ' : 'Tap row again to collapse') + '</span>' +
@@ -2328,6 +2382,7 @@
       subBar +
       ctlBar +
       clubBar +
+      renderAbbrGlossaryHtml(ti) +
       '<div id="plTableHost">' + buildPlTableSectionHtml() + '</div>';
   }
 
@@ -2718,11 +2773,11 @@
       const shareQuiz =
         quizSt.streak > 0
           ? ti
-            ? 'LEON Football ዕለታዊ ሕቶ፡ ' + quizSt.streak + ' መዓልቲ ተኸታታሊ ዓወት!'
-            : 'LEON Football Daily Quiz: ' + quizSt.streak + '-day streak!'
+            ? 'ፊስካ ስፖርት ዕለታዊ ሕቶ፡ ' + quizSt.streak + ' መዓልቲ ተኸታታሊ ዓወት!'
+            : 'Fiska Sport Daily Quiz: ' + quizSt.streak + '-day streak!'
           : ti
-            ? 'LEON Football ዕለታዊ ሕቶ ኩዕሶ እግሪ ተጻዊተ!'
-            : 'Just played the LEON Football Daily Quiz!';
+            ? 'ፊስካ ስፖርት ዕለታዊ ሕቶ ኩዕሶ እግሪ ተጻዊተ!'
+            : 'Just played the Fiska Sport Daily Quiz!';
       const statusMsg = todayAns
         ? todayAns.ok
           ? ti ? '✓ ቅኑዕ መልሲ! · ተኸታታሊ: ' + quizSt.streak + ' መዓልቲ' : '✓ CORRECT! · QUIZ STREAK: ' + quizSt.streak + 'D'
@@ -2909,6 +2964,7 @@
     S.itemLang = {};
     $('langTi').classList.toggle('on', l === 'ti');
     $('langEn').classList.toggle('on', l === 'en');
+    if ($('ftrSlogan')) $('ftrSlogan').textContent = l === 'ti' ? '24/7 ዜናታት ስፖርት' : '24/7 Sports News';
     render();
   }
 
@@ -3123,6 +3179,22 @@
       S.plLimit = 50;
       S.openPlayer = 0;
       renderPlTableOnly();
+      return;
+    }
+    if (e.target && e.target.id === 'sbSearch') {
+      const pos = e.target.selectionStart || 0;
+      S.sbQuery = e.target.value || '';
+      renderScoreboard(S.filter);
+      const inp = $('sbSearch');
+      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+      return;
+    }
+    if (e.target && e.target.id === 'tblSearch') {
+      const pos = e.target.selectionStart || 0;
+      S.tblQuery = e.target.value || '';
+      renderTables();
+      const inp = $('tblSearch');
+      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
       return;
     }
     if (e.target && e.target.id === 'admEditTitle') {

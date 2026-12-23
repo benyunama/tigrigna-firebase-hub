@@ -201,9 +201,10 @@ async function runTests() {
   assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡') && !newsHtml.includes('፣'), 'Double punctuation and Amharic comma must be normalized');
   assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');
-  assert.ok(newsHtml.includes('https://fiskasport.com/n/art_mail_1'));
+  assert.ok(newsHtml.includes('ዝርዝር ሓበሬታ ኣብ: <a href="https://fiskasport.com/">fiskasport.com</a>'));
+  assert.ok(!newsHtml.includes('🏴󠁧󠁢󠁥󠁮󠁧󠁿') && !newsHtml.includes('🇪🇸') && !newsHtml.includes('🇮🇹'), 'League country flag must be stripped from Telegram posts');
   assert.ok(!newsHtml.includes('@FiskaSport'), 'Part 17.1: remove @FiskaSport from Telegram footer');
-  assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Web app article link must be the ONLY link in Telegram posts');
+  assert.equal((newsHtml.match(/<a href=/g) || []).length, 1, 'Homepage link must be the ONLY link in Telegram posts');
 
   const breakingHtml = formatTelegramPostHtml({
     type: 'NEWS',
@@ -609,8 +610,9 @@ async function runTests() {
 
   const mCap = formatMatchStatCardCaptionHtml(sampleMatch);
   assert.ok(mCap.includes('<b>ፊስካ ስፖርት</b>'));
-  assert.ok(mCap.includes('https://fiskasport.com/?tab=results'));
-  assert.ok(mCap.includes('>fiskasport.com</a>'));
+  assert.ok(mCap.includes('ዝርዝር ሓበሬታ ኣብ: <a href="https://fiskasport.com/">fiskasport.com</a>'));
+  assert.ok(mCap.includes('#LaLiga'));
+  assert.ok(!mCap.includes('🇪🇸') && !mCap.includes('ላ ሊጋ'));
 
   const pngBuf = renderMatchStatCardPng(sampleMatch);
   assert.ok(Buffer.isBuffer(pngBuf) && pngBuf.length > 20000, `PNG must be > 20 KB, got ${pngBuf.length}`);
@@ -672,7 +674,7 @@ async function runTests() {
   assert.equal(p1.posted, 1);
   assert.equal(p2.posted, 0, 'Duplicate fixtureId must be deduped on second run');
   assert.equal(photoCalls, 1);
-  assert.ok(lastPhotoForm && String(lastPhotoForm.get('caption') || '').includes('https://fiskasport.com/?tab=results'));
+  assert.ok(lastPhotoForm && String(lastPhotoForm.get('caption') || '').includes('ዝርዝር ሓበሬታ ኣብ: <a href="https://fiskasport.com/">fiskasport.com</a>'));
 
   // Verify live sports-feed card payload builders filter strictly to PL/PD/SA matches with stats
   const { buildMatchStatCardPayloads, buildPlayerCardPayloads } = require('./sports-feed');
@@ -808,8 +810,9 @@ async function runTests() {
   const pCap = formatPlayerCardCaptionHtml(samplePlayer);
   assert.ok(pCap.includes('<b>ፊስካ ስፖርት</b>'));
   assert.ok(pCap.includes('ኮኾብ ጸወታ'));
-  assert.ok(pCap.includes('https://fiskasport.com/'));
-  assert.ok(pCap.includes('>fiskasport.com</a>'));
+  assert.ok(pCap.includes('ዝርዝር ሓበሬታ ኣብ: <a href="https://fiskasport.com/">fiskasport.com</a>'));
+  assert.ok(pCap.includes('#LaLiga'));
+  assert.ok(!pCap.includes('🇪🇸') && !pCap.includes('ላ ሊጋ'));
 
   const playerCardStore = { postedCardKeys: [] };
   const mockCardDb = {

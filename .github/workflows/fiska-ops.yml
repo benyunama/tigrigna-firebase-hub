@@ -9,6 +9,7 @@ on:
         type: choice
         options:
           - test-g7-judge
+          - test-social-gemini-dry-run
           - hide-flagged-articles-apply
           - weekly-audit-apply
 
@@ -36,6 +37,15 @@ jobs:
           BT_PROVIDER: ${{ vars.BT_PROVIDER || 'gemini' }}
           BT_API_KEY: ${{ secrets.BT_API_KEY }}
         run: node scripts/test-g7-judge.js
+
+      - name: Run Read-Only Gemini Fact-First Preview on Live Social RSS
+        if: ${{ inputs.job == 'test-social-gemini-dry-run' }}
+        env:
+          EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'gemini' }}
+          EXTRACT_API_KEY: ${{ secrets.EXTRACT_API_KEY }}
+          BT_PROVIDER: ${{ vars.BT_PROVIDER || 'gemini' }}
+          BT_API_KEY: ${{ secrets.BT_API_KEY }}
+        run: node scripts/test-social-gemini-dry-run.js
 
       - name: Run G11 Hide Flagged Articles (hide-flagged-articles.js --apply)
         if: ${{ inputs.job == 'hide-flagged-articles-apply' }}

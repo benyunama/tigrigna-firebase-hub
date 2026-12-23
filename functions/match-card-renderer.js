@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { Resvg } = require('@resvg/resvg-js');
 const { trClubTi, trCompTi } = require('./tigrigna-nlg-templates');
+const { resolvePersonTi } = require('./people-resolver');
 
 const ASSETS_DIR = path.resolve(__dirname, 'assets');
 const FONTS_DIR = path.resolve(__dirname, 'assets/fonts');
@@ -59,10 +60,23 @@ const STAT_ROWS_TI = Object.freeze([
   { key: 'shots', labelTi: 'ፈተነታት', suffix: '' },
   { key: 'sot', labelTi: 'ናብ ሸቶ ዝቐንዑ', suffix: '' },
   { key: 'passes', labelTi: 'ቅብብል ኩዕሶ', suffix: '' },
+  { key: 'passAcc', labelTi: 'ውጽኢታውነት ቅብብል', suffix: '%', optional: true },
   { key: 'corners', labelTi: 'ኩርናዕ', suffix: '' },
   { key: 'fouls', labelTi: 'ጥሕሰት', suffix: '' },
   { key: 'saves', labelTi: 'ምድሓን ሸቶ', suffix: '' },
 ]);
+
+function trPlayerNameTi(rawName) {
+  const s = String(rawName || '').trim();
+  if (!s) return '';
+  if (/^[\u1200-\u137F\s.'’-]+$/.test(s)) return s;
+  const tagMatch = s.match(/\s*(\((?:P|OG|Pen)\))\s*$/i);
+  const base = tagMatch ? s.slice(0, tagMatch.index).trim() : s;
+  const suffix = tagMatch ? (/\(OG\)/i.test(tagMatch[1]) ? ' (ናብ ገዛእ ሸቶ)' : ' (ፍጹም)') : '';
+  const res = resolvePersonTi(base, { persist: false });
+  const ti = (res && res.ti) ? res.ti : base;
+  return `${ti}${suffix}`;
+}
 
 function escapeXml(raw) {
   return String(raw ?? '')
@@ -195,22 +209,48 @@ function buildMatchStatCardSvg(match = {}, { homeCrestDataUri = '', awayCrestDat
       ? `1ይ እብረ ${Number(rawHtHome)}-${Number(rawHtAway)}`
       : '';
 
-  // Scorers with gold minutes
+  // Scorers with gold minutes — grouped under their team side when `team` ('h'/'a'/'home'/'away') is provided
   const scorers = Array.isArray(match.scorers) ? match.scorers : [];
-  const scorerTextParts = scorers.slice(0, 6).map((s) => {
+  const normScorers = scorers.slice(0, 8).map((s) => {
     const min = s.min ? `${s.min}'` : '';
-    const pl = String(s.player || '').trim();
-    return { min, pl };
+    const pl = trPlayerNameTi(s.player || '');
+    const tRaw = String(s.team || s.side || '').trim().toLowerCase();
+    const side = tRaw === 'h' || tRaw === 'home' ? 'h' : tRaw === 'a' || tRaw === 'away' ? 'a' : '';
+    return { min, pl, side };
   });
+  const homeScorers = normScorers.filter((s) => s.side === 'h');
+  const awayScorers = normScorers.filter((s) => s.side === 'a');
+  const hasGroupedScorers = homeScorers.length > 0 || awayScorers.length > 0;
 
-  // 7 proportional stat bars centered in mid-canvas band (y = 639..909)
+  let scorersStripSvg = '';
+  if (hasGroupedScorers) {
+    const fmtSide = (arr) =>
+      arr
+        .slice(0, 4)
+        .map((s, i) => `${i > 0 ? ' · ' : ''}<tspan fill="#f5a623" font-weight="800">${escapeXml(s.min)}</tspan> ${escapeXml(s.pl)}`)
+        .join('');
+    scorersStripSvg = `
+    <rect x="64" y="502" width="952" height="44" rx="14" fill="rgba(7,11,16,0.58)"/>
+    ${homeScorers.length ? `<text x="295" y="530" text-anchor="middle" fill="#f8fafc" font-family="${tiFont}" font-size="17" font-weight="700">${fmtSide(homeScorers)}</text>` : ''}
+    ${awayScorers.length ? `<text x="785" y="530" text-anchor="middle" fill="#f8fafc" font-family="${tiFont}" font-size="17" font-weight="700">${fmtSide(awayScorers)}</text>` : ''}`;
+  } else if (normScorers.length) {
+    scorersStripSvg = `
+    <rect x="70" y="504" width="940" height="42" rx="14" fill="rgba(7,11,16,0.58)"/>
+    <text x="540" y="531" text-anchor="middle" fill="#f8fafc" font-family="${tiFont}" font-size="18" font-weight="600">${normScorers
+      .slice(0, 6)
+      .map((s, i) => `${i > 0 ? '  •  ' : ''}<tspan fill="#f5a623" font-weight="800">${escapeXml(s.min)}</tspan> ${escapeXml(s.pl)}`)
+      .join('')}</text>`;
+  }
+
+  // Proportional stat bars centered in mid-canvas band (7 or 8 rows when passAcc % is provided)
   const stats = match.stats || {};
-  const statSectionY = 599;
-  const rowStep = 44;
+  const activeStatRows = STAT_ROWS_TI.filter((row) => !row.optional || (Array.isArray(stats[row.key]) && stats[row.key].length >= 2));
+  const statSectionY = activeStatRows.length >= 8 ? 588 : 599;
+  const rowStep = activeStatRows.length >= 8 ? 40 : 44;
   const barTrackHalf = 326;
   let statBarsSvg = '';
 
-  STAT_ROWS_TI.forEach((row, idx) => {
+  activeStatRows.forEach((row, idx) => {
     const pair = Array.isArray(stats[row.key]) ? stats[row.key] : [0, 0];
     const hVal = parseStatNumeric(pair[0]);
     const aVal = parseStatNumeric(pair[1]);
@@ -221,35 +261,37 @@ function buildMatchStatCardSvg(match = {}, { homeCrestDataUri = '', awayCrestDat
     const aPct = sum > 0 ? Math.max(0.06, Math.min(0.94, aVal / sum)) : 0.5;
     const hW = Math.round(barTrackHalf * hPct);
     const aW = Math.round(barTrackHalf * aPct);
-    const y = statSectionY + 40 + idx * rowStep;
+    const y = statSectionY + 38 + idx * rowStep;
 
     statBarsSvg += `
     <g transform="translate(0, ${y})">
-      <text x="148" y="0" text-anchor="end" fill="#ffffff" font-family="${latinFont}" font-size="24" font-weight="800">${escapeXml(hDisp)}</text>
-      <text x="540" y="0" text-anchor="middle" fill="#f1f5f9" font-family="${tiFont}" font-size="22" font-weight="700">${escapeXml(row.labelTi)}</text>
-      <text x="932" y="0" text-anchor="start" fill="#ffffff" font-family="${latinFont}" font-size="24" font-weight="800">${escapeXml(aDisp)}</text>
-      <rect x="206" y="10" width="${barTrackHalf}" height="10" rx="5" fill="rgba(255,255,255,0.12)"/>
-      <rect x="548" y="10" width="${barTrackHalf}" height="10" rx="5" fill="rgba(255,255,255,0.12)"/>
-      <rect x="${532 - hW}" y="10" width="${hW}" height="10" rx="5" fill="url(#homeBarGrad)"/>
-      <rect x="548" y="10" width="${aW}" height="10" rx="5" fill="url(#awayBarGrad)"/>
+      <text x="148" y="0" text-anchor="end" fill="#ffffff" font-family="${latinFont}" font-size="23" font-weight="800">${escapeXml(hDisp)}</text>
+      <text x="540" y="0" text-anchor="middle" fill="#f1f5f9" font-family="${tiFont}" font-size="21" font-weight="700">${escapeXml(row.labelTi)}</text>
+      <text x="932" y="0" text-anchor="start" fill="#ffffff" font-family="${latinFont}" font-size="23" font-weight="800">${escapeXml(aDisp)}</text>
+      <rect x="206" y="9" width="${barTrackHalf}" height="9" rx="4.5" fill="rgba(255,255,255,0.12)"/>
+      <rect x="548" y="9" width="${barTrackHalf}" height="9" rx="4.5" fill="rgba(255,255,255,0.12)"/>
+      <rect x="${532 - hW}" y="9" width="${hW}" height="9" rx="4.5" fill="url(#homeBarGrad)"/>
+      <rect x="548" y="9" width="${aW}" height="9" rx="4.5" fill="url(#awayBarGrad)"/>
     </g>`;
   });
 
-  // Starting lineups inside the two baked bottom glass panels (NO SVG box rectangles drawn)
-  const hLineup = Array.isArray(match.homeLineup)
+  // Starting lineups inside the two baked bottom glass panels (rendered in Tigrigna)
+  const hLineupRaw = Array.isArray(match.homeLineup)
     ? match.homeLineup
     : Array.isArray(match.homeXI)
       ? match.homeXI
       : [];
-  const aLineup = Array.isArray(match.awayLineup)
+  const aLineupRaw = Array.isArray(match.awayLineup)
     ? match.awayLineup
     : Array.isArray(match.awayXI)
       ? match.awayXI
       : [];
+  const hLineup = hLineupRaw.map(trPlayerNameTi).filter(Boolean);
+  const aLineup = aLineupRaw.map(trPlayerNameTi).filter(Boolean);
   let lineupsSvg = '';
   if (hLineup.length > 0 || aLineup.length > 0) {
-    const hLines = wrapItemsWithSep(hLineup, ' • ', 42, 4);
-    const aLines = wrapItemsWithSep(aLineup, ' • ', 42, 4);
+    const hLines = wrapItemsWithSep(hLineup, ' • ', 36, 4);
+    const aLines = wrapItemsWithSep(aLineup, ' • ', 36, 4);
     const hForm = match.homeFormation ? ` [${match.homeFormation}]` : '';
     const aForm = match.awayFormation ? ` [${match.awayFormation}]` : '';
     lineupsSvg = `
@@ -258,11 +300,11 @@ function buildMatchStatCardSvg(match = {}, { homeCrestDataUri = '', awayCrestDat
       <text x="540" y="0" text-anchor="middle" fill="#ffffff" font-family="${tiFont}" font-size="28" font-weight="700">ኣሰላልፋ ተጻወትቲ</text>
       ${homeCrestDataUri ? `<image href="${escapeXml(homeCrestDataUri)}" xlink:href="${escapeXml(homeCrestDataUri)}" x="86" y="34" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>` : ''}
       <text x="132" y="60" fill="#4ade80" font-family="${tiFont}" font-size="21" font-weight="700">${escapeXml(homeTi + hForm)}</text>
-      ${hLines.map((ln, i) => `<text x="86" y="${94 + i * 25}" fill="#f1f5f9" font-family="${latinFont}" font-size="16.5">${escapeXml(ln)}</text>`).join('')}
+      ${hLines.map((ln, i) => `<text x="86" y="${94 + i * 25}" fill="#f1f5f9" font-family="${tiFont}" font-size="16">${escapeXml(ln)}</text>`).join('')}
 
       ${awayCrestDataUri ? `<image href="${escapeXml(awayCrestDataUri)}" xlink:href="${escapeXml(awayCrestDataUri)}" x="572" y="34" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>` : ''}
       <text x="618" y="60" fill="#f5a623" font-family="${tiFont}" font-size="21" font-weight="700">${escapeXml(awayTi + aForm)}</text>
-      ${aLines.map((ln, i) => `<text x="572" y="${94 + i * 25}" fill="#f1f5f9" font-family="${latinFont}" font-size="16.5">${escapeXml(ln)}</text>`).join('')}
+      ${aLines.map((ln, i) => `<text x="572" y="${94 + i * 25}" fill="#f1f5f9" font-family="${tiFont}" font-size="16">${escapeXml(ln)}</text>`).join('')}
     </g>`;
   }
 
@@ -310,15 +352,8 @@ function buildMatchStatCardSvg(match = {}, { homeCrestDataUri = '', awayCrestDat
   ${renderHeroCrestSvg(855, 388, 145, awayCrestDataUri, awayTla, '#f5a623', latinFont)}
   <text x="855" y="488" text-anchor="middle" fill="#ffffff" font-family="${tiFont}" font-size="32" font-weight="700" filter="url(#crestShadow)">${escapeXml(awayTi)}</text>
 
-  <!-- Scorers Strip inside subtle borderless dark pill (y ≈ 528) -->
-  ${
-    scorerTextParts.length
-      ? `<rect x="70" y="504" width="940" height="42" rx="14" fill="rgba(7,11,16,0.58)"/>
-         <text x="540" y="531" text-anchor="middle" fill="#f8fafc" font-family="${latinFont}" font-size="18.5" font-weight="600">${scorerTextParts
-          .map((s, i) => `${i > 0 ? '  •  ' : ''}<tspan fill="#f5a623" font-weight="800">${escapeXml(s.min)}</tspan> ${escapeXml(s.pl)}`)
-          .join('')}</text>`
-      : ''
-  }
+  <!-- Scorers Strip (team-grouped under home/away sides) -->
+  ${scorersStripSvg}
 
   <!-- Stats Section -->
   <text x="540" y="${statSectionY}" text-anchor="middle" fill="#ffffff" font-family="${tiFont}" font-size="32" font-weight="700">ስታቲስቲክስ ጸወታ</text>
