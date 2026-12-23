@@ -2860,7 +2860,7 @@
 
   async function loadAll(bypass) {
     const btn = $('btnRef');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
 
     const cached = readCache();
     if (cached && Array.isArray(cached.items) && cached.items.length) {
@@ -2870,7 +2870,7 @@
       setUpdated(new Date(cached.ts).toISOString());
       render();
       if (!bypass && Date.now() - cached.ts < CACHE_TTL) {
-        btn.disabled = false;
+        if (btn) btn.disabled = false;
         return;
       }
     } else {
@@ -2906,7 +2906,7 @@
       .catch(() => {});
 
     await Promise.allSettled([artPromise, sbPromise]);
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
   }
 
   async function loadTables(bypass) {
