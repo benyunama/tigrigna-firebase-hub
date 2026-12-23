@@ -62,7 +62,7 @@ const STAT_ROWS_TI = Object.freeze([
   { key: 'passes', labelTi: 'ቅብብል ኩዕሶ', suffix: '' },
   { key: 'passAcc', labelTi: 'ውጽኢታውነት ቅብብል', suffix: '%', optional: true },
   { key: 'corners', labelTi: 'ኩርናዕ', suffix: '' },
-  { key: 'fouls', labelTi: 'ጥሕሰት', suffix: '' },
+  { key: 'fouls', labelTi: 'ጌጋ', suffix: '' },
   { key: 'saves', labelTi: 'ምድሓን ሸቶ', suffix: '' },
 ]);
 

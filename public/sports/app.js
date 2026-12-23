@@ -110,6 +110,8 @@
     plClub: 'ALL',
     plPos: 'ALL',
     plPrice: 'ALL',
+    plOwn: 'ALL',
+    plMin: 'ALL',
     plQuery: '',
     sbQuery: '',
     tblQuery: '',
@@ -1045,10 +1047,10 @@
 
   const ABBR_GLOSSARY_TI = [
     ['G', 'ሸቶታት'],
-    ['A', 'ሓገዝ'],
+    ['A', 'ሓገዝ ንሸቶ'],
     ['MIN', 'ዝተጻወቶ ደቓይቕ'],
     ['xG', 'ዝተጸበየ ሸቶ'],
-    ['xA', 'ዝተጸበየ ሓገዝ'],
+    ['xA', 'ዝተጸበየ ሓገዝ ንሸቶ'],
     ['CS', 'ንጹህ መርበብ / ሸቶ ዘይተቐበለ'],
     ['SV', 'ምድሓን ሸቶ'],
     ['YC', 'ብጫ ካርድ'],
@@ -1741,17 +1743,21 @@
     return dd + '/' + mm + '/' + yyyy + ' ' + hh + ':' + mi;
   }
 
-  function formatShortTimeEat(iso, useEn) {
+  function formatItemTimePartsEat(iso, useEn) {
     const d = iso ? new Date(iso) : null;
-    if (!d || Number.isNaN(d.getTime())) return '';
+    if (!d || Number.isNaN(d.getTime())) return { lead: '', tail: '' };
     const dateStr = formatEatDateTime(iso);
     const diffMs = Math.max(0, Date.now() - d.getTime());
     const mins = Math.floor(diffMs / 60000);
-    if (mins < 2) return (useEn ? 'Just now' : 'ሕጂ') + ' · ' + dateStr;
-    if (mins < 60) return (useEn ? mins + 'm ago' : 'ቅድሚ ' + mins + ' ደቒቕ') + ' · ' + dateStr;
     const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return (useEn ? hrs + 'h ago' : 'ቅድሚ ' + hrs + ' ሰዓት') + ' · ' + dateStr;
-    return dateStr;
+    if (hrs < 48) {
+      let rel = '';
+      if (mins < 2) rel = useEn ? 'Just now' : 'ሕጂ';
+      else if (mins < 60) rel = useEn ? mins + 'm ago' : 'ቅድሚ ' + mins + ' ደቒቕ';
+      else rel = useEn ? hrs + 'h ago' : 'ቅድሚ ' + hrs + ' ሰዓት';
+      return { lead: rel, tail: dateStr };
+    }
+    return { lead: dateStr, tail: '' };
   }
 
   function formatBodyFirstSentenceBold(text, useEn) {
@@ -1899,12 +1905,14 @@
           : '';
 
         const articleHref = '/n/' + encodeURIComponent(it.id);
+        const timeParts = formatItemTimePartsEat(it.publishedAt, useEn);
         const inlineAct =
           ' <span class="act-inline">' +
           tagEl +
           ' <a class="art-open" data-open-art="' + esc(it.id) + '" href="' + esc(articleHref) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a>' +
-          ' <button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">⤴</button>' +
+          ' <button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">Share</button>' +
           (canToggle ? ' <button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
+          (timeParts.tail ? ' <span class="tm-tail">' + esc(timeParts.tail) + '</span>' : '') +
           relHtml +
           adminCtrls +
           '</span>';
@@ -1912,7 +1920,7 @@
         return (
           '<article class="item item-flow" data-aid="' + esc(it.id) + '">' +
           '<p class="body-flow">' +
-          '<span class="tm-inline">' + esc(formatShortTimeEat(it.publishedAt, useEn)) + '</span> ' +
+          '<span class="tm-inline">' + esc(timeParts.lead) + '</span> ' +
           storyBadgeHtml +
           formatBodyFirstSentenceBold(text, useEn) +
           inlineAct +
@@ -2220,7 +2228,7 @@
       (r.nw ? '<div class="pl-card-nw">' + esc(r.nw) + '</div>' : '') +
       '<div class="pl-abbr-inline">' +
       '<b>' + (ti ? 'መግለጺ ኣሕጽሮተ-ቃላት፡ ' : 'Row Key (TI): ') + '</b>' +
-      '<span><b>xG</b>=ዝተጸበየ ሸቶ · <b>xA</b>=ዝተጸበየ ሓገዝ · <b>CS</b>=ንጹህ መርበብ · <b>SV</b>=ምድሓን ሸቶ · <b>YC</b>=ብጫ ካርድ · <b>RC</b>=ቀይሕ ካርድ · <b>PTS</b>=ነጥቢ</span>' +
+      '<span><b>xG</b>=ዝተጸበየ ሸቶ · <b>xA</b>=ዝተጸበየ ሓገዝ ንሸቶ · <b>A</b>=ሓገዝ ንሸቶ · <b>CS</b>=ንጹህ መርበብ · <b>SV</b>=ምድሓን ሸቶ · <b>YC</b>=ብጫ ካርድ · <b>RC</b>=ቀይሕ ካርድ · <b>PTS</b>=ነጥቢ · <b>%own</b>=ዋንነት FPL</span>' +
       '</div>' +
       '<div class="pl-card-ft">' +
       '<button class="sb-shr" type="button" data-sbshr="' + esc(playerShare) + '">[SHARE]</button>' +
@@ -2264,6 +2272,17 @@
         if (S.plPrice === '5_75' && !(pm >= 5 && pm < 7.5)) return false;
         if (S.plPrice === '75_10' && !(pm >= 7.5 && pm <= 10)) return false;
         if (S.plPrice === 'GT10' && !(pm > 10)) return false;
+      }
+      if (S.plOwn && S.plOwn !== 'ALL') {
+        const ow = Number(p.ow) || 0;
+        if (S.plOwn === 'LT5' && !(ow < 5)) return false;
+        if (S.plOwn === '5_20' && !(ow >= 5 && ow <= 20)) return false;
+        if (S.plOwn === 'GT20' && !(ow > 20)) return false;
+      }
+      if (S.plMin && S.plMin !== 'ALL') {
+        const mn = Number(p.m) || 0;
+        if (S.plMin === '450' && !(mn >= 450)) return false;
+        if (S.plMin === '900' && !(mn >= 900)) return false;
       }
       if (q) {
         const hay = (p.n + ' ' + p.fn + ' ' + p.t + ' ' + (PL_CODES_TI[p.t] || '')).toLowerCase();
@@ -2475,6 +2494,17 @@
       '<option value="5_75"' + (S.plPrice === '5_75' ? ' selected' : '') + '>£5m – £7.5m</option>' +
       '<option value="75_10"' + (S.plPrice === '75_10' ? ' selected' : '') + '>£7.5m – £10m</option>' +
       '<option value="GT10"' + (S.plPrice === 'GT10' ? ' selected' : '') + '>' + (ti ? 'ልዕሊ £10m' : 'Over £10m') + '</option>' +
+      '</select>' +
+      '<select id="plOwnSelect" class="pl-select" aria-label="Ownership filter">' +
+      '<option value="ALL"' + (S.plOwn === 'ALL' ? ' selected' : '') + '>' + (ti ? 'ኵሉ %own' : 'All %own') + '</option>' +
+      '<option value="LT5"' + (S.plOwn === 'LT5' ? ' selected' : '') + '>' + (ti ? 'ፍሉያት (<5%)' : 'Differentials (<5%)') + '</option>' +
+      '<option value="5_20"' + (S.plOwn === '5_20' ? ' selected' : '') + '>5% – 20%</option>' +
+      '<option value="GT20"' + (S.plOwn === 'GT20' ? ' selected' : '') + '>' + (ti ? 'ህቡባት (>20%)' : 'Popular (>20%)') + '</option>' +
+      '</select>' +
+      '<select id="plMinSelect" class="pl-select" aria-label="Minutes played filter">' +
+      '<option value="ALL"' + (S.plMin === 'ALL' ? ' selected' : '') + '>' + (ti ? 'ኵሉ ደቓይቕ (MIN)' : 'All Minutes') + '</option>' +
+      '<option value="450"' + (S.plMin === '450' ? ' selected' : '') + '>450+ MIN</option>' +
+      '<option value="900"' + (S.plMin === '900' ? ' selected' : '') + '>900+ MIN</option>' +
       '</select>' +
       '</div>';
 
@@ -3300,6 +3330,16 @@
       S.plLimit = 50;
       S.openPlayer = 0;
       renderPlTableOnly();
+    } else if (id === 'plOwnSelect') {
+      S.plOwn = e.target.value || 'ALL';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlTableOnly();
+    } else if (id === 'plMinSelect') {
+      S.plMin = e.target.value || 'ALL';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlTableOnly();
     }
   });
 
@@ -3627,7 +3667,7 @@
       (srcUrl ? '<div class="art-src" style="margin:12px 0;font-size:13px;"><a href="' + esc(srcUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">' + (useEn ? 'Source: ' : 'ምንጪ: ') + esc(srcName) + ' ↗</a></div>' : '') +
       '<div class="art-act">' +
       '<button class="btn" type="button" id="btnBackFeed">' + (useEn ? '← Back to Feed' : '← ናብ ዜናታት') + '</button>' +
-      '<button class="btn" type="button" id="btnShareArt">⤴ ' + (useEn ? 'Share' : 'ኣካፍል') + '</button>' +
+      '<button class="btn" type="button" id="btnShareArt">Share</button>' +
       '</div></div>' +
       relHtml;
 
