@@ -25,7 +25,7 @@ const {
 } = require('./entities-normalizer');
 const { runPrePublishGuard, resolveMatchWhistleCue, DEFAULT_MERGE_WINDOW_MS } = require('./pre-publish-guard');
 
-const DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN = 50;
+const DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN = 5;
 const MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN = 100;
 const DEFAULT_TELEGRAM_MAX_ARTICLE_AGE_HOURS = 48;
 const MIN_TELEGRAM_EDITORIAL_PRIORITY = 80;
@@ -135,7 +135,10 @@ function resolveTelegramConfig(env = process.env) {
   const explicitDelay = stripSurroundingQuotes(env.TELEGRAM_POST_DELAY_MS || '') !== '';
   const newsMode = parseTelegramNewsMode(env.TELEGRAM_NEWS_MODE);
   const reviewHeaderRaw = stripSurroundingQuotes(env.TELEGRAM_REVIEW_HEADER || '').toLowerCase();
-  const reviewHeader = reviewHeaderRaw !== 'false' && reviewHeaderRaw !== '0' && reviewHeaderRaw !== 'off';
+  const reviewHeader =
+    newsMode === 'public'
+      ? reviewHeaderRaw === 'true' || reviewHeaderRaw === '1' || reviewHeaderRaw === 'on'
+      : reviewHeaderRaw !== 'false' && reviewHeaderRaw !== '0' && reviewHeaderRaw !== 'off';
 
   return {
     botToken,

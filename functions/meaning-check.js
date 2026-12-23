@@ -12,7 +12,7 @@
  *     invented_facts: [], verdict: 'pass' | 'fail' | 'skipped', reason, backTranslationEn }
  */
 
-const FALLBACK_GEMINI_FLASH_MODEL = 'gemini-2.5-flash';
+const FALLBACK_GEMINI_FLASH_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_BT_TIMEOUT_MS = 20000;
 let _cachedNewestFlashModel = null;
 

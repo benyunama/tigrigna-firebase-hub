@@ -61,7 +61,7 @@ jobs:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_MODEL_TAG: ${{ secrets.LLM_MODEL_TAG || 'full100_sft_v5' }}
           TRANSLATION_PROVIDER: ${{ vars.TRANSLATION_PROVIDER || 'modal' }}
-          MAX_TELEGRAM_POSTS_PER_RUN: ${{ vars.MAX_TELEGRAM_POSTS_PER_RUN || 'all' }}
+          MAX_TELEGRAM_POSTS_PER_RUN: ${{ vars.MAX_TELEGRAM_POSTS_PER_RUN || '5' }}
           TELEGRAM_SMART_URGENCY: ${{ vars.TELEGRAM_SMART_URGENCY || 'false' }}
           TELEGRAM_URGENT_CAP_PER_RUN: ${{ vars.TELEGRAM_URGENT_CAP_PER_RUN || '3' }}
           TELEGRAM_FILLER_GAP_MINUTES: ${{ vars.TELEGRAM_FILLER_GAP_MINUTES || '45' }}
@@ -70,7 +70,7 @@ jobs:
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
           TELEGRAM_NEWS_MODE: ${{ vars.TELEGRAM_NEWS_MODE || 'public' }}
-          TELEGRAM_REVIEW_HEADER: ${{ vars.TELEGRAM_REVIEW_HEADER || 'true' }}
+          TELEGRAM_REVIEW_HEADER: ${{ vars.TELEGRAM_REVIEW_HEADER || 'false' }}
           ENABLE_TELEGRAM_STAT_CARDS: ${{ vars.ENABLE_TELEGRAM_STAT_CARDS || 'true' }}
           G1_PHASE: ${{ vars.G1_PHASE || '2' }}
           EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'gemini' }}

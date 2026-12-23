@@ -150,9 +150,9 @@ async function runTests() {
   assert.equal(normalizeJudgeVerdict({ who_did_what_ok: true, polarity_ok: false, numbers_ok: true, entities_ok: true, invented_facts: [], verdict: 'pass' }).verdict, 'fail');
   assert.equal(normalizeTsdbMatch({ idEvent: '123', strLeague: 'Ethiopian Premier League', strHomeTeam: 'Saint George', strAwayTeam: 'Ethiopian Coffee', intHomeScore: '2', intAwayScore: '1' }).fixture.homeScore, 2);
 
-  // 4. Gemini cost-safety pin: default gemini-2.5-flash, thinkingBudget=0, maxOutputTokens=512
+  // 4. Gemini cost-safety pin: default gemini-3.5-flash-lite, thinkingBudget=0, maxOutputTokens=512
   const { runMeaningCheck, DEFAULT_GEMINI_FLASH_MODEL } = require('./meaning-check');
-  assert.equal(DEFAULT_GEMINI_FLASH_MODEL, 'gemini-2.5-flash');
+  assert.equal(DEFAULT_GEMINI_FLASH_MODEL, 'gemini-3.5-flash-lite');
   let capturedUrl = '';
   let capturedBody = null;
   const g7MockRes = await runMeaningCheck(
@@ -193,8 +193,8 @@ async function runTests() {
       },
     }
   );
-  assert.equal(g7MockRes.model, 'gemini-2.5-flash');
-  assert.ok(capturedUrl.includes('/models/gemini-2.5-flash:generateContent'), 'Must pin default URL to gemini-2.5-flash');
+  assert.equal(g7MockRes.model, 'gemini-3.5-flash-lite');
+  assert.ok(capturedUrl.includes('/models/gemini-3.5-flash-lite:generateContent'), 'Must pin default URL to gemini-3.5-flash-lite');
   assert.equal(capturedBody.generationConfig.maxOutputTokens, 512);
   assert.equal(capturedBody.generationConfig.thinkingConfig.thinkingBudget, 0);
 

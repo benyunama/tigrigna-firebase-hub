@@ -91,7 +91,7 @@ async function runTests() {
   assert.equal(normalizeTelegramChatId('t.me/leon_wire'), '@leon_wire');
 
   const defaultCfg = resolveTelegramConfig({});
-  assert.equal(defaultCfg.maxPostsPerRun, 50);
+  assert.equal(defaultCfg.maxPostsPerRun, 5);
   assert.equal(resolveTelegramConfig({ MAX_TELEGRAM_POSTS_PER_RUN: 'all' }).maxPostsPerRun, 100);
 
   const cfg = resolveTelegramConfig({
@@ -743,7 +743,7 @@ async function runTests() {
   const stampedAdminNews = dbAdmin.collections.get('articles').get('g0_news');
   assert.ok(stampedAdminNews.telegramAdminMessageId && !stampedAdminNews.telegramMessageId, 'admin mode must not stamp public telegramMessageId');
 
-  // 11b. public mode: both go to public channel; REVIEW header present by default, removable with TELEGRAM_REVIEW_HEADER=false
+  // 11b. public mode: both go to public channel; REVIEW header defaults to OFF in public mode (opt-in with TELEGRAM_REVIEW_HEADER=true)
   const pubCalls = [];
   const resPub = await publishArticlesToTelegram({
     db: createMockFirestore(g0Arts),
@@ -756,19 +756,19 @@ async function runTests() {
   assert.equal(resPub.posted, 2);
   assert.equal(resPub.newsPostedPublic, 1);
   assert.ok(pubCalls.every((c) => c.chat_id === '@public_chan'));
-  assert.ok(pubCalls.some((c) => c.text.startsWith('🔎 REVIEW · BBC Sport')));
+  assert.ok(pubCalls.every((c) => !c.text.includes('🔎 REVIEW')), 'public mode must NOT print REVIEW header by default');
   assert.ok(pubCalls.every((c) => !c.text.includes('retry=')));
 
-  const pubNoHdrCalls = [];
+  const pubOptInHdrCalls = [];
   await publishArticlesToTelegram({
     db: createMockFirestore(g0Arts),
-    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@public_chan', TELEGRAM_NEWS_MODE: 'public', TELEGRAM_REVIEW_HEADER: 'false' },
+    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@public_chan', TELEGRAM_NEWS_MODE: 'public', TELEGRAM_REVIEW_HEADER: 'true' },
     now,
-    fetchImpl: g0Fetch(pubNoHdrCalls),
+    fetchImpl: g0Fetch(pubOptInHdrCalls),
     sleepImpl: noSleep,
     logger: noopLogger,
   });
-  assert.ok(pubNoHdrCalls.every((c) => !c.text.includes('🔎 REVIEW')));
+  assert.ok(pubOptInHdrCalls.some((c) => c.text.startsWith('🔎 REVIEW · BBC Sport')));
 
   // 11c. off mode: NEWS skipped, MATCH still goes to public channel
   const offCalls = [];
