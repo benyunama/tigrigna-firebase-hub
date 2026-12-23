@@ -93,7 +93,7 @@ async function callGeminiJson({ apiKey, model, prompt, fetchImpl = fetch, timeou
           temperature: 0,
           responseMimeType: 'application/json',
           maxOutputTokens: 512,
-          thinkingConfig: { thinkingBudget: 0 },
+          thinkingConfig: { thinkingLevel: 'MINIMAL' },
         },
       }),
       signal: ctrl.signal,

@@ -196,7 +196,8 @@ async function runTests() {
   assert.equal(g7MockRes.model, 'gemini-3.5-flash-lite');
   assert.ok(capturedUrl.includes('/models/gemini-3.5-flash-lite:generateContent'), 'Must pin default URL to gemini-3.5-flash-lite');
   assert.equal(capturedBody.generationConfig.maxOutputTokens, 512);
-  assert.equal(capturedBody.generationConfig.thinkingConfig.thinkingBudget, 0);
+  assert.equal(capturedBody.generationConfig.thinkingConfig.thinkingLevel, 'MINIMAL');
+  assert.equal(capturedBody.generationConfig.thinkingConfig.thinkingBudget, undefined);
 
   console.log('ALL ANGLE ENGINE v2 (24/136), ZERO-LATIN FACT-FIRST (5x4 + 4 + 50 names) & G7 TESTS PASSED.');
 }
