@@ -13,7 +13,7 @@
  */
 
 const { stripPromoTails, shouldRejectSource, checkFinalScriptAndDialect } = require('./publishing-guards');
-const { callGeminiJson, runMeaningCheck, resolveNewestGeminiFlashModel } = require('./meaning-check');
+const { callGeminiJson, runMeaningCheck, DEFAULT_GEMINI_FLASH_MODEL } = require('./meaning-check');
 const { trClubTi } = require('./tigrigna-nlg-templates');
 const { resolvePersonTi } = require('./people-resolver');
 
@@ -506,7 +506,7 @@ async function runFactFirstShadow(
     return { status: 'skipped', reason: 'missing_extract_api_key', cleanedEn, frame: null, tiText: '', btVerdict: null };
   }
 
-  const modelUsed = cfg.model || (await resolveNewestGeminiFlashModel(cfg.apiKey, { fetchImpl }));
+  const modelUsed = cfg.model || DEFAULT_GEMINI_FLASH_MODEL;
   const prompt = buildExtractionPrompt(cleanedEn, { sourceOutlet, sourceUrl, publishedAt });
   const frame = await callGeminiJson({ apiKey: cfg.apiKey, model: modelUsed, prompt, fetchImpl });
   frame.source_outlet = frame.source_outlet || sourceOutlet;
@@ -566,7 +566,7 @@ async function extractCleanEnglishFactsForTranslation(
   if (!cfg.configured) {
     return { ok: false, reason: 'missing_extract_api_key', sentences: [], cleanedEn, modelUsed: '' };
   }
-  const modelUsed = cfg.model || (await resolveNewestGeminiFlashModel(cfg.apiKey, { fetchImpl }));
+  const modelUsed = cfg.model || DEFAULT_GEMINI_FLASH_MODEL;
   const prompt = buildCleanFactsPrompt(cleanedEn, { sourceOutlet });
   const raw = await callGeminiJson({ apiKey: cfg.apiKey, model: modelUsed, prompt, fetchImpl, timeoutMs });
   const sentences = Array.isArray(raw?.clean_sentences)

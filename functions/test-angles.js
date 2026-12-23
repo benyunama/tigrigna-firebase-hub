@@ -19,7 +19,7 @@ function assertZeroLatinAndG8(rendered, label) {
   assert.equal(g8.passed, true, `${label}: failed G8 (${g8.reason}: ${g8.evidence}) in "${rendered.text}"`);
 }
 
-function runTests() {
+async function runTests() {
   // 1. Part 14 Item 3f: All 5 regression frames MUST render with ZERO Latin letters and pass G8
   const fiveFrames = [
     {
@@ -150,7 +150,58 @@ function runTests() {
   assert.equal(normalizeJudgeVerdict({ who_did_what_ok: true, polarity_ok: false, numbers_ok: true, entities_ok: true, invented_facts: [], verdict: 'pass' }).verdict, 'fail');
   assert.equal(normalizeTsdbMatch({ idEvent: '123', strLeague: 'Ethiopian Premier League', strHomeTeam: 'Saint George', strAwayTeam: 'Ethiopian Coffee', intHomeScore: '2', intAwayScore: '1' }).fixture.homeScore, 2);
 
+  // 4. Gemini cost-safety pin: default gemini-2.5-flash, thinkingBudget=0, maxOutputTokens=512
+  const { runMeaningCheck, DEFAULT_GEMINI_FLASH_MODEL } = require('./meaning-check');
+  assert.equal(DEFAULT_GEMINI_FLASH_MODEL, 'gemini-2.5-flash');
+  let capturedUrl = '';
+  let capturedBody = null;
+  const g7MockRes = await runMeaningCheck(
+    'Arsenal beat Chelsea 2-1.',
+    'ኣርሰናል ንቸልሲ 2-1 ስዒራታ።',
+    {
+      env: { BT_PROVIDER: 'gemini', BT_API_KEY: 'test-key-only' },
+      fetchImpl: async (url, opts) => {
+        capturedUrl = String(url);
+        capturedBody = JSON.parse(opts.body);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        backTranslationEn: 'Arsenal beat Chelsea 2-1.',
+                        who_did_what_ok: true,
+                        polarity_ok: true,
+                        rank_position_ok: true,
+                        numbers_ok: true,
+                        entities_ok: true,
+                        invented_facts: [],
+                        verdict: 'pass',
+                        reason: '',
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      },
+    }
+  );
+  assert.equal(g7MockRes.model, 'gemini-2.5-flash');
+  assert.ok(capturedUrl.includes('/models/gemini-2.5-flash:generateContent'), 'Must pin default URL to gemini-2.5-flash');
+  assert.equal(capturedBody.generationConfig.maxOutputTokens, 512);
+  assert.equal(capturedBody.generationConfig.thinkingConfig.thinkingBudget, 0);
+
   console.log('ALL ANGLE ENGINE v2 (24/136), ZERO-LATIN FACT-FIRST (5x4 + 4 + 50 names) & G7 TESTS PASSED.');
 }
 
-runTests();
+runTests().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

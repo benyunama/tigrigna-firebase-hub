@@ -16,35 +16,8 @@ const FALLBACK_GEMINI_FLASH_MODEL = 'gemini-2.5-flash';
 const DEFAULT_BT_TIMEOUT_MS = 20000;
 let _cachedNewestFlashModel = null;
 
-async function resolveNewestGeminiFlashModel(apiKey, { fetchImpl = fetch, timeoutMs = 8000 } = {}) {
-  if (_cachedNewestFlashModel) return _cachedNewestFlashModel;
-  if (!apiKey) return FALLBACK_GEMINI_FLASH_MODEL;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetchImpl(url, { signal: ctrl.signal });
-    if (!res.ok) return FALLBACK_GEMINI_FLASH_MODEL;
-    const data = await res.json();
-    const models = Array.isArray(data?.models) ? data.models : [];
-    const flashCandidates = models
-      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-      .map((m) => String(m.name || '').replace(/^models\//, ''))
-      .filter((name) => /^gemini-\d+(?:\.\d+)?-flash(?:-\d+)?$/i.test(name));
-    if (flashCandidates.length > 0) {
-      flashCandidates.sort((a, b) => {
-        const va = (a.match(/gemini-(\d+(?:\.\d+)?)/i) || [0, '0'])[1];
-        const vb = (b.match(/gemini-(\d+(?:\.\d+)?)/i) || [0, '0'])[1];
-        return parseFloat(vb) - parseFloat(va);
-      });
-      _cachedNewestFlashModel = flashCandidates[0];
-      return _cachedNewestFlashModel;
-    }
-  } catch {
-    // fallback cleanly
-  } finally {
-    clearTimeout(timer);
-  }
+async function resolveNewestGeminiFlashModel() {
+  // Pinned to gemini-2.5-flash to prevent surprise auto-upgrades to pricier models.
   return FALLBACK_GEMINI_FLASH_MODEL;
 }
 
@@ -119,6 +92,8 @@ async function callGeminiJson({ apiKey, model, prompt, fetchImpl = fetch, timeou
         generationConfig: {
           temperature: 0,
           responseMimeType: 'application/json',
+          maxOutputTokens: 512,
+          thinkingConfig: { thinkingBudget: 0 },
         },
       }),
       signal: ctrl.signal,
@@ -154,7 +129,7 @@ async function runMeaningCheck(enSource, tiOutput, { env = process.env, fetchImp
     };
   }
 
-  const modelUsed = cfg.model || (await resolveNewestGeminiFlashModel(cfg.apiKey, { fetchImpl }));
+  const modelUsed = cfg.model || FALLBACK_GEMINI_FLASH_MODEL;
   const prompt = buildJudgePrompt(enSource, tiOutput);
   const raw = await callGeminiJson({ apiKey: cfg.apiKey, model: modelUsed, prompt, fetchImpl, timeoutMs });
   return {
