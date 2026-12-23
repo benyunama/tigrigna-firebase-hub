@@ -197,7 +197,7 @@ async function runTests() {
     tiBody: 'ኣርሰናል <2ብ1> ኣብ 15:00 ተዓዊታ።፡',
   });
   assert.ok(newsHtml.startsWith('🔁 <b>'), `Expected Part 17.1/17.2 rumor emoji + bold lead, got: ${newsHtml}`);
-  assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ኣብ 15:00 GMT ተዓዊታ።'));
+  assert.ok(newsHtml.includes('ኣርሰናል &lt;2ብ1&gt; ኣብ 15:00 UTC+3 ተዓዊታ።'));
   assert.ok(!newsHtml.includes('፡፡') && !newsHtml.includes('።፡') && !newsHtml.includes('፣'), 'Double punctuation and Amharic comma must be normalized');
   assert.ok(!newsHtml.includes('ምንጪ'), 'ምንጪ: credit must be dropped from Telegram footer');
   assert.ok(!newsHtml.includes('dailymail.co.uk'), 'External source URL must not be linked in Telegram posts');

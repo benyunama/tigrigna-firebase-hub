@@ -390,7 +390,9 @@ function normalizeTelegramTigrignaText(raw) {
     .replace(/፣/g, '፡')
     .replace(/[።፡]*።[።፡]*/g, '።')
     .replace(/፡{2,}/g, '፡')
-    .replace(/(?<!\d)(\d{1,2}:\d{2})(?!\.\d|\s*GMT)\b/gi, '$1 GMT')
+    // Never emit relative times ("ቅድሚ 3 ሰዓት") in Telegram posts (Telegram shows its own post time)
+    .replace(/ቅድሚ\s+\d+\s*(?:ሰዓት|ደቒቕ|መዓልቲ)\s*[·•:\-]?\s*/g, '')
+    .replace(/(?<!\d)(\d{1,2}:\d{2})(?!\.\d|\s*(?:GMT|UTC\+3))\b/gi, '$1 UTC+3')
     .replace(/[ \t]+/g, ' ')
     .trim();
 }

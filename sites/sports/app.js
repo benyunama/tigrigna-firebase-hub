@@ -109,6 +109,7 @@
     plTab: 'SCORERS',
     plClub: 'ALL',
     plPos: 'ALL',
+    plPrice: 'ALL',
     plQuery: '',
     sbQuery: '',
     tblQuery: '',
@@ -1055,6 +1056,7 @@
     ['MP', 'ግጥማት'],
     ['GD', 'ጸብለልታ ሸቶ'],
     ['PTS', 'ነጥቢ'],
+    ['%own', 'ሚእታዊት ዋንነት ተጻዋታይ ኣብ Fantasy Premier League (FPL)'],
     ['FORM', 'ኣብ ዝሓለፉ 30 መዓልታት ዝረኸቦ ማእከላይ ነጥቢ'],
   ];
 
@@ -1071,6 +1073,7 @@
     ['MP', 'Matches Played'],
     ['GD', 'Goal Difference'],
     ['PTS', 'Points'],
+    ['%own', 'Share of Fantasy Premier League (FPL) managers who own the player'],
     ['FORM', 'Avg FPL points per match over last 30 days'],
   ];
 
@@ -1726,19 +1729,29 @@
     return Number.isFinite(ms) ? ms : 0;
   }
 
+  function formatEatDateTime(iso) {
+    const d = iso ? new Date(iso) : null;
+    if (!d || Number.isNaN(d.getTime())) return '';
+    const eat = new Date(d.getTime() + 3 * 3600000);
+    const dd = String(eat.getUTCDate()).padStart(2, '0');
+    const mm = String(eat.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = eat.getUTCFullYear();
+    const hh = String(eat.getUTCHours()).padStart(2, '0');
+    const mi = String(eat.getUTCMinutes()).padStart(2, '0');
+    return dd + '/' + mm + '/' + yyyy + ' ' + hh + ':' + mi;
+  }
+
   function formatShortTimeEat(iso, useEn) {
     const d = iso ? new Date(iso) : null;
     if (!d || Number.isNaN(d.getTime())) return '';
+    const dateStr = formatEatDateTime(iso);
     const diffMs = Math.max(0, Date.now() - d.getTime());
     const mins = Math.floor(diffMs / 60000);
-    if (mins < 2) return useEn ? 'now' : 'ሕጂ';
-    if (mins < 60) return useEn ? mins + 'm' : mins + 'ደ';
+    if (mins < 2) return (useEn ? 'Just now' : 'ሕጂ') + ' · ' + dateStr;
+    if (mins < 60) return (useEn ? mins + 'm ago' : 'ቅድሚ ' + mins + ' ደቒቕ') + ' · ' + dateStr;
     const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return useEn ? hrs + 'h' : hrs + 'ሰ';
-    const eat = new Date(d.getTime() + 3 * 3600000);
-    const hh = String(eat.getUTCHours()).padStart(2, '0');
-    const mm = String(eat.getUTCMinutes()).padStart(2, '0');
-    return hh + ':' + mm;
+    if (hrs < 24) return (useEn ? hrs + 'h ago' : 'ቅድሚ ' + hrs + ' ሰዓት') + ' · ' + dateStr;
+    return dateStr;
   }
 
   function formatBodyFirstSentenceBold(text, useEn) {
@@ -1888,8 +1901,9 @@
         const articleHref = '/n/' + encodeURIComponent(it.id);
         const inlineAct =
           ' <span class="act-inline">' +
-          '<a class="art-open" href="' + esc(articleHref) + '">' + (useEn ? 'Read' : 'ዝርዝር') + '</a>' +
-          ' <button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">↗</button>' +
+          tagEl +
+          ' <a class="art-open" data-open-art="' + esc(it.id) + '" href="' + esc(articleHref) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a>' +
+          ' <button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">⤴</button>' +
           (canToggle ? ' <button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
           relHtml +
           adminCtrls +
@@ -1899,7 +1913,6 @@
           '<article class="item item-flow" data-aid="' + esc(it.id) + '">' +
           '<p class="body-flow">' +
           '<span class="tm-inline">' + esc(formatShortTimeEat(it.publishedAt, useEn)) + '</span> ' +
-          tagEl + ' ' +
           storyBadgeHtml +
           formatBodyFirstSentenceBold(text, useEn) +
           inlineAct +
@@ -2082,13 +2095,14 @@
   }
 
   function getPlPresetDef(tab, ti) {
+    const priceHdr = ti ? 'ዋጋ (ሚልዮን £)' : 'Price (£m)';
     const defs = {
       ALL_PLAYERS: {
         label: ti ? 'ኩሎም ተጻወትቲ' : 'ALL PLAYERS',
         filter: () => true,
         defaultSort: 'pts',
         cols: [
-          ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['xg', 'xG'], ['xa', 'xA'], ['m', 'MIN'], ['cs', 'CS'], ['sv', 'SV'], ['yc', 'YC'], ['f', 'FORM'], ['pr', '£'], ['ow', 'OWN%'],
+          ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['xg', 'xG'], ['xa', 'xA'], ['m', 'MIN'], ['cs', 'CS'], ['sv', 'SV'], ['yc', 'YC'], ['f', 'FORM'], ['pr', priceHdr], ['ow', '%own'],
         ],
       },
       SCORERS: {
@@ -2096,7 +2110,7 @@
         filter: (p) => p.g > 0,
         defaultSort: 'g',
         cols: [
-          ['g', 'G'], ['a', 'A'], ['xg', 'xG'], ['m', 'MIN'], ['pts', 'PTS'], ['ow', 'OWN%'],
+          ['g', 'G'], ['a', 'A'], ['xg', 'xG'], ['m', 'MIN'], ['pts', 'PTS'], ['pr', priceHdr], ['ow', '%own'],
         ],
       },
       ASSISTS: {
@@ -2104,7 +2118,7 @@
         filter: (p) => p.a > 0,
         defaultSort: 'a',
         cols: [
-          ['a', 'A'], ['g', 'G'], ['xa', 'xA'], ['m', 'MIN'], ['pts', 'PTS'], ['ow', 'OWN%'],
+          ['a', 'A'], ['g', 'G'], ['xa', 'xA'], ['m', 'MIN'], ['pts', 'PTS'], ['pr', priceHdr], ['ow', '%own'],
         ],
       },
       XG_XA: {
@@ -2112,7 +2126,7 @@
         filter: (p) => p.xgi > 0 || p.xg > 0 || p.xa > 0,
         defaultSort: 'xgi',
         cols: [
-          ['xg', 'xG'], ['xa', 'xA'], ['xgi', 'xGI'], ['g', 'G'], ['a', 'A'], ['m', 'MIN'], ['pts', 'PTS'],
+          ['xg', 'xG'], ['xa', 'xA'], ['xgi', 'xGI'], ['g', 'G'], ['a', 'A'], ['m', 'MIN'], ['pr', priceHdr], ['pts', 'PTS'],
         ],
       },
       POINTS: {
@@ -2120,7 +2134,7 @@
         filter: (p) => p.pts > 0,
         defaultSort: 'pts',
         cols: [
-          ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['m', 'MIN'], ['pr', '£'], ['ow', 'OWN%'],
+          ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['m', 'MIN'], ['pr', priceHdr], ['ow', '%own'],
         ],
       },
       FORM: {
@@ -2128,7 +2142,7 @@
         filter: (p) => p.f > 0,
         defaultSort: 'f',
         cols: [
-          ['f', 'FORM'], ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['pr', '£'], ['ow', 'OWN%'],
+          ['f', 'FORM'], ['pts', 'PTS'], ['g', 'G'], ['a', 'A'], ['pr', priceHdr], ['ow', '%own'],
         ],
       },
       CLEAN_SHEETS: {
@@ -2136,7 +2150,7 @@
         filter: (p) => (p.p === 'GK' || p.p === 'DEF') && p.cs > 0,
         defaultSort: 'cs',
         cols: [
-          ['cs', 'CS'], ['sv', 'SV'], ['gc', 'GC'], ['m', 'MIN'], ['pts', 'PTS'], ['ow', 'OWN%'],
+          ['cs', 'CS'], ['sv', 'SV'], ['gc', 'GC'], ['m', 'MIN'], ['pr', priceHdr], ['pts', 'PTS'], ['ow', '%own'],
         ],
       },
       TRENDING: {
@@ -2144,7 +2158,7 @@
         filter: (p) => p.ti > 0,
         defaultSort: 'ti',
         cols: [
-          ['ti', '+IN'], ['f', 'FORM'], ['pts', 'PTS'], ['pr', '£'], ['ow', 'OWN%'],
+          ['ti', '+IN'], ['f', 'FORM'], ['pts', 'PTS'], ['pr', priceHdr], ['ow', '%own'],
         ],
       },
       INJURIES: {
@@ -2152,7 +2166,7 @@
         filter: (p) => p.s !== 'a' && p.nw.length > 0,
         defaultSort: 'ow',
         cols: [
-          ['ow', 'OWN%'], ['pts', 'PTS'], ['m', 'MIN'],
+          ['ow', '%own'], ['pr', priceHdr], ['pts', 'PTS'], ['m', 'MIN'],
         ],
       },
     };
@@ -2244,6 +2258,13 @@
     let rows = all.filter((p) => {
       if (S.plPos !== 'ALL' && p.p !== S.plPos) return false;
       if (S.plClub !== 'ALL' && p.t !== S.plClub) return false;
+      if (S.plPrice && S.plPrice !== 'ALL') {
+        const pm = (Number(p.pr) || 0) / 10;
+        if (S.plPrice === 'LT5' && !(pm < 5)) return false;
+        if (S.plPrice === '5_75' && !(pm >= 5 && pm < 7.5)) return false;
+        if (S.plPrice === '75_10' && !(pm >= 7.5 && pm <= 10)) return false;
+        if (S.plPrice === 'GT10' && !(pm > 10)) return false;
+      }
       if (q) {
         const hay = (p.n + ' ' + p.fn + ' ' + p.t + ' ' + (PL_CODES_TI[p.t] || '')).toLowerCase();
         if (!hay.includes(q)) return false;
@@ -2447,6 +2468,13 @@
       '</select>' +
       '<select id="plPosSelect" class="pl-select" aria-label="Position filter">' +
       positions.map((pos) => '<option value="' + esc(pos) + '"' + (S.plPos === pos ? ' selected' : '') + '>' + esc(ti ? PL_POS_LABELS_TI[pos] : pos) + '</option>').join('') +
+      '</select>' +
+      '<select id="plPriceSelect" class="pl-select" aria-label="Price filter">' +
+      '<option value="ALL"' + (S.plPrice === 'ALL' ? ' selected' : '') + '>' + (ti ? 'ኵሉ ዋጋ (£m)' : 'All Prices (£m)') + '</option>' +
+      '<option value="LT5"' + (S.plPrice === 'LT5' ? ' selected' : '') + '>' + (ti ? 'ትሕቲ £5m' : 'Under £5m') + '</option>' +
+      '<option value="5_75"' + (S.plPrice === '5_75' ? ' selected' : '') + '>£5m – £7.5m</option>' +
+      '<option value="75_10"' + (S.plPrice === '75_10' ? ' selected' : '') + '>£7.5m – £10m</option>' +
+      '<option value="GT10"' + (S.plPrice === 'GT10' ? ' selected' : '') + '>' + (ti ? 'ልዕሊ £10m' : 'Over £10m') + '</option>' +
       '</select>' +
       '</div>';
 
@@ -3267,6 +3295,11 @@
       S.plLimit = 50;
       S.openPlayer = 0;
       renderPlTableOnly();
+    } else if (id === 'plPriceSelect') {
+      S.plPrice = e.target.value || 'ALL';
+      S.plLimit = 50;
+      S.openPlayer = 0;
+      renderPlTableOnly();
     }
   });
 
@@ -3546,26 +3579,37 @@
     if (!art) return;
 
     if (push && window.history && window.history.pushState) {
-      const u = new URL(window.location.href);
-      u.searchParams.set('article', articleId);
-      window.history.pushState({ articleId }, '', u.toString());
+      window.history.pushState({ articleId }, '', '/n/' + encodeURIComponent(articleId));
     }
 
-    const bodyText = S.lang === 'en' ? art.enBody || art.tiBody : art.tiBody || art.enBody;
-    const titleText = S.lang === 'en' ? art.enTitle || '' : art.tiTitle || (bodyText.split(/[።!?]/)[0] || '');
-    const sp = detectItemSport(art);
-    const badge = sp === 'cycling' ? '🚴 CYC' : sp === 'athletics' ? '🏃 ATHL' : '⚽ ' + (art.tag || 'PL');
+    const useEn = S.lang === 'en' || !art.tiBody;
+    const bodyText = useEn ? art.enBody || art.tiBody : art.tiBody || art.enBody;
+    const titleText = useEn ? art.enTitle || (bodyText.split(/[.!?]/)[0] || '') : art.tiTitle || (bodyText.split(/[።!?]/)[0] || '');
+    const dateEat = formatEatDateTime(art.publishedAt) + ' UTC+3';
+    const isFormula = art.sourceType === 'leon-data' || art.type === 'MATCH';
+    const srcUrl = safeAttrUrl(art.url, isFormula);
+    const srcName = art.src || art.tag || 'ፊስካ ስፖርት';
+    const stUp = String(art.storyTag || '').toUpperCase();
+    const rawTagUp = String(art.tag || '').toUpperCase();
+    const fmUp = String(art.formula || '').toUpperCase();
+    const lblPair =
+      rawTagUp.startsWith('PROJ') || fmUp.includes('PROJECTION') ? [useEn ? '[PROJECTION]' : '[ግምት]', 'bdg-proj'] :
+      rawTagUp.startsWith('XG') || rawTagUp.startsWith('STAT') || rawTagUp.startsWith('TABLE') ? [useEn ? '[STATS]' : '[ስታቲስቲክስ]', 'bdg-stats'] :
+      stUp === 'FT' || stUp === 'RESULT' || fmUp.includes('RESULT') || fmUp.includes('FT') || isFormula ? [useEn ? '[RESULT]' : '[ውጽኢት]', 'bdg-result'] :
+      stUp === 'RUMOR' ? [useEn ? '[RUMOUR]' : '[ወረ]', 'bdg-rumor'] :
+      stUp === 'INJURY' ? [useEn ? '[INJURY]' : '[መጉዳእቲ]', 'bdg-injury'] :
+      stUp === 'OFFICIAL' ? [useEn ? '[OFFICIAL]' : '[ወግዓዊ]', 'bdg-official'] :
+      stUp === 'CONTRACT' || stUp === 'TRANSFER' ? [useEn ? '[TRANSFER]' : '[ዝውውር]', 'bdg-transfer'] :
+      ['', ''];
+    const labelHtml = lblPair[0] ? '<span class="st-bdg ' + lblPair[1] + '">' + esc(lblPair[0]) + '</span> ' : '';
 
+    const sp = detectItemSport(art);
     const related = (S.items || [])
       .filter((x) => x.id !== art.id)
-      .sort((a, b) => {
-        const score = (item) => (detectItemSport(item) === sp ? 2 : 0) + (item.tag === art.tag ? 1 : 0);
-        return score(b) - score(a);
-      })
       .slice(0, 4);
 
     const relHtml = related.length
-      ? '<div class="rel-box"><div class="rel-hd">ተመሳሰልቲ ዜናታት</div>' +
+      ? '<div class="rel-box"><div class="rel-hd">' + (useEn ? 'Related Stories' : 'ተመሳሰልቲ ዜናታት') + '</div>' +
         related
           .map((r) => {
             const rTxt = r.tiTitle || (r.tiBody || r.enBody || '').slice(0, 95);
@@ -3577,23 +3621,25 @@
 
     view.innerHTML =
       '<div class="art-card">' +
-      '<div class="art-hd"><span>ፊስካ ስፖርት · ' + esc(badge) + '</span><span>' + esc(hhmm(art.publishedAt)) + '</span></div>' +
+      '<div class="art-hd"><span>' + labelHtml + esc(srcName) + '</span><span>' + esc(dateEat) + '</span></div>' +
       (titleText ? '<h1 class="art-title">' + esc(titleText) + '</h1>' : '') +
       '<div class="art-body">' + esc(bodyText) + '</div>' +
+      (srcUrl ? '<div class="art-src" style="margin:12px 0;font-size:13px;"><a href="' + esc(srcUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">' + (useEn ? 'Source: ' : 'ምንጪ: ') + esc(srcName) + ' ↗</a></div>' : '') +
       '<div class="art-act">' +
-      '<button class="btn" type="button" id="btnBackFeed">[← ናብ ዜናታት]</button>' +
-      '<button class="btn" type="button" id="btnShareArt">[SHARE]</button>' +
+      '<button class="btn" type="button" id="btnBackFeed">' + (useEn ? '← Back to Feed' : '← ናብ ዜናታት') + '</button>' +
+      '<button class="btn" type="button" id="btnShareArt">⤴ ' + (useEn ? 'Share' : 'ኣካፍል') + '</button>' +
       '</div></div>' +
       relHtml;
 
     wire.classList.add('hide');
     view.classList.remove('hide');
+    window.scrollTo({ top: 0, behavior: 'instant' });
 
     if ($('btnBackFeed')) $('btnBackFeed').addEventListener('click', () => closeArticlePage({ push: true }));
     if ($('btnShareArt')) {
       $('btnShareArt').addEventListener('click', () => {
-        const shareUrl = 'https://fiskasport.com/?article=' + encodeURIComponent(art.id);
-        const txt = (titleText ? titleText + '\n\n' : '') + bodyText + '\n\n' + shareUrl;
+        const shareUrl = 'https://fiskasport.com/n/' + encodeURIComponent(art.id);
+        const txt = 'ፊስካ ስፖርት | FISKA SPORT\n' + (titleText ? titleText + '\n\n' : '') + bodyText + '\n\n' + shareUrl;
         if (navigator.share) navigator.share({ title: 'ፊስካ ስፖርት', text: txt, url: shareUrl }).catch(() => {});
         else if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
       });
@@ -3609,11 +3655,24 @@
     if (view) view.classList.add('hide');
     if (wire) wire.classList.remove('hide');
     if (push && window.history && window.history.pushState) {
-      const u = new URL(window.location.href);
-      u.searchParams.delete('article');
-      window.history.pushState({}, '', u.toString());
+      window.history.pushState({}, '', '/');
     }
   }
+
+  $('wire').addEventListener('click', (e) => {
+    const openLink = e.target && e.target.closest ? e.target.closest('a[data-open-art]') : null;
+    if (openLink) {
+      e.preventDefault();
+      const aid = openLink.getAttribute('data-open-art');
+      if (aid) openArticlePage(aid, { push: true });
+    }
+  });
+
+  window.addEventListener('popstate', () => {
+    const m = window.location.pathname.match(/^\/n\/([^/]+)/);
+    if (m) openArticlePage(decodeURIComponent(m[1]), { push: false });
+    else closeArticlePage({ push: false });
+  });
 
   if ($('sportBar')) {
     $('sportBar').querySelectorAll('.sflt').forEach((btn) => {
@@ -3644,13 +3703,10 @@
     });
   }
 
-  window.addEventListener('popstate', () => {
-    const id = new URLSearchParams(window.location.search).get('article');
-    if (id) openArticlePage(id, { push: false });
-    else closeArticlePage({ push: false });
-  });
-
-  const initialArticleId = new URLSearchParams(window.location.search).get('article');
+  const pathMatchInit = window.location.pathname.match(/^\/n\/([^/]+)/);
+  const initialArticleId =
+    (pathMatchInit ? decodeURIComponent(pathMatchInit[1]) : '') ||
+    new URLSearchParams(window.location.search).get('article');
   if (initialArticleId) {
     const waitOpen = setInterval(() => {
       if (S.items && S.items.length > 0) {
@@ -3710,13 +3766,8 @@
   });
 })();
 
-// --- Fiska Sport v6.9: /n/{id} route bridge + 50-per-page pagination ---
+// --- Fiska Sport v7.5: 25-per-page pagination ("ዝያዳ ኣርኢ") ---
 (function () {
-  const m = window.location.pathname.match(/^\/n\/([^/]+)/);
-  if (m && !window.location.search.includes('article=')) {
-    const id = decodeURIComponent(m[1]);
-    window.history.replaceState({}, '', `/?article=${encodeURIComponent(id)}`);
-  }
   const PAGE_SIZE = 25;
   let visibleLimit = PAGE_SIZE;
   function applyPagination() {
