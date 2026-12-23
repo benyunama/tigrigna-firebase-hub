@@ -2,7 +2,7 @@
   'use strict';
 
   const BASE = 'https://firestore.googleapis.com/v1/projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports';
-  const ARTICLES_API = BASE + '/articles?pageSize=50&orderBy=publishedAt%20desc';
+  const ARTICLES_API = BASE + '/articles?pageSize=120&orderBy=publishedAt%20desc';
   const SCOREBOARD_API = BASE + '/scoreboard/latest';
   const TABLES_API = BASE + '/scoreboard/tables';
   const FPL_API = BASE + '/scoreboard/fpl_pl';
@@ -1726,9 +1726,36 @@
     return Number.isFinite(ms) ? ms : 0;
   }
 
+  function formatRelativeTime(iso, useEn) {
+    const d = iso ? new Date(iso) : null;
+    if (!d || Number.isNaN(d.getTime())) return '';
+    const diffMs = Math.max(0, Date.now() - d.getTime());
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 2) return useEn ? 'Just now' : 'ሕጂ';
+    if (mins < 60) return useEn ? mins + 'm ago' : 'ቅድሚ ' + mins + ' ደቒቕ';
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return useEn ? hrs + 'h ago' : 'ቅድሚ ' + hrs + ' ሰዓት';
+    const eat = new Date(d.getTime() + 3 * 3600000);
+    const hh = String(eat.getUTCHours()).padStart(2, '0');
+    const mm = String(eat.getUTCMinutes()).padStart(2, '0');
+    return shortDayMon(iso) + ' · ' + hh + ':' + mm + ' UTC+3';
+  }
+
   function renderArticles() {
     $('lgBar').classList.add('hide');
-    let list = S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter);
+    // Hide blocked trial sources (Mastodon) and stale/duplicate projection posts
+    let seenProj = false;
+    let list = (S.filter === 'ALL' ? S.items : S.items.filter((x) => x.type === S.filter)).filter((x) => {
+      const tagUp = String(x?.tag || '').toUpperCase();
+      const srcLo = String(x?.src || '').toLowerCase();
+      const fmUp = String(x?.formula || '').toUpperCase();
+      if (tagUp === 'MAST' || srcLo.includes('mastodon')) return false;
+      if (tagUp.startsWith('PROJ') || fmUp.includes('PROJECTION') || srcLo.includes('football charts projections')) {
+        // Hide stale/unchanged projection posts (Part 17.4)
+        return false;
+      }
+      return true;
+    });
     const activeSport = String(S.sportFilter || 'ALL').toLowerCase();
     if (activeSport !== 'all') {
       list = list.filter((x) => detectItemSport(x) === activeSport);
@@ -1809,15 +1836,19 @@
 
         const storyBadgeHtml = '<span class="st-bdg ' + typeCls + '">' + esc(typeTxt) + '</span>';
 
+        const relClean = !isFormula && Array.isArray(it.relatedSources)
+          ? it.relatedSources.filter((r) => String(r?.tag || '').toUpperCase() !== 'MAST')
+          : [];
         const relHtml =
-          !isFormula && Array.isArray(it.relatedSources) && it.relatedSources.length > 0
+          relClean.length > 0
             ? '<span class="rel-srcs">+' +
-              it.relatedSources
-                .map(
-                  (r) =>
-                    '<a href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">[' + esc(r.tag) + ']</a>'
-                )
-                .join('') +
+              relClean
+                .map((r) => {
+                  const rCode = String(r.tag || '').toUpperCase();
+                  const rName = OUTLET_NAMES[rCode] || r.src || rCode;
+                  return '<a href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">' + esc(rName) + '</a>';
+                })
+                .join(' · ') +
               '</span>'
             : '';
 
@@ -1830,19 +1861,21 @@
             '</button>'
           : '';
 
+        const articleHref = '/n/' + encodeURIComponent(it.id);
+
         return (
           '<article class="item" data-aid="' + esc(it.id) + '">' +
           '<div class="item-top">' +
-          '<span class="tm">' + esc(hhmm(it.publishedAt)) + '</span>' +
+          '<span class="tm">' + esc(formatRelativeTime(it.publishedAt, useEn)) + '</span>' +
           tagEl +
           '</div>' +
           '<div class="blk">' +
           '<p class="body">' + storyBadgeHtml + formatBodyHtml(text, true, useEn) + '</p>' +
           (it.matchStats ? renderStatBar(it.matchStats, useEn) : '') +
           '<div class="act">' +
-          '<button class="shr" type="button" data-shr="' + esc(it.id) + '">[SHARE]</button>' +
-          (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '">[' + nextLang + ']</button>' : '') +
-          '<span>' + esc(shortDayMon(it.publishedAt)) + '</span>' +
+          '<a class="art-open" href="' + esc(articleHref) + '">' + (useEn ? 'Read' : 'ዝርዝር') + '</a>' +
+          '<button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">↗</button>' +
+          (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
           relHtml +
           adminCtrls +
           '</div>' +
@@ -3659,7 +3692,7 @@
     const id = decodeURIComponent(m[1]);
     window.history.replaceState({}, '', `/?article=${encodeURIComponent(id)}`);
   }
-  const PAGE_SIZE = 50;
+  const PAGE_SIZE = 25;
   let visibleLimit = PAGE_SIZE;
   function applyPagination() {
     const wire = document.getElementById('wire');
@@ -3672,11 +3705,11 @@
       if (!pager) {
         pager = document.createElement('div');
         pager.id = 'fiskaPager';
-        pager.style.cssText = 'text-align:center;padding:14px 0;';
+        pager.style.cssText = 'text-align:center;padding:14px 0 48px;';
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn';
-        btn.style.cssText = 'padding:8px 18px;font-weight:700;cursor:pointer;';
+        btn.style.cssText = 'padding:8px 20px;font-weight:700;cursor:pointer;border-radius:8px;';
         btn.addEventListener('click', () => {
           visibleLimit += PAGE_SIZE;
           applyPagination();
@@ -3685,8 +3718,7 @@
         wire.appendChild(pager);
       }
       const isEn = document.getElementById('langEn')?.classList.contains('on');
-      const nextPage = Math.floor(visibleLimit / PAGE_SIZE) + 1;
-      pager.querySelector('button').textContent = isEn ? `Load Page ${nextPage} (+${PAGE_SIZE})` : `ገጽ ${nextPage} ጽዓን (+${PAGE_SIZE})`;
+      pager.querySelector('button').textContent = isEn ? 'Load More' : 'ዝያዳ ኣርኢ';
     } else if (pager) {
       pager.remove();
     }

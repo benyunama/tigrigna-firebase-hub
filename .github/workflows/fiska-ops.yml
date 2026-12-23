@@ -11,6 +11,7 @@ on:
           - test-g7-judge
           - test-social-gemini-dry-run
           - fix-giant-spelling-apply
+          - hide-blocked-items-apply
           - hide-flagged-articles-apply
           - weekly-audit-apply
 
@@ -53,6 +54,12 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
         run: node scripts/fix-giant-spelling.js --apply
+
+      - name: Hide blocked Mastodon & stale projection items (hide-blocked-items.js --apply)
+        if: ${{ inputs.job == 'hide-blocked-items-apply' }}
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/hide-blocked-items.js --apply
 
       - name: Run G11 Hide Flagged Articles (hide-flagged-articles.js --apply)
         if: ${{ inputs.job == 'hide-flagged-articles-apply' }}
