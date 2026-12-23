@@ -652,6 +652,10 @@ function normalizeTigrignaCanonical(rawText) {
       variantHit = true;
     }
   }
+  if (/መጋበርያ|ዓርሞሽሽ/.test(out)) {
+    out = out.replace(/መጋበርያ|ዓርሞሽሽ/g, 'ዓርሞሸሽ');
+    variantHit = true;
+  }
   if (variantHit) repairs.push('entity_variant_normalized');
 
   // 2. Normalize `ዋንጫ ኤፍኤ ከፕ` -> `ዋንጫ ኤፍኤ ካፕ`, preserve `ዋንጫ ኤፍኤ ካፕ` intact, and strip other `ከፕ` suffixes

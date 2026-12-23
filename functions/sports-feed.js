@@ -64,6 +64,7 @@ const {
   publishMatchStatCardsToTelegram,
   publishPlayerCardsToTelegram,
 } = require('./telegram-publisher');
+const { evaluateProjectionPost } = require('./stat-post-guard');
 const {
   publishMatchStatCardsToFacebook,
   publishPlayerCardsToFacebook,
@@ -588,10 +589,15 @@ function dedupeSocialRssItems(socialItems = [], existingItems = []) {
 
 function loadConfiguredFeedsWithMeta(opmlPath = DEFAULT_OPML_PATH) {
   const includeSocial = String(process.env.ENABLE_SOCIAL_RSS ?? 'true').trim().toLowerCase() !== 'false';
+  const includeMastodon = String(process.env.ENABLE_MASTODON_RSS || 'false').trim().toLowerCase() === 'true';
   const mergeSocial = (baseFeeds) => {
     if (!includeSocial) return baseFeeds;
     const existingUrls = new Set(baseFeeds.map((f) => String(f?.url || '').trim().toLowerCase()));
-    const extra = SOCIAL_RSS_FEEDS.filter((f) => !existingUrls.has(f.url.toLowerCase()));
+    const extra = SOCIAL_RSS_FEEDS.filter((f) => {
+      if (existingUrls.has(f.url.toLowerCase())) return false;
+      if (f.tier === 'secondary' && !includeMastodon) return false;
+      return true;
+    });
     return [...baseFeeds, ...extra];
   };
   try {
@@ -2592,7 +2598,8 @@ function classifyStoryBadge(enTitle = '', enBody = '', { type = 'NEWS', formula 
     return { storyTag: '', storyBadgeTi: '' };
   }
 
-  const text = `${String(enTitle || '')} ${String(enBody || '')}`.trim();
+  const titleText = String(enTitle || '').trim();
+  const text = `${titleText} ${String(enBody || '')}`.trim();
   if (!text) return { storyTag: '', storyBadgeTi: '' };
 
   if (/\b(?:official|officially|confirmed|announces?|announced|appointed|appoints|unveiled|club\s+statement)\b/i.test(text)) {
@@ -2601,13 +2608,17 @@ function classifyStoryBadge(enTitle = '', enBody = '', { type = 'NEWS', formula 
   if (/\b(?:breaking|sacked|fired|dismissed|resigns?|steps?\s+down|points?\s+deduction|charged\s+by|stripped\s+of|banned\s+for|suspended\s+for)\b/i.test(text)) {
     return { storyTag: 'BREAKING', storyBadgeTi: STORY_BADGE_MAP.BREAKING };
   }
+  const rumorRe = /\b(?:rumou?rs?|linked\s+with|eyeing|eyes\s+move|target(?:s|ing)?|interest(?:ed)?\s+in|monitor(?:s|ing)?|weigh(?:s|ing)?\s+up|plot(?:s|ting)?|set\s+to\s+bid|transfer\s+race|rival(?:s)?\s+for|want(?:s)?\s+to\s+sign|talks\s+over)\b/i;
+  if (rumorRe.test(titleText)) {
+    return { storyTag: 'RUMOR', storyBadgeTi: STORY_BADGE_MAP.RUMOR };
+  }
   if (/\b(?:injur(?:y|ed|ies)|ruled\s+out|hamstring|acl|knee\s+injury|ankle\s+injury|calf\s+injury|groin|thigh|surgery|sidelined|fitness\s+doubt|fracture|ligament)\b/i.test(text)) {
     return { storyTag: 'INJURY', storyBadgeTi: STORY_BADGE_MAP.INJURY };
   }
   if (/\b(?:contract|extension|extends?|extended|new\s+deal|signs?\s+(?:a\s+)?new|signs?\s+for|agrees?\s+(?:a\s+)?deal|permanent\s+deal|release\s+clause|buyout\s+clause)\b/i.test(text)) {
     return { storyTag: 'CONTRACT', storyBadgeTi: STORY_BADGE_MAP.CONTRACT };
   }
-  if (/\b(?:rumou?rs?|linked\s+with|eyeing|eyes\s+move|target(?:s|ing)?|interest(?:ed)?\s+in|monitor(?:s|ing)?|weigh(?:s|ing)?\s+up|plot(?:s|ting)?|set\s+to\s+bid|transfer\s+race|rival(?:s)?\s+for|want(?:s)?\s+to\s+sign|talks\s+over)\b/i.test(text)) {
+  if (rumorRe.test(text)) {
     return { storyTag: 'RUMOR', storyBadgeTi: STORY_BADGE_MAP.RUMOR };
   }
   return { storyTag: '', storyBadgeTi: '' };
@@ -4326,10 +4337,34 @@ async function runSportsFeedSync({
       })
     : rawPlUclStories;
 
-  if (plUclStories.length > 0) {
-    plUclFormulaCount = plUclStories.length;
-    matchFetched = plUclStories.length;
-    allFetched.push(...plUclStories);
+  // Part 17.4: Guard projection posts at sync time (blocks unchanged/cooldown projections from both website & Telegram)
+  const prevProjState = editorialState.lastProjState || {};
+  const nextProjState = { ...prevProjState };
+  const filteredPlUclStories = plUclStories.filter((st) => {
+    const isProj = String(st?.formula || '').toUpperCase().includes('PROJECTION') || String(st?.tag || '').toUpperCase().startsWith('PROJ');
+    if (!isProj) return true;
+    const comp = String(st?.tag || '').split('·')[1] || 'PL';
+    const pctMatch = String(st?.enBody || '').match(/(\d+(?:\.\d+)?)%/);
+    const pct = pctMatch ? Number(pctMatch[1]) : 50;
+    const guard = evaluateProjectionPost({
+      leagueCode: comp,
+      matchday: Number(st?.matchday) || 17,
+      entries: [{ team: st?.enTitle || comp, pct }],
+      prevState: prevProjState[comp] || null,
+      nowMs: now.getTime(),
+    });
+    if (!guard.allow) {
+      if (logger?.info) logger.info(`[Part 17.4] Blocked duplicate/cooldown projection (${comp}): ${guard.reason}`);
+      return false;
+    }
+    nextProjState[comp] = { hash: guard.hash, postedAtMs: now.getTime(), entries: [{ team: st?.enTitle || comp, pct }] };
+    return true;
+  });
+
+  if (filteredPlUclStories.length > 0) {
+    plUclFormulaCount = filteredPlUclStories.length;
+    matchFetched = filteredPlUclStories.length;
+    allFetched.push(...filteredPlUclStories);
   } else if (fdApiKey && !activeCfg.isPlOnly) {
     const compByCode = new Map(competitions.map((c) => [c.code.toUpperCase(), c]));
     const derivedFinished = [];
@@ -4687,6 +4722,7 @@ async function runSportsFeedSync({
           recentEnrichedPlayers,
           publishedDeltaHashes: newDeltaHashes,
           prevTableRanks: nextTableSnap,
+          lastProjState: nextProjState,
         },
         { TimestampClass, now }
       );

@@ -795,15 +795,19 @@
   function localDayTime(iso) {
     const d = iso ? new Date(iso) : null;
     if (!d || Number.isNaN(d.getTime())) return '--';
-    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
-    return mon + ' ' + String(d.getDate()).padStart(2, '0') + ' ' + hhmm(iso);
+    const eat = new Date(d.getTime() + 3 * 3600000);
+    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][eat.getUTCMonth()];
+    const hh = String(eat.getUTCHours()).padStart(2, '0');
+    const mm = String(eat.getUTCMinutes()).padStart(2, '0');
+    return mon + ' ' + String(eat.getUTCDate()).padStart(2, '0') + ' ' + hh + ':' + mm;
   }
 
   function shortDayMon(iso) {
     const d = iso ? new Date(iso) : null;
     if (!d || Number.isNaN(d.getTime())) return '';
-    const mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][d.getMonth()];
-    return String(d.getDate()).padStart(2, '0') + ' ' + mon;
+    const eat = new Date(d.getTime() + 3 * 3600000);
+    const mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][eat.getUTCMonth()];
+    return String(eat.getUTCDate()).padStart(2, '0') + ' ' + mon;
   }
 
   function shortDate(iso) {
@@ -1039,27 +1043,45 @@
   const ACTIVE_RESULTS_LEAGUES = new Set(['PL', 'PD', 'SA']);
 
   const ABBR_GLOSSARY_TI = [
+    ['G', 'ሸቶታት'],
+    ['A', 'ሓገዝ'],
+    ['MIN', 'ዝተጻወቶ ደቓይቕ'],
     ['xG', 'ዝተጸበየ ሸቶ'],
     ['xA', 'ዝተጸበየ ሓገዝ'],
     ['CS', 'ንጹህ መርበብ / ሸቶ ዘይተቐበለ'],
     ['SV', 'ምድሓን ሸቶ'],
     ['YC', 'ብጫ ካርድ'],
     ['RC', 'ቀይሕ ካርድ'],
-    ['G', 'ሸቶታት'],
-    ['A', 'ሓገዝ'],
     ['MP', 'ግጥማት'],
     ['GD', 'ጸብለልታ ሸቶ'],
     ['PTS', 'ነጥቢ'],
-    ['FORM', 'ውጽኢት ናይ ዝሓለፉ 5 ግጥማት (ዓ=ዓወት, ማ=ማዕረ, ስ=ስዕረት)'],
+    ['FORM', 'ኣብ ዝሓለፉ 30 መዓልታት ዝረኸቦ ማእከላይ ነጥቢ'],
+  ];
+
+  const ABBR_GLOSSARY_EN = [
+    ['G', 'Goals scored'],
+    ['A', 'Assists'],
+    ['MIN', 'Minutes played'],
+    ['xG', 'Expected Goals'],
+    ['xA', 'Expected Assists'],
+    ['CS', 'Clean Sheets (0 goals conceded)'],
+    ['SV', 'Goalkeeper Saves'],
+    ['YC', 'Yellow Cards'],
+    ['RC', 'Red Cards'],
+    ['MP', 'Matches Played'],
+    ['GD', 'Goal Difference'],
+    ['PTS', 'Points'],
+    ['FORM', 'Avg FPL points per match over last 30 days'],
   ];
 
   function renderAbbrGlossaryHtml(ti) {
-    const title = ti ? 'መግለጺ ኣሕጽሮተ-ቃላት (xG, xA, CS, GD, FORM...)' : 'Tigrigna Abbreviations Guide (xG, xA, CS, GD, FORM...)';
+    const title = ti ? 'መግለጺ ኣሕጽሮተ-ቃላት (G, A, MIN, xG, xA, FORM...)' : 'Abbreviations Key (G, A, MIN, xG, xA, FORM...)';
+    const list = ti ? ABBR_GLOSSARY_TI : ABBR_GLOSSARY_EN;
     return (
       '<details class="abbr-gloss">' +
       '<summary>' + esc(title) + '</summary>' +
       '<div class="abbr-grid">' +
-      ABBR_GLOSSARY_TI.map(
+      list.map(
         ([k, v]) => '<div class="abbr-item"><b>' + esc(k) + '</b><span>' + esc(v) + '</span></div>'
       ).join('') +
       '</div></details>'
