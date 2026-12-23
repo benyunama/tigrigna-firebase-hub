@@ -1726,19 +1726,33 @@
     return Number.isFinite(ms) ? ms : 0;
   }
 
-  function formatRelativeTime(iso, useEn) {
+  function formatShortTimeEat(iso, useEn) {
     const d = iso ? new Date(iso) : null;
     if (!d || Number.isNaN(d.getTime())) return '';
     const diffMs = Math.max(0, Date.now() - d.getTime());
     const mins = Math.floor(diffMs / 60000);
-    if (mins < 2) return useEn ? 'Just now' : 'ሕጂ';
-    if (mins < 60) return useEn ? mins + 'm ago' : 'ቅድሚ ' + mins + ' ደቒቕ';
+    if (mins < 2) return useEn ? 'now' : 'ሕጂ';
+    if (mins < 60) return useEn ? mins + 'm' : mins + 'ደ';
     const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return useEn ? hrs + 'h ago' : 'ቅድሚ ' + hrs + ' ሰዓት';
+    if (hrs < 24) return useEn ? hrs + 'h' : hrs + 'ሰ';
     const eat = new Date(d.getTime() + 3 * 3600000);
     const hh = String(eat.getUTCHours()).padStart(2, '0');
     const mm = String(eat.getUTCMinutes()).padStart(2, '0');
-    return shortDayMon(iso) + ' · ' + hh + ':' + mm + ' UTC+3';
+    return hh + ':' + mm;
+  }
+
+  function formatBodyFirstSentenceBold(text, useEn) {
+    const s = String(text || '')
+      .replace(/[።፡]*።[።፡]*/g, '።')
+      .replace(/፡{2,}/g, '፡')
+      .replace(/\s+([።፣፤፡])/g, '$1')
+      .trim();
+    if (!s) return '';
+    const m = s.match(/^(.+?(?:።|[.!?](?=\s|$)|፡(?=\s)))([\s\S]*)$/);
+    if (m && m[1].length >= 8 && m[1].length <= 220) {
+      return '<strong class="lead-sent">' + esc(m[1]) + '</strong>' + (m[2] ? ' ' + esc(m[2].trim()) : '');
+    }
+    return '<strong class="lead-sent">' + esc(s) + '</strong>';
   }
 
   function renderArticles() {
@@ -1799,88 +1813,99 @@
         const OUTLET_NAMES = {
           MAST: 'Mastodon', BSKY: 'Bluesky', GFNS: 'Get Football News Spain', FITA: 'Football Italia',
           OPTA: 'OptaJoe', PLB: 'Premier Briefly', ATH: 'The Athletic', GDN: 'The Guardian',
-          BBC: 'BBC Sport', SKY: 'Sky Sports', FES: 'Football España', ESPN: 'ESPN',
+          BBC: 'BBC Sport', SKY: 'Sky Sports', FES: 'Football España', ESPN: 'ESPN', ASEN: 'Diario AS',
           MAIL: 'Mail Online', TEL: 'The Telegraph', IND: 'The Independent', CYC: 'Cycling', ATHL: 'Athletics',
+          PROJ: 'Football Projections', STAT: 'Match Statistics',
         };
         const rawTagUp = String(it.tag || '').toUpperCase();
-        const outletLabel = isFormula
-          ? (it.src && !/^[A-Z0-9·_-]{2,8}$/.test(it.src) ? it.src : 'ፊስካ ስፖርት')
-          : (OUTLET_NAMES[rawTagUp] || it.src || 'ዜና');
+        const fmUp = String(it.formula || '').toUpperCase();
+        const shortSourceCode = (() => {
+          if (rawTagUp.startsWith('PROJ') || fmUp.includes('PROJECTION')) return 'PROJ';
+          if (rawTagUp.startsWith('XG') || rawTagUp.startsWith('STAT') || rawTagUp.startsWith('TABLE')) return 'STAT';
+          if (isFormula) {
+            const parts = rawTagUp.split('·');
+            return parts[parts.length - 1] || 'MATCH';
+          }
+          if (rawTagUp && rawTagUp.length <= 6 && !rawTagUp.includes(' ')) return rawTagUp;
+          if (/diario as/i.test(it.src || '')) return 'ASEN';
+          return rawTagUp.slice(0, 5) || 'NEWS';
+        })();
+        const fullOutletTitle = OUTLET_NAMES[shortSourceCode] || it.src || sourceTooltip(it);
 
         const resolveTypeBadge = () => {
           const st = String(it.storyTag || '').toUpperCase();
-          const fm = String(it.formula || '').toUpperCase();
-          if (rawTagUp.startsWith('PROJ') || fm.includes('PROJECTION')) return [useEn ? '[PROJECTION]' : '[ግምት]', 'bdg-proj'];
+          if (rawTagUp.startsWith('PROJ') || fmUp.includes('PROJECTION')) return [useEn ? '[PROJECTION]' : '[ግምት]', 'bdg-proj'];
           if (rawTagUp.startsWith('XG') || rawTagUp.startsWith('STAT') || rawTagUp.startsWith('TABLE')) return [useEn ? '[STATS]' : '[ስታቲስቲክስ]', 'bdg-stats'];
-          if (st === 'FT' || st === 'RESULT' || fm.includes('RESULT') || fm.includes('FT')) return [useEn ? '[RESULT]' : '[ውጽኢት]', 'bdg-result'];
+          if (st === 'FT' || st === 'RESULT' || fmUp.includes('RESULT') || fmUp.includes('FT')) return [useEn ? '[RESULT]' : '[ውጽኢት]', 'bdg-result'];
           if (st === 'HT' || st === 'LIVE') return [useEn ? '[LIVE]' : '[ቀጥታ]', 'bdg-live'];
-          if (rawTagUp.startsWith('FIXT') || fm.includes('FIXTURE')) return [useEn ? '[FIXTURE]' : '[መደብ]', 'bdg-fixture'];
+          if (rawTagUp.startsWith('FIXT') || fmUp.includes('FIXTURE')) return [useEn ? '[FIXTURE]' : '[መደብ]', 'bdg-fixture'];
           if (st === 'CONTRACT' || st === 'TRANSFER') return [useEn ? '[TRANSFER]' : '[ዝውውር]', 'bdg-transfer'];
           if (st === 'RUMOR') return [useEn ? '[RUMOUR]' : '[ወረ]', 'bdg-rumor'];
           if (st === 'OFFICIAL') return [useEn ? '[OFFICIAL]' : '[ወግዓዊ]', 'bdg-official'];
           if (st === 'INJURY') return [useEn ? '[INJURY]' : '[መጉዳእቲ]', 'bdg-injury'];
           if (st === 'DISCIPLINE' || st === 'BREAKING') return [useEn ? '[DISCIPLINE]' : '[መቕጻዕቲ]', 'bdg-discipline'];
           if (isFormula) return [useEn ? '[RESULT]' : '[ውጽኢት]', 'bdg-result'];
-          return [useEn ? '[NEWS]' : '[ዜና]', 'bdg-news'];
+          return ['', '']; // Plain news gets NO label
         };
         const [typeTxt, typeCls] = resolveTypeBadge();
         const link = safeAttrUrl(it.url, isFormula);
         const nextLang = useEn ? 'ትግ' : 'EN';
         const canToggle = Boolean(it.tiBody && it.enBody);
-        const tip = sourceTooltip(it);
 
+        const srcBadgeText = '[' + shortSourceCode + ']';
         const tagEl =
           !isFormula && link
-            ? '<a class="tg tg-link" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(tip) + '">' + esc(outletLabel) + '</a>'
-            : '<span class="tg' + (isFormula ? ' match' : '') + '" title="' + esc(tip) + '">' + esc(outletLabel) + '</span>';
+            ? '<a class="tg-dim" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer" title="' + esc(fullOutletTitle) + '">' + esc(srcBadgeText) + '</a>'
+            : '<span class="tg-dim" title="' + esc(fullOutletTitle) + '">' + esc(srcBadgeText) + '</span>';
 
-        const storyBadgeHtml = '<span class="st-bdg ' + typeCls + '">' + esc(typeTxt) + '</span>';
+        const storyBadgeHtml = typeTxt ? '<span class="st-bdg ' + typeCls + '">' + esc(typeTxt) + '</span> ' : '';
 
         const relClean = !isFormula && Array.isArray(it.relatedSources)
           ? it.relatedSources.filter((r) => String(r?.tag || '').toUpperCase() !== 'MAST')
           : [];
         const relHtml =
           relClean.length > 0
-            ? '<span class="rel-srcs">+' +
+            ? ' <span class="rel-srcs">+' +
               relClean
                 .map((r) => {
                   const rCode = String(r.tag || '').toUpperCase();
-                  const rName = OUTLET_NAMES[rCode] || r.src || rCode;
-                  return '<a href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">' + esc(rName) + '</a>';
+                  const rFull = OUTLET_NAMES[rCode] || r.src || rCode;
+                  return '<a class="tg-dim" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(rFull) + '">[' + esc(rCode) + ']</a>';
                 })
-                .join(' · ') +
+                .join(' ') +
               '</span>'
             : '';
 
         const adminCtrls = adminOn
-          ? (S.savedFlashId === it.id ? '<span class="adm-flash">SAVED ✓</span>' : '') +
-            (it.humanEdited ? '<span class="adm-badge">[EDITED]</span>' : '') +
-            '<button class="adm-edit" type="button" data-admedit="' + esc(it.id) + '">' + (S.editId === it.id ? '[CLOSE]' : '[EDIT]') + '</button>' +
-            '<button class="adm-hide' + (S.hideArmId === it.id ? ' arm' : '') + '" type="button" data-admhide="' + esc(it.id) + '">' +
+          ? (S.savedFlashId === it.id ? ' <span class="adm-flash">SAVED ✓</span>' : '') +
+            (it.humanEdited ? ' <span class="adm-badge">[EDITED]</span>' : '') +
+            ' <button class="adm-edit" type="button" data-admedit="' + esc(it.id) + '">' + (S.editId === it.id ? '[CLOSE]' : '[EDIT]') + '</button>' +
+            ' <button class="adm-hide' + (S.hideArmId === it.id ? ' arm' : '') + '" type="button" data-admhide="' + esc(it.id) + '">' +
             (S.hideArmId === it.id ? '[CONFIRM HIDE?]' : '[HIDE]') +
             '</button>'
           : '';
 
         const articleHref = '/n/' + encodeURIComponent(it.id);
-
-        return (
-          '<article class="item" data-aid="' + esc(it.id) + '">' +
-          '<div class="item-top">' +
-          '<span class="tm">' + esc(formatRelativeTime(it.publishedAt, useEn)) + '</span>' +
-          tagEl +
-          '</div>' +
-          '<div class="blk">' +
-          '<p class="body">' + storyBadgeHtml + formatBodyHtml(text, true, useEn) + '</p>' +
-          (it.matchStats ? renderStatBar(it.matchStats, useEn) : '') +
-          '<div class="act">' +
+        const inlineAct =
+          ' <span class="act-inline">' +
           '<a class="art-open" href="' + esc(articleHref) + '">' + (useEn ? 'Read' : 'ዝርዝር') + '</a>' +
-          '<button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">↗</button>' +
-          (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
+          ' <button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">↗</button>' +
+          (canToggle ? ' <button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
           relHtml +
           adminCtrls +
-          '</div>' +
+          '</span>';
+
+        return (
+          '<article class="item item-flow" data-aid="' + esc(it.id) + '">' +
+          '<p class="body-flow">' +
+          '<span class="tm-inline">' + esc(formatShortTimeEat(it.publishedAt, useEn)) + '</span> ' +
+          tagEl + ' ' +
+          storyBadgeHtml +
+          formatBodyFirstSentenceBold(text, useEn) +
+          inlineAct +
+          '</p>' +
+          (it.matchStats ? renderStatBar(it.matchStats, useEn) : '') +
           (adminOn && S.editId === it.id ? renderInlineEditor(it) : '') +
-          '</div>' +
           '</article>'
         );
       })
