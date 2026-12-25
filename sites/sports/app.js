@@ -4022,16 +4022,7 @@
 
   function syncFooterLanguage(lang) {
     const isEn = lang === 'en';
-    const hubsEl = $('ftrHubs');
-    if (hubsEl) {
-      hubsEl.querySelectorAll('a[data-open-hub]').forEach((a) => {
-        const h = findHubBySlug(a.getAttribute('data-open-hub'));
-        if (h) a.textContent = isEn ? h.enName : h.tiName;
-      });
-    }
-    const labels = isEn
-      ? { about: 'About Fiska Sport', editorial: 'Editorial Policy', contact: 'Contact' }
-      : { about: 'ብዛዕባና', editorial: 'መትከል ዜና', contact: 'ርኸቡና' };
+    const labels = isEn ? { contact: 'Contact Us' } : { contact: 'ርኸቡና' };
     document.querySelectorAll('[data-info-modal]').forEach((btn) => {
       const k = btn.getAttribute('data-info-modal');
       if (labels[k]) btn.textContent = labels[k];
@@ -4040,42 +4031,21 @@
     else if ($('tgFloatBtn')) $('tgFloatBtn').textContent = isEn ? 'Follow on Telegram' : 'ኣብ ቴሌግራም ኣለና';
   }
 
-  function openInfoModal(kind) {
+  function openInfoModal() {
     const modal = $('infoModal');
     const titleEl = $('infoModalTitle');
     const bodyEl = $('infoModalBody');
     if (!modal || !titleEl || !bodyEl) return;
     const isEn = S.lang === 'en';
-    const CONTENT = {
-      about: isEn
-        ? {
-            title: 'About Fiska Sport (ፊስካ ስፖርት)',
-            html: '<p><strong>Fiska Sport</strong> is an independent Tigrigna-first sports newsroom delivering 24/7 Premier League, La Liga, Serie A, UEFA Champions League, cycling, and athletics coverage in clean Eritrean Tigrigna and English.</p><p>We track live scores, verified match statistics, standings, and Eritrean athletes competing worldwide.</p>',
-          }
-        : {
-            title: 'ብዛዕባ ፊስካ ስፖርት',
-            html: '<p><strong>ፊስካ ስፖርት (Fiska Sport)</strong> 24/7 ዜናታት ፕሪምየር ሊግ፣ ላ ሊጋ፣ ሰሪ ኣ፣ ሻምፕዮንስ ሊግ፣ ቅድድም ብሽክለታን ኣትለቲክስን ብጽሩይ ኤርትራዊ ትግርኛን እንግሊዝኛን ዘቕርብ ናጻ መርበብ ስፖርት እዩ።</p><p>ቀጥታዊ ውጽኢት ጸወታታት፣ ዝተረጋገጸ ስታቲስቲክስ፣ ሰሌዳ ሊጋትን ውጽኢት ኤርትራውያን ኣትለታትን ብቐጻሊ ነቕርብ።</p>',
-          },
-      editorial: isEn
-        ? {
-            title: 'Editorial & Fact-Checking Policy',
-            html: '<p>Every story published on Fiska Sport is grounded in reputable international sports sources and official match data feeds, with every score, club, player name, and figure verified prior to publication.</p><p>Rumours are clearly tagged <strong>[RUMOUR]</strong>, official club announcements <strong>[OFFICIAL]</strong>, and injuries <strong>[INJURY]</strong>. Every story links directly to its original source.</p>',
-          }
-        : {
-            title: 'መትከል ዜናን ምርግጋጽ ሓቅን',
-            html: '<p>ኣብ ፊስካ ስፖርት ዝሕተም ነፍሲ ወከፍ ዜና ካብ እሙናት ዓለምለኻዊ ምንጭታት ስፖርትን ወግዓዊ ሓበሬታ ጸወታታትን ዝተወስደ ኮይኑ፡ ቅድሚ ምሕታሙ ቁጽርታት፣ ኣስማት ክለባትን ተጻወትትን ብጥንቃቐ ይረጋገጹ።</p><p>ወረታት ብ<strong>[ወረ]</strong>፣ ወግዓዊ መግለጺታት ብ<strong>[ወግዓዊ]</strong>፣ መጉዳእቲ ድማ ብ<strong>[መጉዳእቲ]</strong> ብንጹር ይፍለዩ። ነፍሲ ወከፍ ዜና ናብ ቀዳማይ ምንጩ ዝወስድ መላግቦ ኣለዎ።</p>',
-          },
-      contact: isEn
-        ? {
-            title: 'Contact & Corrections',
-            html: '<p>Spotted a factual error, spelling issue, or missing match detail? Reach our editorial desk anytime:</p><p>• Telegram: <a href="https://t.me/FiskaSport" target="_blank" rel="noopener noreferrer">@FiskaSport</a><br>• Email: <a href="mailto:benyunama@gmail.com">benyunama@gmail.com</a></p>',
-          }
-        : {
-            title: 'ርኸቡናን መኣረምታን',
-            html: '<p>ዝኾነ ናይ ሓበሬታ ጌጋ፣ ናይ ፊደል መኣረምታ ወይ ርእይቶ እንተለኩም ብዝኾነ ሰዓት ክትረኽቡና ትኽእሉ፦</p><p>• ቴሌግራም፦ <a href="https://t.me/FiskaSport" target="_blank" rel="noopener noreferrer">@FiskaSport</a><br>• ኢመይል፦ <a href="mailto:benyunama@gmail.com">benyunama@gmail.com</a></p>',
-          },
-    };
-    const item = CONTENT[kind] || CONTENT.about;
+    const item = isEn
+      ? {
+          title: 'Contact Us',
+          html: '<p>Spotted a factual error, spelling issue, or have a suggestion? Reach us anytime:</p><p>• Telegram: <a href="https://t.me/FiskaSport" target="_blank" rel="noopener noreferrer">@FiskaSport</a><br>• Email: <a href="mailto:fiskasport@gmail.com">fiskasport@gmail.com</a></p>',
+        }
+      : {
+          title: 'ርኸቡና',
+          html: '<p>ዝኾነ ናይ ሓበሬታ ጌጋ፣ ናይ ፊደል መኣረምታ ወይ ርእይቶ እንተለኩም ብዝኾነ ሰዓት ክትረኽቡና ትኽእሉ፦</p><p>• ቴሌግራም፦ <a href="https://t.me/FiskaSport" target="_blank" rel="noopener noreferrer">@FiskaSport</a><br>• ኢመይል፦ <a href="mailto:fiskasport@gmail.com">fiskasport@gmail.com</a></p>',
+        };
     titleEl.textContent = item.title;
     bodyEl.innerHTML = item.html;
     modal.classList.remove('hide');
