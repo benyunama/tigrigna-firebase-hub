@@ -4,19 +4,17 @@
  * Fiska Sport (`ፊስካ ስፖርት`) Facebook Page Publisher (`functions/facebook-publisher.js`)
  * -------------------------------------------------------------------------------------
  * Optional $0 Meta Graph API v26.0 publisher mirroring automated Post-Match Stat Cards
- * and Star Player Spotlight Cards to the Fiska Sport Facebook Page.
+ * to the Fiska Sport Facebook Page.
  *
  * Safety:
  *   - Disabled by default unless BOTH `FB_PAGE_ID` and `FB_PAGE_ACCESS_TOKEN` are set
  *     AND `ENABLE_FACEBOOK_POSTING` is not `'false'`.
  *   - Always skipped on `dryRun`, `evalMode`, `shadowMode`, or `FACEBOOK_DRY_RUN=1`.
- *   - Deduplicated in Firestore (`apps/sports/editorial_state/fb_stat_cards` and
- *     `apps/sports/editorial_state/fb_player_cards`) so each fixture/player posts once.
+ *   - Deduplicated in Firestore (`apps/sports/editorial_state/fb_stat_cards`) so each fixture posts once.
  */
 
 const {
   formatMatchStatCardCaptionHtml,
-  formatPlayerCardCaptionHtml,
   stripSurroundingQuotes,
 } = require('./telegram-publisher');
 
@@ -262,108 +260,6 @@ async function publishMatchStatCardsToFacebook({
   return { enabled: true, posted, skipped, newlyPosted };
 }
 
-async function publishPlayerCardsToFacebook({
-  db = null,
-  players = [],
-  env = process.env,
-  dryRun = false,
-  evalMode = false,
-  shadowMode = false,
-  fetchImpl = fetch,
-  renderPngImpl = null,
-  logger = console,
-} = {}) {
-  const cfg = resolveFacebookConfig(env);
-  if (!cfg.enabledFlag || dryRun || evalMode || shadowMode || cfg.envDryRun) {
-    return { enabled: false, posted: 0, skipped: players.length, reason: 'disabled_or_dry_run' };
-  }
-  if (!cfg.configured) {
-    return { enabled: false, posted: 0, skipped: players.length, reason: 'missing_env' };
-  }
-
-  const playerCardMod = require('./player-card-renderer');
-  const renderPng = renderPngImpl || playerCardMod.renderPlayerSpotlightPngWithAssets;
-
-  let postedKeys = new Set();
-  const stateRef = db ? db.collection('apps').doc('sports').collection('editorial_state').doc('fb_player_cards') : null;
-  if (stateRef) {
-    try {
-      const snap = await stateRef.get();
-      const arr = snap && snap.exists ? snap.data()?.postedCardKeys : [];
-      if (Array.isArray(arr)) postedKeys = new Set(arr.map(String));
-    } catch (err) {
-      if (logger?.warn) logger.warn(`[Fiska Facebook] Failed to read fb_player_cards dedupe state: ${err?.message || err}`);
-    }
-  }
-
-  let posted = 0;
-  let skipped = 0;
-  const newlyPosted = [];
-
-  for (const p of Array.isArray(players) ? players : []) {
-    const fid = String(p?.fixtureId || 'season').trim();
-    const pid = String(p?.playerId || p?.id || '').trim();
-    if (!pid) {
-      skipped++;
-      continue;
-    }
-    const dedupeKey = `fb_player_card:${fid}:${pid}`;
-    if (postedKeys.has(dedupeKey)) {
-      skipped++;
-      continue;
-    }
-
-    let pngBuffer = null;
-    try {
-      pngBuffer = await renderPng(p, { fetchImpl });
-    } catch (renderErr) {
-      if (logger?.warn) logger.warn(`[Fiska Facebook] Player card render failed for ${dedupeKey}: ${renderErr?.message || renderErr}`);
-      if (!renderPngImpl) {
-        try {
-          pngBuffer = playerCardMod.renderPlayerSpotlightPng(p);
-        } catch (fallbackErr) {
-          if (logger?.warn) logger.warn(`[Fiska Facebook] Player card fallback failed for ${dedupeKey}: ${fallbackErr?.message || fallbackErr}`);
-        }
-      }
-    }
-
-    if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) {
-      skipped++;
-      continue;
-    }
-
-    const caption = formatFacebookCaptionFromTelegramHtml(formatPlayerCardCaptionHtml(p));
-    const res = await publishPhotoToFacebookPage(pngBuffer, caption, {
-      pageId: cfg.pageId,
-      accessToken: cfg.accessToken,
-      filename: `fiska-fb-player-${pid}.png`,
-      fetchImpl,
-    });
-
-    if (res.ok) {
-      posted++;
-      postedKeys.add(dedupeKey);
-      newlyPosted.push(dedupeKey);
-    } else {
-      skipped++;
-      if (logger?.warn) logger.warn(`[Fiska Facebook] Player card photo upload failed for ${dedupeKey}: ${res.description}`);
-    }
-  }
-
-  if (stateRef && newlyPosted.length > 0) {
-    try {
-      await stateRef.set(
-        { postedCardKeys: [...postedKeys].slice(-300), updatedAt: new Date().toISOString() },
-        { merge: true }
-      );
-    } catch (err) {
-      if (logger?.warn) logger.warn(`[Fiska Facebook] Failed to save fb_player_cards dedupe state: ${err?.message || err}`);
-    }
-  }
-
-  return { enabled: true, posted, skipped, newlyPosted };
-}
-
 module.exports = {
   FB_GRAPH_API_BASE,
   resolveFacebookConfig,
@@ -371,5 +267,4 @@ module.exports = {
   publishPhotoToFacebookPage,
   publishFeedPostToFacebookPage,
   publishMatchStatCardsToFacebook,
-  publishPlayerCardsToFacebook,
 };

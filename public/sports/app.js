@@ -1743,20 +1743,20 @@
     return dd + '/' + mm + '/' + yyyy + ' ' + hh + ':' + mi;
   }
 
-  function formatItemTimePartsEat(iso, useEn) {
+  const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
+
+  function shouldShowArticleDateTime(iso, nowMs) {
     const d = iso ? new Date(iso) : null;
-    if (!d || Number.isNaN(d.getTime())) return { lead: '', tail: '' };
-    const dateStr = formatEatDateTime(iso);
-    const diffMs = Math.max(0, Date.now() - d.getTime());
-    const mins = Math.floor(diffMs / 60000);
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 48) {
-      let rel = '';
-      if (mins < 2) rel = useEn ? 'Just now' : 'ሕጂ';
-      else if (mins < 60) rel = useEn ? mins + 'm ago' : 'ቅድሚ ' + mins + ' ደቒቕ';
-      else rel = useEn ? hrs + 'h ago' : 'ቅድሚ ' + hrs + ' ሰዓት';
-      return { lead: rel, tail: dateStr };
+    if (!d || Number.isNaN(d.getTime())) return false;
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    return now - d.getTime() >= FORTY_EIGHT_HOURS_MS;
+  }
+
+  function formatItemTimePartsEat(iso, useEn, nowMs) {
+    if (!shouldShowArticleDateTime(iso, nowMs)) {
+      return { lead: '', tail: '' };
     }
+    const dateStr = formatEatDateTime(iso);
     return { lead: dateStr, tail: '' };
   }
 
@@ -1935,9 +1935,9 @@
           '</span>';
 
         return (
-          '<article class="item item-flow" data-aid="' + esc(it.id) + '">' +
+          '<article class="item item-flow" data-aid="' + esc(it.id) + '" data-published-at="' + esc(it.publishedAt || '') + '">' +
           '<p class="body-flow">' +
-          '<span class="tm-inline">' + esc(timeParts.lead) + '</span> ' +
+          (timeParts.lead ? '<span class="tm-inline">' + esc(timeParts.lead) + '</span> ' : '') +
           storyBadgeHtml +
           formatBodyFirstSentenceBold(text, useEn) +
           inlineAct +
@@ -3642,7 +3642,8 @@
     const useEn = S.lang === 'en' || !art.tiBody;
     const bodyText = useEn ? art.enBody || art.tiBody : art.tiBody || art.enBody;
     const titleText = useEn ? art.enTitle || (bodyText.split(/[.!?]/)[0] || '') : art.tiTitle || (bodyText.split(/[።!?]/)[0] || '');
-    const dateEat = formatEatDateTime(art.publishedAt) + ' UTC+3';
+    const showDateEat = shouldShowArticleDateTime(art.publishedAt);
+    const dateEat = showDateEat ? formatEatDateTime(art.publishedAt) + ' UTC+3' : '';
     const isFormula = art.sourceType === 'leon-data' || art.type === 'MATCH';
     const srcUrl = safeAttrUrl(art.url, isFormula);
     const srcName = art.src || art.tag || 'ፊስካ ስፖርት';
@@ -3677,8 +3678,8 @@
       : '';
 
     view.innerHTML =
-      '<div class="art-card">' +
-      '<div class="art-hd"><span>' + labelHtml + esc(srcName) + '</span><span>' + esc(dateEat) + '</span></div>' +
+      '<div class="art-card" data-published-at="' + esc(art.publishedAt || '') + '">' +
+      '<div class="art-hd"><span>' + labelHtml + esc(srcName) + '</span>' + (dateEat ? '<span class="art-dt">' + esc(dateEat) + '</span>' : '') + '</div>' +
       (titleText ? '<h1 class="art-title">' + esc(titleText) + '</h1>' : '') +
       '<div class="art-body">' + esc(bodyText) + '</div>' +
       (srcUrl ? '<div class="art-src" style="margin:12px 0;font-size:13px;"><a href="' + esc(srcUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">' + (useEn ? 'Source: ' : 'ምንጪ: ') + esc(srcName) + ' ↗</a></div>' : '') +

@@ -694,8 +694,8 @@ async function runTests() {
   assert.equal(photoCalls, 1);
   assert.ok(lastPhotoForm && String(lastPhotoForm.get('caption') || '').includes('ዝርዝር ሓበሬታ ኣብ: <a href="https://fiskasport.com/">fiskasport.com</a>'));
 
-  // Verify live sports-feed card payload builders filter strictly to PL/PD/SA matches with stats
-  const { buildMatchStatCardPayloads, buildPlayerCardPayloads } = require('./sports-feed');
+  // Verify live sports-feed card payload builder filters strictly to PL/PD/SA matches with stats
+  const { buildMatchStatCardPayloads } = require('./sports-feed');
   const builtMatches = buildMatchStatCardPayloads(
     [
       { id: 1001, comp: 'PL', utcDate: '2026-12-22T15:00:00Z', matchday: 18, home: 'Arsenal', away: 'Liverpool', homeScore: 2, awayScore: 1, htHome: 1, htAway: 1, detail: { hp: 54, ap: 46, hs: 15, as: 11, hot: 6, aot: 4, hc: 7, ac: 4, hsv: 3, asv: 4, hForm: '4-3-3', aForm: '4-2-3-1', hXI: ['Raya'], aXI: ['Alisson'], stats: { poss: [54, 46], shots: [15, 11], sot: [6, 4], passes: [490, 420], corners: [7, 4], fouls: [10, 12], saves: [3, 4] } }, events: [{ kind: 'G', min: 14, player: 'Saka', team: 'h' }] },
@@ -711,17 +711,6 @@ async function runTests() {
   assert.equal(builtMatches[0].fixtureId, '1001');
   assert.equal(builtMatches[0].homeCrest, 'https://crests.football-data.org/57.png');
   assert.deepEqual(builtMatches[0].homeLineup, ['Raya']);
-
-  const builtPlayers = buildPlayerCardPayloads(
-    [{ id: 1001, comp: 'PL', utcDate: '2026-12-22T15:00:00Z', home: 'Arsenal', away: 'Liverpool', homeScore: 2, awayScore: 1 }],
-    {
-      rawFdResults: [{ id: 1001, homeTeam: { crest: 'https://crests.football-data.org/57.png' }, awayTeam: { crest: 'https://crests.football-data.org/64.png' } }],
-      espnMatches: [{ id: 'espn_1', comp: 'PL', utcDate: '2026-12-22T15:00:00Z', home: 'Arsenal', away: 'Liverpool', homeScore: 2, awayScore: 1, starPlayer: { fixtureId: 'espn_1', playerId: 'p_saka', mode: 'MOTM', name: 'Bukayo Saka', club: 'Arsenal', comp: 'PL', goals: 1, assists: 1, shots: 4, shotsOnTarget: 2, minutes: 90 } }],
-    }
-  );
-  assert.equal(builtPlayers.length, 1);
-  assert.equal(builtPlayers[0].fixtureId, '1001', 'Player card fixtureId should align to football-data.org fixtureId');
-  assert.equal(builtPlayers[0].clubCrest, 'https://crests.football-data.org/57.png');
 
   console.log(`PASS [10/10] Fiska Sport Stat Card PNG (${(pngBuf.length / 1024).toFixed(1)} KB), pure Tigrigna labels, sendPhoto & fixtureId dedup`);
 
@@ -805,79 +794,76 @@ async function runTests() {
 
   console.log('PASS [11/11] G0 TELEGRAM_NEWS_MODE (admin/public/off), REVIEW header toggle, and hidden skip');
 
-  // 12. Player spotlight card: caption formatting, dedupe key & sendPhoto
-  const {
-    formatPlayerCardCaptionHtml,
-    publishPlayerCardsToTelegram,
-  } = require('./telegram-publisher');
-  const { renderPlayerSpotlightPng } = require('./player-card-renderer');
+  // 12. Regression guards: (a) player cards purged, (b) web <48h date/time hidden, (c) teammate -> ወዲ ጋንታ
+  {
+    const fsMod = require('node:fs');
+    const pathMod = require('node:path');
+    const repoRoot = pathMod.resolve(__dirname, '..');
 
-  const samplePlayer = {
-    fixtureId: 'fix_901',
-    playerId: 'p_mbappe',
-    mode: 'MOTM',
-    name: 'Kylian Mbappé',
-    club: 'Real Madrid',
-    comp: 'PD',
-    jerseyNumber: 9,
-    goals: 2,
-    assists: 1,
-    shots: 6,
-    shotsOnTarget: 4,
-    minutes: 90,
-    matches: 18,
-  };
-  const pCap = formatPlayerCardCaptionHtml(samplePlayer);
-  assert.ok(pCap.includes('<b>ፊስካ ስፖርት</b>'));
-  assert.ok(pCap.includes('ኮኾብ ጸወታ'));
-  assert.ok(pCap.includes('ዝርዝር ሓበሬታ ኣብ: <a href="https://fiskasport.com/">fiskasport.com</a>'));
-  assert.ok(pCap.includes('#LaLiga'));
-  assert.ok(!pCap.includes('🇪🇸') && !pCap.includes('ላ ሊጋ'));
+    // (a) Zero references to player-card-renderer or publishPlayerCardsToTelegram
+    assert.equal(fsMod.existsSync(pathMod.join(__dirname, 'player-card-renderer.js')), false, 'player-card-renderer.js must be deleted');
+    assert.equal(fsMod.existsSync(pathMod.join(__dirname, 'assets', 'template-player-bg.png')), false, 'template-player-bg.png must be deleted');
+    const tgMod = require('./telegram-publisher');
+    assert.equal(tgMod.publishPlayerCardsToTelegram, undefined, 'publishPlayerCardsToTelegram must not be exported');
+    assert.equal(tgMod.formatPlayerCardCaptionHtml, undefined, 'formatPlayerCardCaptionHtml must not be exported');
+    const filesToScanForPlayerCards = [
+      pathMod.join(__dirname, 'telegram-publisher.js'),
+      pathMod.join(__dirname, 'facebook-publisher.js'),
+      pathMod.join(__dirname, 'sports-feed.js'),
+      pathMod.join(__dirname, 'package.json'),
+      pathMod.join(repoRoot, 'scripts', 'sync-sports-cli.js'),
+      pathMod.join(repoRoot, 'scripts', 'test-cards-dry-run.js'),
+      ...fsMod.readdirSync(pathMod.join(repoRoot, '.github', 'workflows'))
+        .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
+        .map((f) => pathMod.join(repoRoot, '.github', 'workflows', f)),
+    ];
+    for (const fp of filesToScanForPlayerCards) {
+      const src = fsMod.readFileSync(fp, 'utf8');
+      assert.ok(!src.includes('player-card-renderer'), `Stale player-card-renderer reference in ${pathMod.basename(fp)}`);
+      assert.ok(!src.includes('publishPlayerCardsToTelegram'), `Stale publishPlayerCardsToTelegram reference in ${pathMod.basename(fp)}`);
+    }
 
-  const playerCardStore = { postedCardKeys: [] };
-  const mockCardDb = {
-    collection: () => ({
-      doc: () => ({
-        collection: () => ({
-          doc: () => ({
-            async get() { return { exists: true, data: () => ({ ...playerCardStore }) }; },
-            async set(d) { if (d.postedCardKeys) playerCardStore.postedCardKeys = d.postedCardKeys; },
-          }),
-        }),
-      }),
-    }),
-  };
-  let cardPhotoCalls = 0;
-  let lastPlayerForm = null;
-  const mockCardPhotoFetch = async (url, opts) => {
-    cardPhotoCalls++;
-    lastPlayerForm = opts?.body || null;
-    return { ok: true, status: 200, async json() { return { ok: true, result: { message_id: 950 + cardPhotoCalls } }; } };
-  };
+    // (b) Website < 48h date/time suppression vs >= 48h display (and mirror parity)
+    const sitesAppPath = pathMod.join(repoRoot, 'sites', 'sports', 'app.js');
+    const publicAppPath = pathMod.join(repoRoot, 'public', 'sports', 'app.js');
+    const sitesAppSrc = fsMod.readFileSync(sitesAppPath, 'utf8');
+    const publicAppSrc = fsMod.readFileSync(publicAppPath, 'utf8');
+    assert.equal(sitesAppSrc, publicAppSrc, 'sites/sports/app.js and public/sports/app.js must stay synced');
+    const timeHelperMatch = sitesAppSrc.match(/function formatEatDateTime\([\s\S]*?function formatItemTimePartsEat[\s\S]*?\n  \}/);
+    assert.ok(timeHelperMatch, 'Web time helper functions must exist in app.js');
+    const evalTimeHelpers = new Function(`${timeHelperMatch[0]}\nreturn { formatEatDateTime, shouldShowArticleDateTime, formatItemTimePartsEat };`)();
+    const refNowMs = Date.parse('2026-12-25T12:00:00Z');
+    const recent47h59m = new Date(refNowMs - (48 * 60 - 1) * 60 * 1000).toISOString();
+    const older48h00m = new Date(refNowMs - 48 * 60 * 60 * 1000).toISOString();
+    assert.equal(evalTimeHelpers.shouldShowArticleDateTime(recent47h59m, refNowMs), false, '< 48h post must hide visible date/time');
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recent47h59m, false, refNowMs), { lead: '', tail: '' });
+    assert.equal(evalTimeHelpers.shouldShowArticleDateTime(older48h00m, refNowMs), true, '>= 48h post must show visible date/time');
+    const oldParts = evalTimeHelpers.formatItemTimePartsEat(older48h00m, false, refNowMs);
+    assert.equal(oldParts.lead, '23/12/2026 15:00');
+    assert.equal(oldParts.tail, '');
+    assert.ok(sitesAppSrc.includes('data-published-at="'), 'publishedAt data attribute must remain intact for sorting/SEO');
 
-  const pc1 = await publishPlayerCardsToTelegram({
-    db: mockCardDb,
-    players: [samplePlayer],
-    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
-    fetchImpl: mockCardPhotoFetch,
-    renderPngImpl: () => renderPlayerSpotlightPng(samplePlayer),
-    logger: noopLogger,
-  });
-  const pc2 = await publishPlayerCardsToTelegram({
-    db: mockCardDb,
-    players: [samplePlayer],
-    env: { TELEGRAM_BOT_TOKEN: '123:ABC', TELEGRAM_CHANNEL_ID: '@FiskaSport', ENABLE_TELEGRAM_STAT_CARDS: 'true' },
-    fetchImpl: mockCardPhotoFetch,
-    renderPngImpl: () => renderPlayerSpotlightPng(samplePlayer),
-    logger: noopLogger,
-  });
-  assert.equal(pc1.posted, 1);
-  assert.equal(pc1.newlyPosted[0], 'player_card:fix_901:p_mbappe');
-  assert.equal(pc2.posted, 0, 'Duplicate player_card key must be deduped');
-  assert.equal(cardPhotoCalls, 1);
-  assert.equal(lastPlayerForm?.get('disable_notification'), 'true', 'Player spotlight cards must honor silent disable_notification by default');
+    // (c) Enforce teammate -> ወዲ ጋንታ / ደቂ ጋንታ (never መጻምድቲ)
+    const { TERMS_TI, normalizeTigrignaCanonical } = require('./entities-normalizer');
+    const { NEWS_TRANSLATOR_SYSTEM_PROMPT } = require('./sports-feed');
+    assert.equal(TERMS_TI.teammate, 'ወዲ ጋንታ');
+    assert.equal(TERMS_TI.teammates, 'ደቂ ጋንታ');
+    assert.ok(NEWS_TRANSLATOR_SYSTEM_PROMPT.includes('ወዲ ጋንታ') && NEWS_TRANSLATOR_SYSTEM_PROMPT.includes('መጻምድቲ'));
+    const normTeammate = normalizeTigrignaCanonical('ሳካ ምስ መጻምድቱን መጻምድቶምን ከምኡውን ሓደ መጻምድቲ ተዛሪቡ።');
+    assert.ok(!normTeammate.text.includes('መጻምድ'), `መጻምድቲ leaked after normalization: ${normTeammate.text}`);
+    assert.ok(normTeammate.text.includes('ወዲ ጋንታኡን'));
+    assert.ok(normTeammate.text.includes('ደቂ ጋንታኦምን'));
+    assert.ok(normTeammate.text.includes('ወዲ ጋንታ'));
+    const tgTeammatePost = formatTelegramPostHtml({
+      type: 'NEWS',
+      storyTag: 'NEWS',
+      tiBody: 'ላሚን ያማል፡ ንመጻምድቱ ራፊንያን ንመጻምድቶምን ኣመስጊኑ።',
+    });
+    assert.ok(!tgTeammatePost.includes('መጻምድ'), `Telegram post must never leak መጻምድቲ: ${tgTeammatePost}`);
+    assert.ok(tgTeammatePost.includes('ንወዲ ጋንታኡ') && tgTeammatePost.includes('ንደቂ ጋንታኦምን'));
+  }
 
-  console.log('PASS [12/12] Star Player Spotlight card (PNG, caption, dedupe key & sendPhoto)');
+  console.log('PASS [12/12] Player cards purged, web <48h date/time hidden (>=48h shown), teammate -> ወዲ ጋንታ enforced');
 
   // 13. Part 17.4 stat-post-guard & Part 17.5 notification budget
   const { evaluateProjectionPost, evaluateXgPost } = require('./stat-post-guard');

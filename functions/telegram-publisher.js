@@ -389,16 +389,19 @@ function resolveSourceCreditLabel(article) {
 }
 
 function normalizeTelegramTigrignaText(raw) {
-  return String(raw || '')
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/፣/g, '፡')
-    .replace(/[።፡]*።[።፡]*/g, '።')
-    .replace(/፡{2,}/g, '፡')
-    // Never emit relative times ("ቅድሚ 3 ሰዓት") in Telegram posts (Telegram shows its own post time)
-    .replace(/ቅድሚ\s+\d+\s*(?:ሰዓት|ደቒቕ|መዓልቲ)\s*[·•:\-]?\s*/g, '')
-    .replace(/(?<!\d)(\d{1,2}:\d{2})(?!\.\d|\s*(?:GMT|UTC\+3))\b/gi, '$1 UTC+3')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const { normalizeTeammateTermTi } = require('./entities-normalizer');
+  return normalizeTeammateTermTi(
+    String(raw || '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/፣/g, '፡')
+      .replace(/[።፡]*።[።፡]*/g, '።')
+      .replace(/፡{2,}/g, '፡')
+      // Never emit relative times ("ቅድሚ 3 ሰዓት") in Telegram posts (Telegram shows its own post time)
+      .replace(/ቅድሚ\s+\d+\s*(?:ሰዓት|ደቒቕ|መዓልቲ)\s*[·•:\-]?\s*/g, '')
+      .replace(/(?<!\d)(\d{1,2}:\d{2})(?!\.\d|\s*(?:GMT|UTC\+3))\b/gi, '$1 UTC+3')
+      .replace(/\s+/g, ' ')
+      .trim()
+  ).text;
 }
 
 function computeTextOverlapRatio(a, b) {
@@ -1524,129 +1527,6 @@ async function publishMatchStatCardsToTelegram({
   return { enabled: true, posted, skipped, newlyPosted };
 }
 
-function formatPlayerCardCaptionHtml(player = {}) {
-  const { trClubTi } = require('./tigrigna-nlg-templates');
-  const mode = String(player.mode || 'MOTM').toUpperCase();
-  const badgeTi = mode === 'TOP_SCORER' ? 'መራሒ ሸቶታት' : 'ኮኾብ ጸወታ';
-  const name = escapeTelegramHtml(player.nameTi || player.name || 'Player');
-  const clubTi = escapeTelegramHtml(trClubTi(player.club || player.team || ''));
-  const comp = String(player.comp || player.competition || 'PL').toUpperCase();
-  const lgMeta = resolveLeagueMetaForTelegram({ tag: comp, comp });
-  const stats = `${player.goals ?? 0} ሸቶ · ${player.assists ?? 0} ሓገዝ · ${player.shots ?? 0} ፈተነታት · ${player.minutes ?? 90}'`;
-  return [
-    `<b>${DEFAULT_FISKA_BRAND_TI}</b> | ⭐ <b>${badgeTi}፡ ${name} (${clubTi})</b>`,
-    escapeTelegramHtml(stats),
-    `ዝርዝር ሓበሬታ ኣብ: <a href="${FISKA_SPORT_WEB_URL}">fiskasport.com</a>`,
-    ...(lgMeta.hashtag ? [lgMeta.hashtag] : []),
-  ].join('\n');
-}
-
-async function publishPlayerCardsToTelegram({
-  db = null,
-  players = [],
-  env = process.env,
-  dryRun = false,
-  evalMode = false,
-  shadowMode = false,
-  fetchImpl = fetch,
-  renderPngImpl = null,
-  logger = console,
-} = {}) {
-  const enabledFlag = String(env?.ENABLE_TELEGRAM_STAT_CARDS ?? 'true').trim().toLowerCase() !== 'false';
-  const envDryRun = String(env?.TELEGRAM_DRY_RUN || '').trim() === '1';
-  if (!enabledFlag || dryRun || evalMode || shadowMode || envDryRun) {
-    return { enabled: false, posted: 0, skipped: players.length, reason: 'disabled_or_dry_run' };
-  }
-  const cfg = resolveTelegramConfig(env);
-  if (!cfg.botTokenConfigured || !cfg.channelIdConfigured) {
-    return { enabled: false, posted: 0, skipped: players.length, reason: 'missing_env' };
-  }
-
-  const playerCardMod = require('./player-card-renderer');
-  const renderPng = renderPngImpl || playerCardMod.renderPlayerSpotlightPngWithAssets;
-  let postedKeys = new Set();
-  const stateRef = db ? db.collection('apps').doc('sports').collection('editorial_state').doc('player_cards') : null;
-  if (stateRef) {
-    try {
-      const snap = await stateRef.get();
-      const arr = snap && snap.exists ? snap.data()?.postedCardKeys : [];
-      if (Array.isArray(arr)) postedKeys = new Set(arr.map(String));
-    } catch (err) {
-      if (logger?.warn) logger.warn(`[Fiska Telegram] Failed to read player_cards dedupe state: ${err?.message || err}`);
-    }
-  }
-
-  let posted = 0;
-  let skipped = 0;
-  const newlyPosted = [];
-
-  for (const p of Array.isArray(players) ? players : []) {
-    const fid = String(p?.fixtureId || 'season').trim();
-    const pid = String(p?.playerId || p?.id || '').trim();
-    if (!pid) {
-      skipped++;
-      continue;
-    }
-    const dedupeKey = `player_card:${fid}:${pid}`;
-    if (postedKeys.has(dedupeKey)) {
-      skipped++;
-      continue;
-    }
-
-    let pngBuffer = null;
-    try {
-      pngBuffer = await renderPng(p, { fetchImpl });
-    } catch (renderErr) {
-      if (logger?.warn) logger.warn(`[Fiska Telegram] Player card render failed for ${dedupeKey}: ${renderErr?.message || renderErr}`);
-      if (!renderPngImpl) {
-        try {
-          pngBuffer = playerCardMod.renderPlayerSpotlightPng(p);
-        } catch (fallbackErr) {
-          if (logger?.warn) logger.warn(`[Fiska Telegram] Player card fallback render failed for ${dedupeKey}: ${fallbackErr?.message || fallbackErr}`);
-        }
-      }
-    }
-
-    if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) {
-      skipped++;
-      continue;
-    }
-
-    const caption = formatPlayerCardCaptionHtml(p);
-    const res = await sendTelegramPhoto({
-      botToken: cfg.botToken,
-      channelId: cfg.channelId,
-      pngBuffer,
-      filename: `fiska-player-${pid}.png`,
-      caption,
-      disableNotification: !Boolean(p?.loud),
-      fetchImpl,
-    });
-
-    if (res.ok) {
-      posted++;
-      postedKeys.add(dedupeKey);
-      newlyPosted.push(dedupeKey);
-    } else {
-      skipped++;
-      if (logger?.warn) logger.warn(`[Fiska Telegram] Player card sendPhoto failed for ${dedupeKey}: ${res.description}`);
-    }
-  }
-
-  if (stateRef && newlyPosted.length > 0) {
-    try {
-      await stateRef.set(
-        { postedCardKeys: [...postedKeys].slice(-300), updatedAt: new Date().toISOString() },
-        { merge: true }
-      );
-    } catch (err) {
-      if (logger?.warn) logger.warn(`[Fiska Telegram] Failed to save player_cards dedupe state: ${err?.message || err}`);
-    }
-  }
-
-  return { enabled: true, posted, skipped, newlyPosted };
-}
-
 module.exports = {
   DEFAULT_MAX_TELEGRAM_POSTS_PER_RUN,
   MAX_ALLOWED_TELEGRAM_POSTS_PER_RUN,
@@ -1674,8 +1554,6 @@ module.exports = {
   publishArticlesToTelegram,
   formatMatchStatCardCaptionHtml,
   publishMatchStatCardsToTelegram,
-  formatPlayerCardCaptionHtml,
-  publishPlayerCardsToTelegram,
   decideNotificationLoudness,
   formatMorningDigestHtml,
   formatNightDigestHtml,

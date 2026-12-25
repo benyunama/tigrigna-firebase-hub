@@ -691,6 +691,29 @@ function normalizeTigrignaMatchScores(rawText) {
  * other redundant `ከፕ` suffixes, formats match scores as `XብY` (without touching seasons/dates/formations),
  * strips literal `ኤፍሲ ` prefixes before club names, and removes stray `ቀጺሉ ይቕረብ` teaser tails.
  */
+// Deterministic teammate normalizer: enforce `ወዲ ጋንታ` / `ደቂ ጋንታ` and never `መጻምድቲ`
+const TEAMMATE_INFLECTION_RULES = Object.freeze([
+  [/መጻምድ?ቶም/g, 'ደቂ ጋንታኦም'],
+  [/መጻምድ?ተን/g, 'ደቂ ጋንታአን'],
+  [/መጻምድ?ትና/g, 'ደቂ ጋንታና'],
+  [/መጻምድ?ትኹም/g, 'ደቂ ጋንታኹም'],
+  [/መጻምድ?ትኻ/g, 'ወዲ ጋንታኻ'],
+  [/መጻምድ?ተይ/g, 'ወዲ ጋንታይ'],
+  [/መጻምድ?ቱ/g, 'ወዲ ጋንታኡ'],
+  [/መጻምድ?ታ/g, 'ወዲ ጋንታኣ'],
+  [/መጻምድቲ|መጻምዲ/g, 'ወዲ ጋንታ'],
+]);
+
+function normalizeTeammateTermTi(rawText) {
+  let out = String(rawText || '');
+  if (!out || !/መጻም/.test(out)) return { text: out, changed: false };
+  const before = out;
+  for (const [re, rep] of TEAMMATE_INFLECTION_RULES) {
+    out = out.replace(re, rep);
+  }
+  return { text: out, changed: out !== before };
+}
+
 function normalizeTigrignaCanonical(rawText) {
   let out = String(rawText || '');
   const repairs = [];
@@ -771,6 +794,12 @@ function normalizeTigrignaCanonical(rawText) {
   out = out.replace(/መስርሕ\s+ምስግጋር\s+ጥሪት\s+ጥሪ/g, 'መስኮት ምስግጋር ጥሪ');
   out = out.replace(/ጥሪት\s+ጥሪ/g, 'መስኮት ምስግጋር ጥሪ');
   if (out !== beforeClubGram) repairs.push('club_grammar_normalized');
+
+  const teammateRes = normalizeTeammateTermTi(out);
+  if (teammateRes.changed) {
+    out = teammateRes.text;
+    repairs.push('teammate_term_normalized');
+  }
 
   // 5f. Media interview phrasing (`ምስ <media> ኣብ ዝገበሮ ቃለመሕትት`)
   const mediaRes = normalizeMediaInterviewPhrasing(out);
@@ -1184,6 +1213,7 @@ module.exports = {
   checkRoyalCrosswireLeak,
   checkConflictingAgesInBrief,
   normalizeTigrignaCanonical,
+  normalizeTeammateTermTi,
   stripForeignScriptGarble,
   isFiniteVerbLeadTi,
   repairHeadlineBodyOverlap,

@@ -67,12 +67,10 @@ const {
 const { MONTHS_TI } = require('./tigrigna-nlg-templates');
 const {
   publishMatchStatCardsToTelegram,
-  publishPlayerCardsToTelegram,
 } = require('./telegram-publisher');
 const { evaluateProjectionPost } = require('./stat-post-guard');
 const {
   publishMatchStatCardsToFacebook,
-  publishPlayerCardsToFacebook,
 } = require('./facebook-publisher');
 const {
   fetchPlSquadDobMap,
@@ -257,10 +255,10 @@ const FOOTBALL_TI_GLOSSARY = Object.freeze({
 });
 
 const MATCH_STRICT_TRANSLATOR_SYSTEM_PROMPT =
-  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football match or standings sentence accurately into natural Eritrean Tigrigna. Preserve every team name, competition name, position, points total, score, minute, and date exactly. NEVER invent stadium names, venues, scorers, managers, or any facts not explicitly present in the English input. Output strictly natural Eritrean Tigrigna only: NEVER append English explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
+  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football match or standings sentence accurately into natural Eritrean Tigrigna. Always translate teammate as ወዲ ጋንታ and teammates as ደቂ ጋንታ (NEVER መጻምድቲ). Preserve every team name, competition name, position, points total, score, minute, and date exactly. NEVER invent stadium names, venues, scorers, managers, or any facts not explicitly present in the English input. Output strictly natural Eritrean Tigrigna only: NEVER append English explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 const NEWS_TRANSLATOR_SYSTEM_PROMPT =
-  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Clubs are grammatically feminine (use feminine verbs like ሰምያ, ተዓዊታ, ስዒራ). Always place player age before the player's name (e.g., ወዲ 26 ዓመት ኤርሊንግ ሃላንድ), translate wonderkid/wunderkid as ተኣምራታዊ በዓል ተውህቦ, use ኣብ ሓጋይ for summer, use ምስ <media> ኣብ ዝገበሮ ቃለመሕትት for media interviews, and never combine a country nationality with a league name together. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
+  "You are a formal Eritrean Tigrigna football journalist. Translate the provided football news sentence accurately into natural, readable Eritrean Tigrigna. Clubs are grammatically feminine (use feminine verbs like ሰምያ, ተዓዊታ, ስዒራ). Always place player age before the player's name (e.g., ወዲ 26 ዓመት ኤርሊንግ ሃላንድ), translate wonderkid/wunderkid as ተኣምራታዊ በዓል ተውህቦ, translate teammate as ወዲ ጋንታ and teammates as ደቂ ጋንታ (NEVER መጻምድቲ), use ኣብ ሓጋይ for summer, use ምስ <media> ኣብ ዝገበሮ ቃለመሕትት for media interviews, and never combine a country nationality with a league name together. Preserve all club names, player names, scores, figures, and dates faithfully without inventing extra details. Output strictly natural Eritrean Tigrigna only: NEVER append English glosses or explanations in parentheses (e.g., (magnitude)), NEVER wrap Tigrigna words in unnecessary quotes, and NEVER output '[...]', '...', or '…'.";
 
 // Exclude American Football (NFL), video channels, and podcasts when importing arbitrary OPML files
 const NON_SOCCER_OPML_RE =
@@ -4134,60 +4132,6 @@ function buildMatchStatCardPayloads(enrichedResults = [], { rawFdResults = [], e
   return payloads;
 }
 
-function buildPlayerCardPayloads(enrichedResults = [], { rawFdResults = [], espnMatches = [] } = {}) {
-  const fdById = new Map();
-  for (const raw of Array.isArray(rawFdResults) ? rawFdResults : []) {
-    if (raw && raw.id) fdById.set(String(raw.id), raw);
-  }
-  const espnList = Array.isArray(espnMatches) ? espnMatches : [];
-  const resultsList = Array.isArray(enrichedResults) ? enrichedResults : [];
-  const payloads = [];
-  const seenKeys = new Set();
-
-  for (const em of espnList) {
-    if (!em || !em.starPlayer) continue;
-    const comp = String(em.comp || '').toUpperCase();
-    if (!CARD_ELIGIBLE_LEAGUES.has(comp)) continue;
-
-    const eHKey = em.homeKey || normalizeClubKey(em.home);
-    const eAKey = em.awayKey || normalizeClubKey(em.away);
-    const eMs = new Date(em.utcDate || 0).getTime();
-
-    const matchedRes = resultsList.find((r) => {
-      if (!r || String(r.comp || '').toUpperCase() !== comp) return false;
-      if (normalizeClubKey(r.home) !== eHKey || normalizeClubKey(r.away) !== eAKey) return false;
-      const rMs = new Date(r.utcDate || 0).getTime();
-      if (Number.isFinite(rMs) && Number.isFinite(eMs) && rMs > 0 && eMs > 0) {
-        return Math.abs(rMs - eMs) <= 48 * 3600000;
-      }
-      return r.homeScore === em.homeScore && r.awayScore === em.awayScore;
-    });
-
-    const fixtureId = matchedRes?.id ? String(matchedRes.id) : String(em.id || em.starPlayer.fixtureId || '');
-    const playerId = String(em.starPlayer.playerId || '').trim();
-    if (!fixtureId || !playerId) continue;
-
-    const dedupeKey = `${fixtureId}:${playerId}`;
-    if (seenKeys.has(dedupeKey)) continue;
-    seenKeys.add(dedupeKey);
-
-    const fdRaw = matchedRes?.id ? fdById.get(String(matchedRes.id)) : null;
-    const isHomeClub = normalizeClubKey(em.starPlayer.club) === eHKey;
-    const canonicalCrest = isHomeClub
-      ? fdRaw?.homeTeam?.crest || em.homeCrest || em.starPlayer.clubCrest || ''
-      : fdRaw?.awayTeam?.crest || em.awayCrest || em.starPlayer.clubCrest || '';
-
-    payloads.push({
-      ...em.starPlayer,
-      fixtureId,
-      comp,
-      clubCrest: canonicalCrest,
-    });
-  }
-
-  return payloads;
-}
-
 async function runSportsFeedSync({
   db,
   TimestampClass,
@@ -5002,19 +4946,14 @@ async function runSportsFeedSync({
     logger.info(formatFeedDiagnosticsLog(feedDiagnostics));
   }
 
-  // Fault-isolated Telegram Post-Match Stat Cards + Star Player Spotlight Cards (PL, PD, SA)
+  // Fault-isolated Post-Match Stat Cards (PL, PD, SA — match summary cards only)
   const espnMatchesForCards = plUclRes.sources?.espn?.data?.matches || [];
   const cardMatchPayloads = buildMatchStatCardPayloads(enrichedResultsForCards, {
     rawFdResults: sbRawResults,
     espnMatches: espnMatchesForCards,
   });
-  const cardPlayerPayloads = buildPlayerCardPayloads(enrichedResultsForCards, {
-    rawFdResults: sbRawResults,
-    espnMatches: espnMatchesForCards,
-  });
 
   let statCardsSummary = { enabled: false, posted: 0, skipped: cardMatchPayloads.length, reason: 'not_run' };
-  let playerCardsSummary = { enabled: false, posted: 0, skipped: cardPlayerPayloads.length, reason: 'not_run' };
   try {
     statCardsSummary = await publishMatchStatCardsToTelegram({
       db,
@@ -5030,24 +4969,8 @@ async function runSportsFeedSync({
     if (logger?.warn) logger.warn('[Fiska Telegram] Match stat cards batch error:', cardErr?.message || String(cardErr));
     statCardsSummary = { enabled: true, posted: 0, skipped: cardMatchPayloads.length, error: cardErr?.message || String(cardErr) };
   }
-  try {
-    playerCardsSummary = await publishPlayerCardsToTelegram({
-      db,
-      players: cardPlayerPayloads,
-      env,
-      dryRun,
-      evalMode,
-      shadowMode,
-      fetchImpl,
-      logger,
-    });
-  } catch (cardErr) {
-    if (logger?.warn) logger.warn('[Fiska Telegram] Player spotlight cards batch error:', cardErr?.message || String(cardErr));
-    playerCardsSummary = { enabled: true, posted: 0, skipped: cardPlayerPayloads.length, error: cardErr?.message || String(cardErr) };
-  }
 
   let fbStatCardsSummary = { enabled: false, posted: 0, skipped: cardMatchPayloads.length, reason: 'not_run' };
-  let fbPlayerCardsSummary = { enabled: false, posted: 0, skipped: cardPlayerPayloads.length, reason: 'not_run' };
   try {
     fbStatCardsSummary = await publishMatchStatCardsToFacebook({
       db,
@@ -5063,21 +4986,6 @@ async function runSportsFeedSync({
     if (logger?.warn) logger.warn('[Fiska Facebook] Match stat cards batch error:', fbErr?.message || String(fbErr));
     fbStatCardsSummary = { enabled: true, posted: 0, skipped: cardMatchPayloads.length, error: fbErr?.message || String(fbErr) };
   }
-  try {
-    fbPlayerCardsSummary = await publishPlayerCardsToFacebook({
-      db,
-      players: cardPlayerPayloads,
-      env,
-      dryRun,
-      evalMode,
-      shadowMode,
-      fetchImpl,
-      logger,
-    });
-  } catch (fbErr) {
-    if (logger?.warn) logger.warn('[Fiska Facebook] Player spotlight cards batch error:', fbErr?.message || String(fbErr));
-    fbPlayerCardsSummary = { enabled: true, posted: 0, skipped: cardPlayerPayloads.length, error: fbErr?.message || String(fbErr) };
-  }
 
   return {
     ok: true,
@@ -5092,9 +5000,7 @@ async function runSportsFeedSync({
     scoreboard: scoreboardSummary,
     tables: tablesSummary,
     statCards: statCardsSummary,
-    playerCards: playerCardsSummary,
     fbStatCards: fbStatCardsSummary,
-    fbPlayerCards: fbPlayerCardsSummary,
     plUclSources: plUclSourceStatus,
     plUclFormulaCount,
     fetched: allFetched.length,
@@ -5307,7 +5213,6 @@ module.exports = {
   fetchRssFeedItems,
   translateWireItem,
   buildMatchStatCardPayloads,
-  buildPlayerCardPayloads,
   runSportsFeedSync,
   serializeArticleDoc,
 };
