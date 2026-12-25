@@ -823,7 +823,7 @@ async function runTests() {
       assert.ok(!src.includes('publishPlayerCardsToTelegram'), `Stale publishPlayerCardsToTelegram reference in ${pathMod.basename(fp)}`);
     }
 
-    // (b) Website < 48h date/time suppression vs >= 48h display (and mirror parity)
+    // (b) Website < 48h keeps relative lead while hiding absolute date/time tail; >= 48h shows absolute date/time
     const sitesAppPath = pathMod.join(repoRoot, 'sites', 'sports', 'app.js');
     const publicAppPath = pathMod.join(repoRoot, 'public', 'sports', 'app.js');
     const sitesAppSrc = fsMod.readFileSync(sitesAppPath, 'utf8');
@@ -831,17 +831,27 @@ async function runTests() {
     assert.equal(sitesAppSrc, publicAppSrc, 'sites/sports/app.js and public/sports/app.js must stay synced');
     const timeHelperMatch = sitesAppSrc.match(/function formatEatDateTime\([\s\S]*?function formatItemTimePartsEat[\s\S]*?\n  \}/);
     assert.ok(timeHelperMatch, 'Web time helper functions must exist in app.js');
-    const evalTimeHelpers = new Function(`${timeHelperMatch[0]}\nreturn { formatEatDateTime, shouldShowArticleDateTime, formatItemTimePartsEat };`)();
+    const evalTimeHelpers = new Function(`${timeHelperMatch[0]}\nreturn { formatEatDateTime, shouldShowArticleDateTime, formatRelativeTimeEat, formatItemTimePartsEat };`)();
     const refNowMs = Date.parse('2026-12-25T12:00:00Z');
+    const recentNow = new Date(refNowMs - 30 * 1000).toISOString();
+    const recent6h = new Date(refNowMs - 6 * 60 * 60 * 1000).toISOString();
+    const recent30h = new Date(refNowMs - 30 * 60 * 60 * 1000).toISOString();
     const recent47h59m = new Date(refNowMs - (48 * 60 - 1) * 60 * 1000).toISOString();
     const older48h00m = new Date(refNowMs - 48 * 60 * 60 * 1000).toISOString();
-    assert.equal(evalTimeHelpers.shouldShowArticleDateTime(recent47h59m, refNowMs), false, '< 48h post must hide visible date/time');
-    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recent47h59m, false, refNowMs), { lead: '', tail: '' });
-    assert.equal(evalTimeHelpers.shouldShowArticleDateTime(older48h00m, refNowMs), true, '>= 48h post must show visible date/time');
+    assert.equal(evalTimeHelpers.shouldShowArticleDateTime(recent47h59m, refNowMs), false, '< 48h post must hide absolute date/time');
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recentNow, false, refNowMs), { lead: 'ሕጂ', tail: '' });
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recentNow, true, refNowMs), { lead: 'now', tail: '' });
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recent6h, false, refNowMs), { lead: 'ቅድሚ 6 ሰዓት', tail: '' });
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recent6h, true, refNowMs), { lead: '6h ago', tail: '' });
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recent30h, false, refNowMs), { lead: 'ቅድሚ 1 መዓልቲ', tail: '' });
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recent30h, true, refNowMs), { lead: '1d ago', tail: '' });
+    assert.deepEqual(evalTimeHelpers.formatItemTimePartsEat(recent47h59m, false, refNowMs), { lead: 'ቅድሚ 1 መዓልቲ', tail: '' });
+    assert.equal(evalTimeHelpers.shouldShowArticleDateTime(older48h00m, refNowMs), true, '>= 48h post must show absolute date/time');
     const oldParts = evalTimeHelpers.formatItemTimePartsEat(older48h00m, false, refNowMs);
     assert.equal(oldParts.lead, '23/12/2026 15:00');
     assert.equal(oldParts.tail, '');
     assert.ok(sitesAppSrc.includes('data-published-at="'), 'publishedAt data attribute must remain intact for sorting/SEO');
+    assert.ok(sitesAppSrc.includes('formatRelativeTimeEat(art.publishedAt, useEn)'), '/n/{id} view must show relative time when < 48h');
 
     // (c) Enforce teammate -> ወዲ ጋንታ / ደቂ ጋንታ (never መጻምድቲ)
     const { TERMS_TI, normalizeTigrignaCanonical } = require('./entities-normalizer');

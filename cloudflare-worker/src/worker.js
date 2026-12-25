@@ -25,6 +25,13 @@ import { fetchLeagueScores, SPORTS_LEAGUES } from './sports-scores.js';
 import { fetchLivePlScoreboard } from './live-pl.js';
 import { handleAdminRequest, verifyAdminBearer } from './admin-dpo.js';
 import { loadRadarState, runBreakingRadar } from './breaking-radar.js';
+import {
+  handleArticleSeoRequest,
+  handleHubSeoRequest,
+  handleSitemapXmlRequest,
+  handleNewsSitemapXmlRequest,
+  handleRobotsTxtRequest,
+} from './edge-seo.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -84,6 +91,29 @@ export async function handleWorkerRequest(request, env = {}, fetchImpl = fetch, 
 
   if (pathname.startsWith('/api/admin/')) {
     return handleAdminRequest(request, pathname, env, fetchImpl, CORS_HEADERS);
+  }
+
+  if (request.method === 'GET' && pathname === '/robots.txt') {
+    return handleRobotsTxtRequest();
+  }
+
+  if (request.method === 'GET' && pathname === '/sitemap.xml') {
+    return handleSitemapXmlRequest(env, fetchImpl);
+  }
+
+  if (request.method === 'GET' && pathname === '/news-sitemap.xml') {
+    const nowMs = typeof env?.__nowMs === 'number' ? env.__nowMs : Date.now();
+    return handleNewsSitemapXmlRequest(env, fetchImpl, nowMs);
+  }
+
+  if (request.method === 'GET' && pathname.startsWith('/n/') && pathname.length > 3) {
+    const articleId = pathname.slice(3).split('/')[0];
+    return handleArticleSeoRequest(articleId, env, fetchImpl);
+  }
+
+  if (request.method === 'GET' && pathname.startsWith('/hub/') && pathname.length > 5) {
+    const slug = pathname.slice(5).split('/')[0];
+    return handleHubSeoRequest(slug, env, fetchImpl);
   }
 
   if (request.method === 'GET' && (pathname === '/status' || pathname === '/')) {

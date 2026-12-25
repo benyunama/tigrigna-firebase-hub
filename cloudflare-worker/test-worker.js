@@ -715,7 +715,133 @@ async function main() {
   assert.ok(expLines.some((r) => r.articleId === 'art1' && r.chosen.includes('ኤምሬትስ') && r.rejected.includes('2-1') && r.prompt.includes('Arsenal')));
   assert.ok(expLines.some((r) => r.articleId === 'art2' && r.errorTag === 'ENTITY'));
 
-  console.log('ALL Cloudflare Worker LEON AI gateway unit tests PASSED (12/12).');
+  // 13. Edge SEO (/n/{id}, /hub/{slug}), dynamic /sitemap.xml, /news-sitemap.xml & /robots.txt
+  const hubsJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'config', 'hubs.json'), 'utf8'));
+  const { HUBS_CATALOG } = await import('./src/hubs-data.js');
+  assert.equal(HUBS_CATALOG.length, hubsJson.hubs.length, 'hubs-data.js must stay in 100% parity with config/hubs.json');
+  assert.equal(HUBS_CATALOG.length, 20);
+
+  const seoNowMs = Date.parse('2026-12-25T12:00:00Z');
+  const recentIso = '2026-12-25T06:00:00.000Z'; // 6h old (< 48h)
+  const oldIso = '2026-12-20T10:00:00.000Z';    // > 48h old
+  const mockShellHtml = '<!DOCTYPE html><html lang="en"><head><title>Old</title><link rel="canonical" href="https://fiskasport.com/"></head><body><section id="articleView" class="art-view hide" aria-label="Article reader"></section></body></html>';
+  const mockSeoFetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith('/index.html')) {
+      return new Response(mockShellHtml, { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }
+    if (u.includes('/articles/art_recent_1')) {
+      return new Response(
+        JSON.stringify({
+          name: 'projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports/articles/art_recent_1',
+          fields: {
+            tiTitle: { stringValue: 'ኣርሰናል ንሊቨርፑል 2ብ1 ስዒራ' },
+            tiBody: { stringValue: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ንሊቨርፑል 2ብ1 ብምስዓር ኣብ ቅድድም ዋንጫ ቀዳመይቲ ኮይና ኣላ።' },
+            publishedAt: { stringValue: recentIso },
+            updatedAt: { stringValue: recentIso },
+            src: { stringValue: 'BBC Sport' },
+            tag: { stringValue: 'BBC' },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('/articles?pageSize=')) {
+      return new Response(
+        JSON.stringify({
+          documents: [
+            {
+              name: 'projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports/articles/art_recent_1',
+              fields: {
+                tiTitle: { stringValue: 'ኣርሰናል ንሊቨርፑል 2ብ1 ስዒራ' },
+                tiBody: { stringValue: 'ኣርሰናል ኣብ ፕሪምየር ሊግ ንሊቨርፑል 2ብ1 ስዒራ።' },
+                publishedAt: { stringValue: recentIso },
+                updatedAt: { stringValue: recentIso },
+              },
+            },
+            {
+              name: 'projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports/articles/art_old_2',
+              fields: {
+                tiTitle: { stringValue: 'ቢንያም ግርማይ ኣብ ቱር ደ ፍራንስ' },
+                tiBody: { stringValue: 'ቢንያም ግርማይ ዓቢ ዓወት ኣመዝጊቡ።' },
+                publishedAt: { stringValue: oldIso },
+                updatedAt: { stringValue: oldIso },
+              },
+            },
+            {
+              name: 'projects/tigrigna-heritage-hub/databases/(default)/documents/apps/sports/articles/art_hidden_3',
+              fields: {
+                hidden: { booleanValue: true },
+                tiBody: { stringValue: 'Hidden draft' },
+                publishedAt: { stringValue: recentIso },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response('Not Found', { status: 404 });
+  };
+  const seoEnv = { __fetchImpl: mockSeoFetch, __nowMs: seoNowMs };
+
+  // 13a. /n/{id} edge HTML injection (lang="ti", canonical, NewsArticle JSON-LD with exact ISO datePublished even < 48h)
+  const artSeoRes = await worker.fetch(new Request('https://fiskasport.com/n/art_recent_1'), seoEnv);
+  assert.equal(artSeoRes.status, 200);
+  const artHtml = await artSeoRes.text();
+  assert.ok(artHtml.includes('<html lang="ti">'), '/n/{id} must enforce <html lang="ti">');
+  assert.ok(artHtml.includes('<link rel="canonical" href="https://fiskasport.com/n/art_recent_1">'));
+  assert.ok(artHtml.includes('<meta property="og:type" content="article">'));
+  const ldMatch = artHtml.match(/<script type="application\/ld\+json">\s*([\s\S]*?)\s*<\/script>/);
+  assert.ok(ldMatch, '/n/{id} must include NewsArticle JSON-LD');
+  const ldObj = JSON.parse(ldMatch[1]);
+  assert.equal(ldObj['@type'], 'NewsArticle');
+  assert.equal(ldObj.datePublished, recentIso, 'NewsArticle JSON-LD must preserve exact ISO datePublished even when < 48h');
+  assert.equal(ldObj.inLanguage, 'ti');
+  assert.equal(ldObj.mainEntityOfPage['@id'], 'https://fiskasport.com/n/art_recent_1');
+
+  // 13b. /hub/{slug} rendering, metadata, and 404 for unknown slug
+  const hubRes = await worker.fetch(new Request('https://fiskasport.com/hub/arsenal'), seoEnv);
+  assert.equal(hubRes.status, 200);
+  const hubHtml = await hubRes.text();
+  assert.ok(hubHtml.includes('<html lang="ti">'));
+  assert.ok(hubHtml.includes('ኣርሰናል (Arsenal)'));
+  assert.ok(hubHtml.includes('<link rel="canonical" href="https://fiskasport.com/hub/arsenal">'));
+  assert.ok(hubHtml.includes('"@type": "CollectionPage"'));
+
+  const badHubRes = await worker.fetch(new Request('https://fiskasport.com/hub/unknown-club-xyz'), seoEnv);
+  assert.equal(badHubRes.status, 404);
+
+  // 13c. /sitemap.xml, /news-sitemap.xml (48h window + <news:language>ti</news:language>), and /robots.txt
+  const smRes = await worker.fetch(new Request('https://fiskasport.com/sitemap.xml'), seoEnv);
+  assert.equal(smRes.status, 200);
+  const smXml = await smRes.text();
+  assert.ok(smXml.includes('<loc>https://fiskasport.com/</loc>'));
+  assert.ok(smXml.includes('<loc>https://fiskasport.com/hub/arsenal</loc>'));
+  assert.ok(smXml.includes('<loc>https://fiskasport.com/hub/biniam-girmay</loc>'));
+  assert.ok(smXml.includes('<loc>https://fiskasport.com/n/art_recent_1</loc>'));
+  assert.ok(smXml.includes('<loc>https://fiskasport.com/n/art_old_2</loc>'));
+  assert.ok(!smXml.includes('art_hidden_3'), 'Hidden articles must not appear in sitemap.xml');
+
+  const nsmRes = await worker.fetch(new Request('https://fiskasport.com/news-sitemap.xml'), seoEnv);
+  assert.equal(nsmRes.status, 200);
+  const nsmXml = await nsmRes.text();
+  assert.ok(nsmXml.includes('xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"'));
+  assert.ok(nsmXml.includes('<news:language>ti</news:language>'));
+  assert.ok(nsmXml.includes('<loc>https://fiskasport.com/n/art_recent_1</loc>'));
+  assert.ok(!nsmXml.includes('art_old_2'), 'Articles older than 48h must be excluded from news-sitemap.xml');
+  assert.ok(!nsmXml.includes('art_hidden_3'), 'Hidden articles must be excluded from news-sitemap.xml');
+
+  const robRes = await worker.fetch(new Request('https://fiskasport.com/robots.txt'), seoEnv);
+  assert.equal(robRes.status, 200);
+  const robTxt = await robRes.text();
+  assert.ok(robTxt.includes('Disallow: /chat.html'));
+  assert.ok(robTxt.includes('Sitemap: https://fiskasport.com/sitemap.xml'));
+  assert.ok(robTxt.includes('Sitemap: https://fiskasport.com/news-sitemap.xml'));
+
+  console.log('\n=== SAMPLE EDGE-INJECTED NewsArticle JSON-LD (/n/art_recent_1) ===');
+  console.log(JSON.stringify(ldObj, null, 2));
+  console.log('\nALL Cloudflare Worker LEON AI gateway & Edge SEO unit tests PASSED (13/13).');
 }
 
 main().catch((err) => {

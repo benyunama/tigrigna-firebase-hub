@@ -1153,7 +1153,7 @@
           '<td class="sb-sc' + (!hasScore ? ' vs' : '') + '">' + esc(scoreCell) + '</td>' +
           '<td class="sb-tm">' + esc(trClub(m.away)) + '</td>' +
           '<td class="sb-ht">' + esc(htText) + '</td>' +
-          '<td><button class="sb-shr" type="button" data-sbshr="' + esc(shareLine) + '">[SHARE]</button></td>' +
+          '<td><button class="sb-shr" type="button" data-sbshr="' + esc(shareLine) + '">' + (ti ? 'ኣካፍል' : 'Share') + '</button></td>' +
           '</tr>';
         if (!isOpen) return mainRow;
         return mainRow + '<tr class="mc-row"><td colspan="7">' + renderMatchDrawer(m, isRes) + '</td></tr>';
@@ -1243,7 +1243,7 @@
       '<tbody>' + bodyHtml + '</tbody></table></div>' +
       renderAbbrGlossaryHtml(ti) +
       '<div class="pl-foot">' +
-      '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE]</button>' +
+      '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">' + (ti ? 'ኣካፍል' : 'Share') + '</button>' +
       '<span>SOURCE: <a href="' + FD_SITE + '" target="_blank" rel="noopener noreferrer">FOOTBALL-DATA.ORG</a>' +
       (S.tables.updatedAt ? ' · ' + esc(shortDate(S.tables.updatedAt)) : '') +
       '</span></div>';
@@ -1752,12 +1752,27 @@
     return now - d.getTime() >= FORTY_EIGHT_HOURS_MS;
   }
 
+  function formatRelativeTimeEat(iso, useEn, nowMs) {
+    const d = iso ? new Date(iso) : null;
+    if (!d || Number.isNaN(d.getTime())) return '';
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    const diffMs = Math.max(0, now - d.getTime());
+    const mins = Math.floor(diffMs / 60000);
+    const hrs = Math.floor(mins / 60);
+    if (mins < 2) return useEn ? 'now' : 'ሕጂ';
+    if (mins < 60) return useEn ? mins + 'm ago' : 'ቅድሚ ' + mins + ' ደቒቕ';
+    if (hrs < 24) return useEn ? hrs + 'h ago' : 'ቅድሚ ' + hrs + ' ሰዓት';
+    const days = Math.floor(hrs / 24);
+    return useEn ? days + 'd ago' : 'ቅድሚ ' + days + ' መዓልቲ';
+  }
+
   function formatItemTimePartsEat(iso, useEn, nowMs) {
+    const d = iso ? new Date(iso) : null;
+    if (!d || Number.isNaN(d.getTime())) return { lead: '', tail: '' };
     if (!shouldShowArticleDateTime(iso, nowMs)) {
-      return { lead: '', tail: '' };
+      return { lead: formatRelativeTimeEat(iso, useEn, nowMs), tail: '' };
     }
-    const dateStr = formatEatDateTime(iso);
-    return { lead: dateStr, tail: '' };
+    return { lead: formatEatDateTime(iso), tail: '' };
   }
 
   function formatBodyFirstSentenceBold(text, useEn) {
@@ -1775,20 +1790,20 @@
     if (cm && cm[2].trim()) {
       return '<strong class="lead-sent">' + esc(cm[1]) + '</strong> ' + esc(cm[2].trim());
     }
-    // 2. Else bold only a concise first sentence when followed by remaining text
-    const sm = s.match(/^(.{6,120}?(?:።|[.!?](?=\s)))(\s+[\s\S]+)$/);
+    // 2. Else bold the opening headline sentence when followed by remaining copy
+    const sm = s.match(/^(.{6,135}?(?:።|[.!?](?=\s)))(\s+[\s\S]+)$/);
     if (sm && sm[2].trim()) {
       return '<strong class="lead-sent">' + esc(sm[1]) + '</strong> ' + esc(sm[2].trim());
     }
-    // 3. Never bold the entire card: cap fallback lead cleanly at ~60 chars on a word boundary
+    // 3. Consistent lead treatment for single-sentence flashes: highlight first clause cleanly
     if (s.length > 65) {
-      let cut = s.lastIndexOf(' ', 60);
+      let cut = s.lastIndexOf(' ', 62);
       if (cut < 12) cut = s.indexOf(' ', 12);
       if (cut > 0 && cut < s.length - 4) {
         return '<strong class="lead-sent">' + esc(s.slice(0, cut).trim()) + '</strong> ' + esc(s.slice(cut).trim());
       }
     }
-    return esc(s);
+    return '<strong class="lead-sent">' + esc(s) + '</strong>';
   }
 
   function renderArticles() {
@@ -1841,11 +1856,12 @@
 
     if (adminOn) renderAdminBar();
     $('wire').innerHTML = list
-      .map((it) => {
+      .map((it, idx) => {
         const lang = S.itemLang[it.id] || S.lang;
         const useEn = lang === 'en' || !it.tiBody;
         const text = useEn ? it.enBody || it.tiBody : it.tiBody;
         const isFormula = it.sourceType === 'leon-data' || it.type === 'MATCH';
+        const isTopStory = idx === 0 && S.filter === 'ALL' && activeSport === 'all';
         const OUTLET_NAMES = {
           MAST: 'Mastodon', BSKY: 'Bluesky', GFNS: 'Get Football News Spain', FITA: 'Football Italia',
           OPTA: 'OptaJoe', PLB: 'Premier Briefly', ATH: 'The Athletic', GDN: 'The Guardian',
@@ -1887,6 +1903,7 @@
         const link = safeAttrUrl(it.url, isFormula);
         const nextLang = useEn ? 'ትግ' : 'EN';
         const canToggle = Boolean(it.tiBody && it.enBody);
+        const shareLbl = useEn ? 'Share' : 'ኣካፍል';
 
         const srcBadgeText = '[' + shortSourceCode + ']';
         const tagEl =
@@ -1923,26 +1940,31 @@
 
         const articleHref = '/n/' + encodeURIComponent(it.id);
         const timeParts = formatItemTimePartsEat(it.publishedAt, useEn);
-        const inlineAct =
-          ' <span class="act-inline">' +
+        const cardFooter =
+          '<div class="card-ftr">' +
+          '<span class="card-ftr-l">' +
           tagEl +
-          ' <a class="art-open" data-open-art="' + esc(it.id) + '" href="' + esc(articleHref) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a>' +
-          ' <button class="shr" type="button" data-shr="' + esc(it.id) + '" title="Share" aria-label="Share">Share</button>' +
-          (canToggle ? ' <button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
-          (timeParts.tail ? ' <span class="tm-tail">' + esc(timeParts.tail) + '</span>' : '') +
           relHtml +
+          (timeParts.tail ? ' <span class="tm-tail">' + esc(timeParts.tail) + '</span>' : '') +
+          '</span>' +
+          '<span class="card-ftr-r">' +
+          '<a class="art-open" data-open-art="' + esc(it.id) + '" href="' + esc(articleHref) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a>' +
+          '<button class="shr" type="button" data-shr="' + esc(it.id) + '" title="' + esc(shareLbl) + '" aria-label="' + esc(shareLbl) + '">' + esc(shareLbl) + '</button>' +
+          (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
           adminCtrls +
-          '</span>';
+          '</span>' +
+          '</div>';
 
         return (
-          '<article class="item item-flow" data-aid="' + esc(it.id) + '" data-published-at="' + esc(it.publishedAt || '') + '">' +
+          '<article class="item item-flow' + (isTopStory ? ' item-lead' : '') + '" data-aid="' + esc(it.id) + '" data-published-at="' + esc(it.publishedAt || '') + '">' +
+          (isTopStory ? '<div class="top-story-pill">★ ' + (useEn ? 'TOP STORY' : 'ቀዳማይ ዜና') + '</div>' : '') +
           '<p class="body-flow">' +
           (timeParts.lead ? '<span class="tm-inline">' + esc(timeParts.lead) + '</span> ' : '') +
           storyBadgeHtml +
           formatBodyFirstSentenceBold(text, useEn) +
-          inlineAct +
           '</p>' +
           (it.matchStats ? renderStatBar(it.matchStats, useEn) : '') +
+          cardFooter +
           (adminOn && S.editId === it.id ? renderInlineEditor(it) : '') +
           '</article>'
         );
@@ -2248,7 +2270,7 @@
       '<span><b>xG</b>=ዝተጸበየ ሸቶ · <b>xA</b>=ዝተጸበየ ሓገዝ ንሸቶ · <b>A</b>=ሓገዝ ንሸቶ · <b>CS</b>=ንጹህ መርበብ · <b>SV</b>=ምድሓን ሸቶ · <b>YC</b>=ብጫ ካርድ · <b>RC</b>=ቀይሕ ካርድ · <b>PTS</b>=ነጥቢ · <b>%own</b>=ዋንነት FPL</span>' +
       '</div>' +
       '<div class="pl-card-ft">' +
-      '<button class="sb-shr" type="button" data-sbshr="' + esc(playerShare) + '">[SHARE]</button>' +
+      '<button class="sb-shr" type="button" data-sbshr="' + esc(playerShare) + '">' + (ti ? 'ኣካፍል' : 'Share') + '</button>' +
       '<span>' + (ti ? 'ነዚ ረድፊ ደጊምካ ብምጥዋቕ ዕጸዎ' : 'Tap row again to collapse') + '</span>' +
       '</div></div>'
     );
@@ -2438,7 +2460,7 @@
       tableHtml +
       pagerHtml +
       '<div class="pl-foot">' +
-      (shareSummary ? '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">[SHARE]</button>' : '<span></span>') +
+      (shareSummary ? '<button class="shr" type="button" data-sbshr="' + esc(shareSummary) + '">' + (ti ? 'ኣካፍል' : 'Share') + '</button>' : '<span></span>') +
       '<span>Premier League stats (' + allCount + ' players) · Not affiliated with the Premier League.</span>' +
       '</div>'
     );
@@ -2936,7 +2958,7 @@
         '<div class="quiz-q">' + esc(q.q) + '</div>' +
         '<div class="quiz-opts">' + optsHtml + '</div>' +
         '<div class="quiz-ft">' +
-        (todayAns ? '<button class="shr" type="button" data-sbshr="' + esc(shareQuiz) + '">[SHARE SCORE]</button>' : '<span>' + (ti ? 'ሓደ መልሲ ምረጽ' : 'Tap an answer') + '</span>') +
+        (todayAns ? '<button class="shr" type="button" data-sbshr="' + esc(shareQuiz) + '">' + (ti ? 'ውጽኢት ኣካፍል' : 'Share Score') + '</button>' : '<span>' + (ti ? 'ሓደ መልሲ ምረጽ' : 'Tap an answer') + '</span>') +
         '<span>' + (ti ? 'ዝበለጸ ተኸታታሊ: ' : 'BEST: ') + (quizSt.best || 0) + 'D</span>' +
         '</div></div>';
     }
@@ -3111,6 +3133,15 @@
     $('langTi').classList.toggle('on', l === 'ti');
     $('langEn').classList.toggle('on', l === 'en');
     if ($('ftrSlogan')) $('ftrSlogan').textContent = l === 'ti' ? '24/7 ዜናታት ስፖርት' : '24/7 Sports News';
+    if (typeof syncFooterLanguage === 'function') syncFooterLanguage(l);
+    if (S.activeHubSlug && $('hubView') && !$('hubView').classList.contains('hide')) {
+      openHubPage(S.activeHubSlug, { push: false });
+      return;
+    }
+    if (S.activeArticleId && $('articleView') && !$('articleView').classList.contains('hide')) {
+      openArticlePage(S.activeArticleId, { push: false });
+      return;
+    }
     render();
   }
 
@@ -3156,6 +3187,7 @@
 
   document.querySelectorAll('.flt').forEach((b) => {
     b.addEventListener('click', () => {
+      if (typeof closeSecondaryViews === 'function') closeSecondaryViews({ push: true });
       S.filter = b.dataset.f;
       S.openMatch = '';
       document.querySelectorAll('.flt').forEach((x) => x.classList.toggle('on', x === b));
@@ -3628,12 +3660,256 @@
     return 'football';
   }
 
+  const HUBS_CATALOG = [
+    { slug: 'arsenal', kind: 'club', tiName: 'ኣርሰናል', enName: 'Arsenal', sport: 'football', league: 'PL', aliasesTi: ['ኣርሰናል'], aliasesEn: ['Arsenal', 'Gunners'], introTi: 'ኣርሰናል ኣብ ሰሜን ለንደን እትርከብ ታሪኻዊት ክለብ ፕሪምየር ሊግ እንግሊዝ እያ። ኣብዚ ገጽ ኩሉ እዋናዊ ዜናታት፣ ውጽኢት ጸወታታትን ሰሌዳ ኣርሰናልን ብትግርኛ ክትከታተሉ ትኽእሉ።', introEn: 'Arsenal is a historic North London club competing in the English Premier League. Follow all the latest Arsenal news, match results, fixtures, and standings.' },
+    { slug: 'manchester-united', kind: 'club', tiName: 'ማንቸስተር ዩናይትድ', enName: 'Manchester United', sport: 'football', league: 'PL', aliasesTi: ['ማንቸስተር ዩናይትድ', 'ማን ዩናይትድ'], aliasesEn: ['Manchester United', 'Man United', 'Man Utd'], introTi: 'ማንቸስተር ዩናይትድ ኣብ ኦልድ ትራፎርድ እትጻወት ዓባይ ክለብ ፕሪምየር ሊግ እንግሊዝ እያ። እዋናዊ ዜናታት ዝውውር፣ ውጽኢት ጸወታታትን ጸብጻባትን ማንቸስተር ዩናይትድ ኣብዚ ይርከቡ።', introEn: 'Manchester United is one of England\'s most decorated Premier League clubs, based at Old Trafford. Read all latest news, transfers, and match updates here.' },
+    { slug: 'liverpool', kind: 'club', tiName: 'ሊቨርፑል', enName: 'Liverpool', sport: 'football', league: 'PL', aliasesTi: ['ሊቨርፑል'], aliasesEn: ['Liverpool'], introTi: 'ሊቨርፑል ኣብ ስታድዩም ኣንፊልድ እትጻወት ብርቱዕ ክለብ ፕሪምየር ሊግን ኤውሮጳን እያ። ኩሉ ዜናታት፣ ውጽኢትን መደብ ጸወታታት ሊቨርፑልን ብትግርኛ ኣብዚ ተኸታተሉ።', introEn: 'Liverpool FC competes in the English Premier League and European competitions from Anfield. Explore the latest Liverpool news, results, and league standings.' },
+    { slug: 'chelsea', kind: 'club', tiName: 'ቸልሲ', enName: 'Chelsea', sport: 'football', league: 'PL', aliasesTi: ['ቸልሲ', 'ቼልሲ'], aliasesEn: ['Chelsea'], introTi: 'ቸልሲ ኣብ ምዕራብ ለንደን (ስታምፎርድ ብሪጅ) እትርከብ ክለብ ፕሪምየር ሊግ እንግሊዝ እያ። እዋናዊ ዜናታት፣ ዝውውር ተጻወትትን ውጽኢት ጸወታታት ቸልሲን ኣብዚ ይቐርቡ።', introEn: 'Chelsea FC is a West London Premier League club playing at Stamford Bridge. Stay updated with Chelsea news, fixtures, results, and squad updates.' },
+    { slug: 'manchester-city', kind: 'club', tiName: 'ማንቸስተር ሲቲ', enName: 'Manchester City', sport: 'football', league: 'PL', aliasesTi: ['ማንቸስተር ሲቲ', 'ማን ሲቲ'], aliasesEn: ['Manchester City', 'Man City'], introTi: 'ማንቸስተር ሲቲ ኣብ ፕሪምየር ሊግ እንግሊዝን ሻምፕዮንስ ሊግ ኤውሮጳን እትወዳደር ዓባይ ክለብ እያ። ኩሉ ዜናታትን ውጽኢት ጸወታታት ማንቸስተር ሲቲን ኣብዚ ክትረኽቡ ትኽእሉ።', introEn: 'Manchester City competes at the top of the Premier League and UEFA Champions League from the Etihad Stadium. Follow City news, results, and standings here.' },
+    { slug: 'tottenham', kind: 'club', tiName: 'ቶተንሃም', enName: 'Tottenham', sport: 'football', league: 'PL', aliasesTi: ['ቶተንሃም', 'ቶተንሃም ሆትስፐር'], aliasesEn: ['Tottenham', 'Tottenham Hotspur', 'Spurs'], introTi: 'ቶተንሃም ሆትስፐር ኣብ ሰሜን ለንደን እትርከብ ፍልጥቲ ክለብ ፕሪምየር ሊግ እንግሊዝ እያ። ዜናታት፣ ውጽኢት ጸወታታትን ሓበሬታ ጋንታ ቶተንሃምን ብትግርኛ ኣብዚ ኣለዉ።', introEn: 'Tottenham Hotspur is a North London club competing in the English Premier League. Browse all Tottenham news, fixtures, and match reports.' },
+    { slug: 'barcelona', kind: 'club', tiName: 'ባርሴሎና', enName: 'Barcelona', sport: 'football', league: 'PD', aliasesTi: ['ባርሴሎና', 'ባርሳ'], aliasesEn: ['Barcelona', 'FC Barcelona', 'Barca'], introTi: 'ባርሴሎና ኣብ ላ ሊጋ እስጳኛን ሻምፕዮንስ ሊግ ኤውሮጳን እትጻወት ዓባይ ክለብ እያ። ኩሉ እዋናዊ ዜናታት፣ ዝውውርን ውጽኢት ጸወታታት ባርሴሎናን ብትግርኛ ኣብዚ ይቐርብ።', introEn: 'FC Barcelona is one of Spain\'s iconic La Liga and European football clubs. Follow all Barcelona news, match results, standings, and transfer stories.' },
+    { slug: 'real-madrid', kind: 'club', tiName: 'ሪያል ማድሪድ', enName: 'Real Madrid', sport: 'football', league: 'PD', aliasesTi: ['ሪያል ማድሪድ'], aliasesEn: ['Real Madrid'], introTi: 'ሪያል ማድሪድ ኣብ ላ ሊጋ እስጳኛን ሻምፕዮንስ ሊግ ኤውሮጳን ብብዝሒ ዋንጫታት ዝመርሕ ታሪኻዊ ክለብ እያ። ዜናታት፣ ጸብጻባትን ውጽኢት ሪያል ማድሪድን ኣብዚ ተኸታተሉ።', introEn: 'Real Madrid is the most decorated club in La Liga and UEFA Champions League history. Read the latest Real Madrid news, match summaries, and standings.' },
+    { slug: 'inter', kind: 'club', tiName: 'ኢንተር ሚላን', enName: 'Inter', sport: 'football', league: 'SA', aliasesTi: ['ኢንተር ሚላን', 'ኢንተር'], aliasesEn: ['Inter Milan', 'Internazionale', 'Inter'], introTi: 'ኢንተር ሚላን ኣብ ሰሪ ኣ ጣልያንን ውድድራት ኤውሮጳን እትወዳደር ዓባይ ክለብ ሚላን እያ። ኩሉ እዋናዊ ዜናታትን ውጽኢት ጸወታታት ኢንተር ሚላንን ብትግርኛ ኣብዚ ይርከብ።', introEn: 'Inter Milan (FC Internazionale Milano) is a powerhouse in Italian Serie A and European football. Track Inter news, results, and Serie A standings.' },
+    { slug: 'ac-milan', kind: 'club', tiName: 'ኤሲ ሚላን', enName: 'AC Milan', sport: 'football', league: 'SA', aliasesTi: ['ኤሲ ሚላን'], aliasesEn: ['AC Milan', 'Milan'], introTi: 'ኤሲ ሚላን ኣብ ስታድዩም ሳን ሲሮ እትጻወት ታሪኻዊት ክለብ ሰሪ ኣ ጣልያን እያ። ኩሉ ዜናታት፣ ውጽኢትን ጸብጻባት ኤሲ ሚላንን ብትግርኛ ኣብዚ ኣለዉ።', introEn: 'AC Milan is a historic Italian Serie A club playing at San Siro. Follow all AC Milan news, match results, and league standings.' },
+    { slug: 'juventus', kind: 'club', tiName: 'ጁቬንቱስ', enName: 'Juventus', sport: 'football', league: 'SA', aliasesTi: ['ጁቬንቱስ', 'ዩቬንቱስ'], aliasesEn: ['Juventus', 'Juve'], introTi: 'ጁቬንቱስ ኣብ ከተማ ቱሪን እትርከብ ብብዝሒ ዋንጫታት ሰሪ ኣ ጣልያን እትፍለጥ ዓባይ ክለብ እያ። እዋናዊ ዜናታትን ውጽኢት ጸወታታት ጁቬንቱስን ብትግርኛ ኣብዚ ተኸታተሉ።', introEn: 'Juventus FC is Italy\'s most titled Serie A club, based in Turin. Browse the latest Juventus news, fixtures, results, and table updates.' },
+    { slug: 'biniam-girmay', kind: 'athlete', tiName: 'ቢንያም ግርማይ', enName: 'Biniam Girmay', sport: 'cycling', league: '', aliasesTi: ['ቢንያም ግርማይ'], aliasesEn: ['Biniam Girmay'], introTi: 'ቢንያም ግርማይ ኣብ ቱር ደ ፍራንስን ዓበይቲ ዓለምለኻዊ ቅድድማት ብሽክለታን ታሪኽ ዝሰርሐ ኤርትራዊ ኮኾብ ተቐዳዳማይ እዩ። ኩሉ ዜናታትን ውጽኢት ቅድድማት ቢንያም ግርማይን ኣብዚ ይርከብ።', introEn: 'Biniam Girmay is Eritrea\'s trailblazing professional road cyclist and Tour de France stage and green jersey winner. Follow all news and race results here.' },
+    { slug: 'merhawi-kudus', kind: 'athlete', tiName: 'መርሃዊ ቅዱስ', enName: 'Merhawi Kudus', sport: 'cycling', league: '', aliasesTi: ['መርሃዊ ቅዱስ'], aliasesEn: ['Merhawi Kudus'], introTi: 'መርሃዊ ቅዱስ ኣብ ዓበይቲ ዓለምለኻዊ ቅድድማት ብሽክለታን ሻምፕዮን ኣፍሪቃን ዝወዳደር ፍሉጥ ኤርትራዊ ተቐዳዳማይ እዩ። እዋናዊ ዜናታት መርሃዊ ቅዱስ ኣብዚ ተኸታተሉ።', introEn: 'Merhawi Kudus is an accomplished Eritrean professional road cyclist competing across international stage races and African championships.' },
+    { slug: 'aron-kifle', kind: 'athlete', tiName: 'ኣሮን ክፍለ', enName: 'Aron Kifle', sport: 'athletics', league: '', aliasesTi: ['ኣሮን ክፍለ'], aliasesEn: ['Aron Kifle'], introTi: 'ኣሮን ክፍለ ኣብ ናይ ነዊሕ ርሕቐት ጉያን ፍርቂ ማራቶንን ንኤርትራ ወኪሉ ዝወዳደር ፍሉጥ ኣትለት እዩ። ኩሉ ዜናታትን ውጽኢት ውድድራት ኣሮን ክፍለን ኣብዚ ይቐርብ።', introEn: 'Aron Kifle is an Eritrean Olympic distance runner and half-marathon medalist. Track his latest races, times, and athletics news here.' },
+    { slug: 'premier-league', kind: 'league', tiName: 'ፕሪምየር ሊግ', enName: 'Premier League', sport: 'football', league: 'PL', aliasesTi: ['ፕሪምየር ሊግ', 'ፕሪምየር ሊግ እንግሊዝ'], aliasesEn: ['Premier League', 'EPL'], introTi: 'ፕሪምየር ሊግ ላዕለዋይ ሊግ ኩዕሶ እግሪ እንግሊዝ እዩ። ቀጥታዊ ውጽኢት፣ ሰሌዳ፣ ስታቲስቲክስ ተጻወትትን እዋናዊ ዜናታት ፕሪምየር ሊግን ብትግርኛ ኣብዚ ተኸታተሉ።', introEn: 'The Premier League is the top flight of English football. Follow live scores, standings, player stats, and breaking Premier League news.' },
+    { slug: 'la-liga', kind: 'league', tiName: 'ላ ሊጋ', enName: 'La Liga', sport: 'football', league: 'PD', aliasesTi: ['ላ ሊጋ'], aliasesEn: ['La Liga', 'LaLiga'], introTi: 'ላ ሊጋ ላዕለዋይ ውድድር ኩዕሶ እግሪ እስጳኛ ኮይኑ ባርሴሎና፣ ሪያል ማድሪድን ኣትለቲኮ ማድሪድን ዝወዳደራሉ ሊግ እዩ። ኩሉ ዜናታት፣ ውጽኢትን ሰሌዳ ላ ሊጋን ኣብዚ ኣሎ።', introEn: 'La Liga is Spain\'s premier football division, featuring Barcelona, Real Madrid, and Atlético Madrid. Read all La Liga news, match results, and standings.' },
+    { slug: 'serie-a', kind: 'league', tiName: 'ሰሪ ኣ', enName: 'Serie A', sport: 'football', league: 'SA', aliasesTi: ['ሰሪ ኣ'], aliasesEn: ['Serie A'], introTi: 'ሰሪ ኣ ላዕለዋይ ውድድር ኩዕሶ እግሪ ጣልያን ኮይኑ ኢንተር ሚላን፣ ኤሲ ሚላን፣ ጁቬንቱስን ናፖሊን ዝሳተፋሉ ሊግ እዩ። ዜናታት፣ ውጽኢትን ሰሌዳ ሰሪ ኣን ብትግርኛ ኣብዚ ኣለዉ።', introEn: 'Serie A is Italy\'s top football league, home to Inter Milan, AC Milan, Juventus, and Napoli. Follow Serie A news, results, and standings.' },
+    { slug: 'ucl', kind: 'league', tiName: 'ሻምፕዮንስ ሊግ', enName: 'Champions League', sport: 'football', league: 'CL', aliasesTi: ['ሻምፕዮንስ ሊግ', 'ሻምፕዮንስ ሊግ ኤውሮጳ', 'ሻምፒዮንስ ሊግ'], aliasesEn: ['Champions League', 'UEFA Champions League', 'UCL'], introTi: 'ሻምፕዮንስ ሊግ ኤውሮጳ (UCL) ዝዓበየ ውድድር ክለባት ኩዕሶ እግሪ ኤውሮጳ እዩ። ኩሉ እዋናዊ ዜናታት፣ ውጽኢትን መደብ ጸወታታት ሻምፕዮንስ ሊግን ኣብዚ ተኸታተሉ።', introEn: 'The UEFA Champions League (UCL) is Europe\'s elite club football tournament. Follow every matchday result, fixture, and headline here.' },
+    { slug: 'cycling', kind: 'sport', tiName: 'ቅድድም ብሽክለታ', enName: 'Cycling', sport: 'cycling', league: '', aliasesTi: ['ቅድድም ብሽክለታ'], aliasesEn: ['Cycling', 'Tour de France', "Giro d'Italia", 'Vuelta'], introTi: 'ኩሉ እዋናዊ ዜናታት ዓለምለኻዊ ቅድድም ብሽክለታን ውጽኢት ኤርትራውያን ተቐዳደምቲ (ቢንያም ግርማይ፣ መርሃዊ ቅዱስ፣ ናትናኤል ተስፋጽዮንን ካልኦትን) ብትግርኛ ኣብዚ ይቐርብ።', introEn: 'Follow global pro cycling news and coverage of Eritrean riders including Biniam Girmay, Merhawi Kudus, and Natnael Tesfatsion.' },
+    { slug: 'athletics', kind: 'sport', tiName: 'ኣትለቲክስ', enName: 'Athletics', sport: 'athletics', league: '', aliasesTi: ['ኣትለቲክስ'], aliasesEn: ['Athletics', 'Track and Field', 'Marathon'], introTi: 'ዜናታት ዓለምለኻዊ ኣትለቲክስ፣ ማራቶንን ውጽኢት ኣትለታት ኤርትራን ቀርኒ ኣፍሪቃን ብትግርኛ ኣብዚ ክትከታተሉ ትኽእሉ።', introEn: 'Follow international athletics, marathon, and track-and-field coverage featuring Eritrean and East African distance runners.' },
+  ];
+
+  function findHubBySlug(slug) {
+    const k = String(slug || '').trim().toLowerCase();
+    return HUBS_CATALOG.find((h) => h.slug === k) || null;
+  }
+
+  function articleMatchesHub(it, hub) {
+    if (!it || !hub) return false;
+    const tiHay = String((it.tiTitle || '') + ' ' + (it.tiBody || ''));
+    const enHay = String((it.enTitle || '') + ' ' + (it.enBody || '') + ' ' + (it.tag || '') + ' ' + (it.formula || '')).toLowerCase();
+    if (hub.kind === 'sport') {
+      if (detectItemSport(it) === hub.sport) return true;
+    }
+    if (hub.kind === 'league' && hub.league) {
+      const tg = String(it.tag || '').toUpperCase();
+      if (tg.includes(hub.league) || (hub.league === 'CL' && tg.includes('UCL')) || (hub.league === 'PD' && tg.includes('LIGA')) || (hub.league === 'SA' && tg.includes('SERA'))) {
+        return true;
+      }
+    }
+    for (const a of hub.aliasesTi || []) {
+      if (a && tiHay.includes(a)) return true;
+    }
+    for (const a of hub.aliasesEn || []) {
+      if (a && enHay.includes(a.toLowerCase())) return true;
+    }
+    return false;
+  }
+
+  function autoLinkHubEntitiesHtml(plainText, useEn) {
+    const raw = String(plainText || '');
+    if (!raw) return '';
+    // Build sorted (alias -> hub) candidates, longest alias first so "ማንቸስተር ዩናይትድ" matches before shorter forms
+    const pairs = [];
+    for (const hub of HUBS_CATALOG) {
+      const list = useEn ? hub.aliasesEn || [] : hub.aliasesTi || [];
+      for (const alias of list) {
+        if (alias && alias.length >= 3) pairs.push({ alias, hub });
+      }
+    }
+    pairs.sort((a, b) => b.alias.length - a.alias.length);
+
+    // Split text into literal segments vs linked tokens without ever nesting or touching HTML tags
+    let segments = [{ linked: false, text: raw }];
+    const linkedSlugs = new Set();
+
+    for (const { alias, hub } of pairs) {
+      if (linkedSlugs.has(hub.slug)) continue;
+      const escapedAlias = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = useEn ? new RegExp('\\b(' + escapedAlias + ')\\b', 'i') : new RegExp('(' + escapedAlias + ')');
+      let matched = false;
+      const nextSegments = [];
+      for (const seg of segments) {
+        if (seg.linked || matched) {
+          nextSegments.push(seg);
+          continue;
+        }
+        const m = seg.text.match(re);
+        if (!m || typeof m.index !== 'number') {
+          nextSegments.push(seg);
+          continue;
+        }
+        const before = seg.text.slice(0, m.index);
+        const hit = m[1];
+        const after = seg.text.slice(m.index + hit.length);
+        if (before) nextSegments.push({ linked: false, text: before });
+        nextSegments.push({ linked: true, text: hit, slug: hub.slug, label: useEn ? hub.enName : hub.tiName });
+        if (after) nextSegments.push({ linked: false, text: after });
+        linkedSlugs.add(hub.slug);
+        matched = true;
+      }
+      segments = nextSegments;
+    }
+
+    return segments
+      .map((seg) =>
+        seg.linked
+          ? '<a class="hub-link" href="/hub/' + encodeURIComponent(seg.slug) + '" data-open-hub="' + esc(seg.slug) + '" title="' + esc(seg.label) + '">' + esc(seg.text) + '</a>'
+          : esc(seg.text)
+      )
+      .join('');
+  }
+
+  function closeSecondaryViews({ push = false } = {}) {
+    S.activeArticleId = '';
+    S.activeHubSlug = '';
+    if ($('articleView')) $('articleView').classList.add('hide');
+    if ($('hubView')) $('hubView').classList.add('hide');
+    if ($('wire')) $('wire').classList.remove('hide');
+    if (push && window.history && window.history.pushState && window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
+  }
+
+  function openHubPage(slug, { push = true } = {}) {
+    const hub = findHubBySlug(slug);
+    const view = $('hubView');
+    const wire = $('wire');
+    if (!hub || !view || !wire) return;
+
+    S.activeHubSlug = hub.slug;
+    S.activeArticleId = '';
+    if ($('articleView')) $('articleView').classList.add('hide');
+    if (push && window.history && window.history.pushState) {
+      window.history.pushState({ hubSlug: hub.slug }, '', '/hub/' + encodeURIComponent(hub.slug));
+    }
+
+    const useEn = S.lang === 'en';
+    const title = useEn ? hub.enName : hub.tiName;
+    const subTitle = useEn ? hub.tiName : hub.enName;
+    const intro = useEn ? hub.introEn : hub.introTi;
+    const kindLbl =
+      hub.kind === 'club' ? (useEn ? 'CLUB HUB' : 'ገጽ ክለብ') :
+      hub.kind === 'athlete' ? (useEn ? 'ERITREAN ATHLETE' : 'ኤርትራዊ ኣትለት') :
+      hub.kind === 'league' ? (useEn ? 'LEAGUE HUB' : 'ገጽ ሊግ') :
+      (useEn ? 'SPORT HUB' : 'ገጽ ስፖርት');
+
+    // Optional live standings / results snippet from existing Firestore snapshots
+    const snapRows = [];
+    if (hub.league && S.tables && S.tables.leagues && Array.isArray(S.tables.leagues[hub.league])) {
+      const tbl = S.tables.leagues[hub.league];
+      if (hub.kind === 'club') {
+        const clubRow = tbl.find((r) => {
+          const nm = String(r.team || r.name || '').toLowerCase();
+          return (hub.aliasesEn || []).some((a) => nm.includes(a.toLowerCase()));
+        });
+        if (clubRow) {
+          snapRows.push(
+            '<div class="hub-snap-row"><span>' + (useEn ? 'Standing' : 'ደረጃ ሰሌዳ') + ' (' + esc(hub.league) + ')</span><strong>#' + esc(clubRow.pos || clubRow.rank || '-') + ' · ' + esc(clubRow.pts ?? clubRow.points ?? 0) + ' ' + (useEn ? 'pts' : 'ነጥቢ') + ' (' + esc(clubRow.played ?? clubRow.mp ?? 0) + ' ' + (useEn ? 'MP' : 'ጸወታ') + ')</strong></div>'
+          );
+        }
+      } else if (hub.kind === 'league') {
+        for (const r of tbl.slice(0, 4)) {
+          snapRows.push(
+            '<div class="hub-snap-row"><span>#' + esc(r.pos || r.rank || '-') + ' ' + esc(useEn ? r.team || r.name : trTeam(r.team || r.name)) + '</span><strong>' + esc(r.pts ?? r.points ?? 0) + ' ' + (useEn ? 'pts' : 'ነጥቢ') + '</strong></div>'
+          );
+        }
+      }
+    }
+    const sbRes = (S.scoreboard && Array.isArray(S.scoreboard.results) ? S.scoreboard.results : []).filter((m) => {
+      if (hub.kind === 'league' && hub.league) return String(m.comp || '').toUpperCase() === hub.league;
+      if (hub.kind === 'club') {
+        const h = String(m.home || '').toLowerCase();
+        const a = String(m.away || '').toLowerCase();
+        return (hub.aliasesEn || []).some((al) => h.includes(al.toLowerCase()) || a.includes(al.toLowerCase()));
+      }
+      return false;
+    }).slice(0, 3);
+    for (const m of sbRes) {
+      const hm = useEn ? m.home : trTeam(m.home);
+      const aw = useEn ? m.away : trTeam(m.away);
+      snapRows.push('<div class="hub-snap-row"><span>' + esc(hm) + ' vs ' + esc(aw) + '</span><strong>' + esc(m.homeScore) + ' - ' + esc(m.awayScore) + '</strong></div>');
+    }
+
+    const snapHtml = snapRows.length
+      ? '<div class="hub-snap"><div class="hub-snap-hd">' + (useEn ? 'LIVE STANDINGS & RECENT RESULTS' : 'እዋናዊ ሰሌዳን ቀረባ ውጽኢትን') + '</div>' + snapRows.join('') + '</div>'
+      : '';
+
+    const matchingArticles = (S.items || [])
+      .filter((it) => articleMatchesHub(it, hub))
+      .sort((a, b) => itemSortMs(b) - itemSortMs(a))
+      .slice(0, 30);
+
+    const archiveHtml = matchingArticles.length
+      ? matchingArticles
+          .map((art) => {
+            const artBody = useEn ? art.enBody || art.tiBody : art.tiBody || art.enBody;
+            const tp = formatItemTimePartsEat(art.publishedAt, useEn);
+            const href = '/n/' + encodeURIComponent(art.id);
+            return (
+              '<article class="item item-flow" data-aid="' + esc(art.id) + '" data-published-at="' + esc(art.publishedAt || '') + '">' +
+              '<p class="body-flow">' +
+              (tp.lead ? '<span class="tm-inline">' + esc(tp.lead) + '</span> ' : '') +
+              formatBodyFirstSentenceBold(artBody, useEn) +
+              '</p>' +
+              '<div class="card-ftr"><span class="card-ftr-l"><span class="tg-dim">[' + esc(String(art.tag || 'NEWS').toUpperCase()) + ']</span></span>' +
+              '<span class="card-ftr-r"><a class="art-open" href="' + esc(href) + '" data-open-art="' + esc(art.id) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a></span></div>' +
+              '</article>'
+            );
+          })
+          .join('')
+      : '<div class="empty">' + (useEn ? 'No archived stories for this hub yet.' : 'ኣብዚ ገጽ ዝተዓቀበ ዜና ገና የለን።') + '</div>';
+
+    const otherHubsHtml =
+      '<div class="hub-pills">' +
+      HUBS_CATALOG.map((h) => '<a class="hub-pill' + (h.slug === hub.slug ? ' on' : '') + '" href="/hub/' + encodeURIComponent(h.slug) + '" data-open-hub="' + esc(h.slug) + '">' + esc(useEn ? h.enName : h.tiName) + '</a>').join('') +
+      '</div>';
+
+    view.innerHTML =
+      '<div class="hub-card">' +
+      '<div class="hub-hd"><span class="hub-meta-pill">' + esc(kindLbl) + '</span><span class="ts">' + esc(subTitle) + '</span></div>' +
+      '<h1 class="art-title">' + esc(title) + '</h1>' +
+      '<p class="hub-intro">' + esc(intro) + '</p>' +
+      snapHtml +
+      '<div class="art-act"><button class="btn" type="button" id="btnBackHubFeed">' + (useEn ? '← Back to Feed' : '← ናብ ዜናታት') + '</button></div>' +
+      otherHubsHtml +
+      '</div>' +
+      '<div class="rel-hd">' + (useEn ? 'Articles (' + matchingArticles.length + ')' : 'ዜናታት (' + matchingArticles.length + ')') + '</div>' +
+      archiveHtml;
+
+    wire.classList.add('hide');
+    view.classList.remove('hide');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+
+    if ($('btnBackHubFeed')) $('btnBackHubFeed').addEventListener('click', () => closeSecondaryViews({ push: true }));
+    view.querySelectorAll('[data-open-art]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        openArticlePage(el.getAttribute('data-open-art'), { push: true });
+      });
+    });
+    view.querySelectorAll('[data-open-hub]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        openHubPage(el.getAttribute('data-open-hub'), { push: true });
+      });
+    });
+  }
+
   function openArticlePage(articleId, { push = true } = {}) {
     const view = $('articleView');
     const wire = $('wire');
     if (!view || !wire) return;
     const art = (S.items || []).find((x) => x.id === articleId);
     if (!art) return;
+
+    S.activeArticleId = articleId;
+    S.activeHubSlug = '';
+    if ($('hubView')) $('hubView').classList.add('hide');
 
     if (push && window.history && window.history.pushState) {
       window.history.pushState({ articleId }, '', '/n/' + encodeURIComponent(articleId));
@@ -3642,8 +3918,10 @@
     const useEn = S.lang === 'en' || !art.tiBody;
     const bodyText = useEn ? art.enBody || art.tiBody : art.tiBody || art.enBody;
     const titleText = useEn ? art.enTitle || (bodyText.split(/[.!?]/)[0] || '') : art.tiTitle || (bodyText.split(/[።!?]/)[0] || '');
-    const showDateEat = shouldShowArticleDateTime(art.publishedAt);
-    const dateEat = showDateEat ? formatEatDateTime(art.publishedAt) + ' UTC+3' : '';
+    const showAbsDate = shouldShowArticleDateTime(art.publishedAt);
+    const displayTimestamp = showAbsDate
+      ? (formatEatDateTime(art.publishedAt) ? formatEatDateTime(art.publishedAt) + ' UTC+3' : '')
+      : formatRelativeTimeEat(art.publishedAt, useEn);
     const isFormula = art.sourceType === 'leon-data' || art.type === 'MATCH';
     const srcUrl = safeAttrUrl(art.url, isFormula);
     const srcName = art.src || art.tag || 'ፊስካ ስፖርት';
@@ -3661,31 +3939,41 @@
       ['', ''];
     const labelHtml = lblPair[0] ? '<span class="st-bdg ' + lblPair[1] + '">' + esc(lblPair[0]) + '</span> ' : '';
 
-    const sp = detectItemSport(art);
+    // Hub-aware Related News (3-4 clickable stories prioritizing shared entity hubs)
+    const artHubs = HUBS_CATALOG.filter((h) => articleMatchesHub(art, h));
     const related = (S.items || [])
       .filter((x) => x.id !== art.id)
-      .slice(0, 4);
+      .map((x) => ({
+        item: x,
+        score: artHubs.reduce((acc, h) => acc + (articleMatchesHub(x, h) ? (h.kind === 'club' || h.kind === 'athlete' ? 3 : 1) : 0), 0),
+      }))
+      .sort((a, b) => b.score - a.score || itemSortMs(b.item) - itemSortMs(a.item))
+      .slice(0, 4)
+      .map((entry) => entry.item);
 
     const relHtml = related.length
-      ? '<div class="rel-box"><div class="rel-hd">' + (useEn ? 'Related Stories' : 'ተመሳሰልቲ ዜናታት') + '</div>' +
+      ? '<div class="rel-box"><div class="rel-hd">' + (useEn ? 'Related News' : 'ተመሳሰልቲ ዜናታት') + '</div>' +
         related
           .map((r) => {
-            const rTxt = r.tiTitle || (r.tiBody || r.enBody || '').slice(0, 95);
-            return '<button class="rel-item" type="button" data-open-art="' + esc(r.id) + '">' + esc(rTxt) + '</button>';
+            const rTxt = useEn ? r.enTitle || (r.enBody || r.tiBody || '').slice(0, 95) : r.tiTitle || (r.tiBody || r.enBody || '').slice(0, 95);
+            return '<a class="rel-item" href="/n/' + encodeURIComponent(r.id) + '" data-open-art="' + esc(r.id) + '">' + esc(rTxt) + '</a>';
           })
           .join('') +
         '</div>'
       : '';
 
+    const linkedBodyHtml = autoLinkHubEntitiesHtml(bodyText, useEn);
+    const shareLbl = useEn ? 'Share' : 'ኣካፍል';
+
     view.innerHTML =
       '<div class="art-card" data-published-at="' + esc(art.publishedAt || '') + '">' +
-      '<div class="art-hd"><span>' + labelHtml + esc(srcName) + '</span>' + (dateEat ? '<span class="art-dt">' + esc(dateEat) + '</span>' : '') + '</div>' +
+      '<div class="art-hd"><span>' + labelHtml + esc(srcName) + '</span>' + (displayTimestamp ? '<span class="art-dt">' + esc(displayTimestamp) + '</span>' : '') + '</div>' +
       (titleText ? '<h1 class="art-title">' + esc(titleText) + '</h1>' : '') +
-      '<div class="art-body">' + esc(bodyText) + '</div>' +
+      '<div class="art-body">' + linkedBodyHtml + '</div>' +
       (srcUrl ? '<div class="art-src" style="margin:12px 0;font-size:13px;"><a href="' + esc(srcUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">' + (useEn ? 'Source: ' : 'ምንጪ: ') + esc(srcName) + ' ↗</a></div>' : '') +
       '<div class="art-act">' +
       '<button class="btn" type="button" id="btnBackFeed">' + (useEn ? '← Back to Feed' : '← ናብ ዜናታት') + '</button>' +
-      '<button class="btn" type="button" id="btnShareArt">Share</button>' +
+      '<button class="btn" type="button" id="btnShareArt">' + esc(shareLbl) + '</button>' +
       '</div></div>' +
       relHtml;
 
@@ -3703,19 +3991,105 @@
       });
     }
     view.querySelectorAll('[data-open-art]').forEach((el) => {
-      el.addEventListener('click', () => openArticlePage(el.getAttribute('data-open-art'), { push: true }));
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        openArticlePage(el.getAttribute('data-open-art'), { push: true });
+      });
+    });
+    view.querySelectorAll('[data-open-hub]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        openHubPage(el.getAttribute('data-open-hub'), { push: true });
+      });
     });
   }
 
   function closeArticlePage({ push = true } = {}) {
-    const view = $('articleView');
-    const wire = $('wire');
-    if (view) view.classList.add('hide');
-    if (wire) wire.classList.remove('hide');
-    if (push && window.history && window.history.pushState) {
-      window.history.pushState({}, '', '/');
-    }
+    closeSecondaryViews({ push });
   }
+
+  function syncFooterLanguage(lang) {
+    const isEn = lang === 'en';
+    const hubsEl = $('ftrHubs');
+    if (hubsEl) {
+      hubsEl.querySelectorAll('a[data-open-hub]').forEach((a) => {
+        const h = findHubBySlug(a.getAttribute('data-open-hub'));
+        if (h) a.textContent = isEn ? h.enName : h.tiName;
+      });
+    }
+    const labels = isEn
+      ? { about: 'About Fiska Sport', editorial: 'Editorial Policy', contact: 'Contact' }
+      : { about: 'ብዛዕባና', editorial: 'መትከል ዜና', contact: 'ርኸቡና' };
+    document.querySelectorAll('[data-info-modal]').forEach((btn) => {
+      const k = btn.getAttribute('data-info-modal');
+      if (labels[k]) btn.textContent = labels[k];
+    });
+    if ($('tgFloatBtn')) $('tgFloatBtn').textContent = isEn ? 'Follow on Telegram' : 'ኣብ ቴሌግራም ኣለና';
+  }
+
+  function openInfoModal(kind) {
+    const modal = $('infoModal');
+    const titleEl = $('infoModalTitle');
+    const bodyEl = $('infoModalBody');
+    if (!modal || !titleEl || !bodyEl) return;
+    const isEn = S.lang === 'en';
+    const CONTENT = {
+      about: isEn
+        ? {
+            title: 'About Fiska Sport (ፊስካ ስፖርት)',
+            html: '<p><strong>Fiska Sport</strong> is an independent Tigrigna-first sports newsroom delivering 24/7 Premier League, La Liga, Serie A, UEFA Champions League, cycling, and athletics coverage in clean Eritrean Tigrigna and English.</p><p>We track live scores, verified match statistics, standings, and Eritrean athletes competing worldwide.</p>',
+          }
+        : {
+            title: 'ብዛዕባ ፊስካ ስፖርት',
+            html: '<p><strong>ፊስካ ስፖርት (Fiska Sport)</strong> 24/7 ዜናታት ፕሪምየር ሊግ፣ ላ ሊጋ፣ ሰሪ ኣ፣ ሻምፕዮንስ ሊግ፣ ቅድድም ብሽክለታን ኣትለቲክስን ብጽሩይ ኤርትራዊ ትግርኛን እንግሊዝኛን ዘቕርብ ናጻ መርበብ ስፖርት እዩ።</p><p>ቀጥታዊ ውጽኢት ጸወታታት፣ ዝተረጋገጸ ስታቲስቲክስ፣ ሰሌዳ ሊጋትን ውጽኢት ኤርትራውያን ኣትለታትን ብቐጻሊ ነቕርብ።</p>',
+          },
+      editorial: isEn
+        ? {
+            title: 'Editorial & Fact-Checking Policy',
+            html: '<p>Every story published on Fiska Sport is grounded in reputable international sports sources and official match data feeds, with every score, club, player name, and figure verified prior to publication.</p><p>Rumours are clearly tagged <strong>[RUMOUR]</strong>, official club announcements <strong>[OFFICIAL]</strong>, and injuries <strong>[INJURY]</strong>. Every story links directly to its original source.</p>',
+          }
+        : {
+            title: 'መትከል ዜናን ምርግጋጽ ሓቅን',
+            html: '<p>ኣብ ፊስካ ስፖርት ዝሕተም ነፍሲ ወከፍ ዜና ካብ እሙናት ዓለምለኻዊ ምንጭታት ስፖርትን ወግዓዊ ሓበሬታ ጸወታታትን ዝተወስደ ኮይኑ፡ ቅድሚ ምሕታሙ ቁጽርታት፣ ኣስማት ክለባትን ተጻወትትን ብጥንቃቐ ይረጋገጹ።</p><p>ወረታት ብ<strong>[ወረ]</strong>፣ ወግዓዊ መግለጺታት ብ<strong>[ወግዓዊ]</strong>፣ መጉዳእቲ ድማ ብ<strong>[መጉዳእቲ]</strong> ብንጹር ይፍለዩ። ነፍሲ ወከፍ ዜና ናብ ቀዳማይ ምንጩ ዝወስድ መላግቦ ኣለዎ።</p>',
+          },
+      contact: isEn
+        ? {
+            title: 'Contact & Corrections',
+            html: '<p>Spotted a factual error, spelling issue, or missing match detail? Reach our editorial desk anytime:</p><p>• Telegram: <a href="https://t.me/FiskaSport" target="_blank" rel="noopener noreferrer">@FiskaSport</a><br>• Email: <a href="mailto:benyunama@gmail.com">benyunama@gmail.com</a></p>',
+          }
+        : {
+            title: 'ርኸቡናን መኣረምታን',
+            html: '<p>ዝኾነ ናይ ሓበሬታ ጌጋ፣ ናይ ፊደል መኣረምታ ወይ ርእይቶ እንተለኩም ብዝኾነ ሰዓት ክትረኽቡና ትኽእሉ፦</p><p>• ቴሌግራም፦ <a href="https://t.me/FiskaSport" target="_blank" rel="noopener noreferrer">@FiskaSport</a><br>• ኢመይል፦ <a href="mailto:benyunama@gmail.com">benyunama@gmail.com</a></p>',
+          },
+    };
+    const item = CONTENT[kind] || CONTENT.about;
+    titleEl.textContent = item.title;
+    bodyEl.innerHTML = item.html;
+    modal.classList.remove('hide');
+  }
+
+  function closeInfoModal() {
+    if ($('infoModal')) $('infoModal').classList.add('hide');
+  }
+
+  document.querySelectorAll('a[data-open-hub]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      openHubPage(el.getAttribute('data-open-hub'), { push: true });
+    });
+  });
+  document.querySelectorAll('[data-info-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => openInfoModal(btn.getAttribute('data-info-modal')));
+  });
+  if ($('infoModalClose')) $('infoModalClose').addEventListener('click', closeInfoModal);
+  if ($('infoModal')) {
+    $('infoModal').addEventListener('click', (ev) => {
+      if (ev.target === $('infoModal')) closeInfoModal();
+    });
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') closeInfoModal();
+  });
 
   $('wire').addEventListener('click', (e) => {
     const openLink = e.target && e.target.closest ? e.target.closest('a[data-open-art]') : null;
@@ -3727,9 +4101,11 @@
   });
 
   window.addEventListener('popstate', () => {
-    const m = window.location.pathname.match(/^\/n\/([^/]+)/);
-    if (m) openArticlePage(decodeURIComponent(m[1]), { push: false });
-    else closeArticlePage({ push: false });
+    const mArt = window.location.pathname.match(/^\/n\/([^/]+)/);
+    const mHub = window.location.pathname.match(/^\/hub\/([^/]+)/);
+    if (mArt) openArticlePage(decodeURIComponent(mArt[1]), { push: false });
+    else if (mHub) openHubPage(decodeURIComponent(mHub[1]), { push: false });
+    else closeSecondaryViews({ push: false });
   });
 
   if ($('sportBar')) {
@@ -3745,7 +4121,7 @@
           document.querySelectorAll('.flt').forEach((tb) => tb.classList.toggle('on', tb.getAttribute('data-f') === 'NEWS'));
           if ($('lgBar')) $('lgBar').classList.add('hide');
         }
-        closeArticlePage({ push: false });
+        closeSecondaryViews({ push: false });
         if (typeof render === 'function') render();
       });
     });
@@ -3762,9 +4138,11 @@
   }
 
   const pathMatchInit = window.location.pathname.match(/^\/n\/([^/]+)/);
+  const hubMatchInit = window.location.pathname.match(/^\/hub\/([^/]+)/);
   const initialArticleId =
     (pathMatchInit ? decodeURIComponent(pathMatchInit[1]) : '') ||
     new URLSearchParams(window.location.search).get('article');
+  const initialHubSlug = hubMatchInit ? decodeURIComponent(hubMatchInit[1]) : '';
   if (initialArticleId) {
     const waitOpen = setInterval(() => {
       if (S.items && S.items.length > 0) {
@@ -3773,7 +4151,17 @@
       }
     }, 150);
     setTimeout(() => clearInterval(waitOpen), 8000);
+  } else if (initialHubSlug && findHubBySlug(initialHubSlug)) {
+    openHubPage(initialHubSlug, { push: false });
+    const waitHubRefresh = setInterval(() => {
+      if (S.items && S.items.length > 0) {
+        clearInterval(waitHubRefresh);
+        if (S.activeHubSlug === initialHubSlug) openHubPage(initialHubSlug, { push: false });
+      }
+    }, 200);
+    setTimeout(() => clearInterval(waitHubRefresh), 8000);
   }
+  syncFooterLanguage(S.lang);
 
   initAdminMode();
   loadAll(false);

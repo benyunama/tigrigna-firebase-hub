@@ -97,7 +97,8 @@
       "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
       "rewrites": [
         { "source": "/n/**", "destination": "/index.html" },
-        { "source": "/m/**", "destination": "/index.html" }
+        { "source": "/m/**", "destination": "/index.html" },
+        { "source": "/hub/**", "destination": "/index.html" }
       ],
       "headers": [
         { "source": "**/*.@(html|css|js)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
@@ -112,7 +113,8 @@
       "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
       "rewrites": [
         { "source": "/n/**", "destination": "/index.html" },
-        { "source": "/m/**", "destination": "/index.html" }
+        { "source": "/m/**", "destination": "/index.html" },
+        { "source": "/hub/**", "destination": "/index.html" }
       ],
       "headers": [
         { "source": "**/*.@(html|css|js)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },

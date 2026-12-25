@@ -5,4 +5,24 @@
     <changefreq>hourly</changefreq>
     <priority>1.0</priority>
   </url>
+  <url><loc>https://fiskasport.com/hub/arsenal</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/manchester-united</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/liverpool</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/chelsea</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/manchester-city</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/tottenham</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/barcelona</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/real-madrid</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/inter</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/ac-milan</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/juventus</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/biniam-girmay</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/merhawi-kudus</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/aron-kifle</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/premier-league</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/la-liga</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/serie-a</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/ucl</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/cycling</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://fiskasport.com/hub/athletics</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
 </urlset>

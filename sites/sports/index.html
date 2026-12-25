@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#000000">
-<meta name="description" content="ፊስካ ስፖርት (Fiska Sport) — ቀጥታዊ ውጽኢት ጸወታታት፣ ዜናታት፣ ሰሌዳን ስታቲስቲክስን ፕሪምየር ሊግ፣ ላ ሊጋ፣ ሰሪ ኣን ሻምፒዮንስ ሊግን ብትግርኛ። Live Tigrigna football news, scores, standings & stats.">
+<meta name="description" content="ፊስካ ስፖርት (Fiska Sport) — ቀጥታዊ ውጽኢት ጸወታታት፣ ዜናታት፣ ሰሌዳን ስታቲስቲክስን ፕሪምየር ሊግ፣ ላ ሊጋ፣ ሰሪ ኣን ሻምፒዮንስ ሊግን ብትግርኛ። Live Tigrigna football news, scores, standings &amp; stats.">
 <meta property="og:site_name" content="ፊስካ ስፖርት — Fiska Sport">
 <meta property="og:title" content="ፊስካ ስፖርት | Fiska Sport — ዜናን ውጽኢትን ኩዕሶ እግሪ ብትግርኛ">
 <meta property="og:description" content="ቀጥታዊ ውጽኢት ጸወታታት፣ ዜናታት፣ ሰሌዳን ስታቲስቲክስን ፕሪምየር ሊግ፣ ላ ሊጋ፣ ሰሪ ኣን ሻምፒዮንስ ሊግን ብትግርኛ።">
@@ -42,7 +42,7 @@
 <link rel="icon" type="image/png" href="/icon-192.png?v=20261222">
 <link rel="apple-touch-icon" href="/icon-192.png?v=20261222">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/styles.css?v=7.2">
+<link rel="stylesheet" href="/styles.css?v=7.8">
 </head>
 <body>
 <header class="hdr">
@@ -69,15 +69,48 @@
   <div id="lgBar" class="bar lg-bar hide" role="tablist" aria-label="League filter"></div>
 </header>
 <section id="articleView" class="art-view hide" aria-label="Article reader"></section>
+<section id="hubView" class="art-view hide" aria-label="Entity hub"></section>
 <section id="adminBar" class="adm-bar hide" aria-label="Admin toolbar"></section>
 <section id="liveStrip" class="live-strip hide" aria-label="Live Premier League matches"></section>
 <section id="glossPanel" class="gloss hide" aria-label="Football glossary"></section>
 <main id="wire" class="wire" aria-live="polite"></main>
-<footer class="ftr">
-  <span id="ftrBrand" class="ftr-brand">FISKA SPORT</span>
-  <span id="ftrSlogan">24/7 ዜናታት ስፖርት</span>
+<footer class="ftr ftr-wrap" aria-label="Publisher and hub links">
+  <div id="ftrHubs" class="ftr-hubs">
+    <a class="ftr-hub-a" href="/hub/premier-league" data-open-hub="premier-league">ፕሪምየር ሊግ</a>
+    <a class="ftr-hub-a" href="/hub/la-liga" data-open-hub="la-liga">ላ ሊጋ</a>
+    <a class="ftr-hub-a" href="/hub/serie-a" data-open-hub="serie-a">ሰሪ ኣ</a>
+    <a class="ftr-hub-a" href="/hub/ucl" data-open-hub="ucl">ሻምፕዮንስ ሊግ</a>
+    <a class="ftr-hub-a" href="/hub/arsenal" data-open-hub="arsenal">ኣርሰናል</a>
+    <a class="ftr-hub-a" href="/hub/manchester-united" data-open-hub="manchester-united">ማንቸስተር ዩናይትድ</a>
+    <a class="ftr-hub-a" href="/hub/liverpool" data-open-hub="liverpool">ሊቨርፑል</a>
+    <a class="ftr-hub-a" href="/hub/barcelona" data-open-hub="barcelona">ባርሴሎና</a>
+    <a class="ftr-hub-a" href="/hub/real-madrid" data-open-hub="real-madrid">ሪያል ማድሪድ</a>
+    <a class="ftr-hub-a" href="/hub/biniam-girmay" data-open-hub="biniam-girmay">ቢንያም ግርማይ</a>
+  </div>
+  <div class="ftr-trust">
+    <div class="ftr-trust-links">
+      <button class="ftr-link" type="button" data-info-modal="about">ብዛዕባና</button>
+      <button class="ftr-link" type="button" data-info-modal="editorial">መትከል ዜና</button>
+      <button class="ftr-link" type="button" data-info-modal="contact">ርኸቡና</button>
+      <a class="ftr-link" href="https://t.me/FiskaSport" target="_blank" rel="noopener noreferrer">@FiskaSport</a>
+    </div>
+    <div class="ftr-brand-row">
+      <span id="ftrBrand" class="ftr-brand">FISKA SPORT</span>
+      <span>·</span>
+      <span id="ftrSlogan">24/7 ዜናታት ስፖርት</span>
+    </div>
+  </div>
 </footer>
-<script src="/app.js?v=7.6" defer></script>
-<a href="https://t.me/FiskaSport" target="_blank" rel="noopener" style="position:fixed;right:14px;bottom:14px;z-index:50;background:#0088cc;color:#fff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 14px;border-radius:999px;box-shadow:0 4px 12px rgba(0,136,204,0.4);">ኣብ ቴሌግራም ኣለና</a>
+<div id="infoModal" class="info-modal hide" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle">
+  <div class="info-modal-box">
+    <div class="info-modal-hd">
+      <h2 id="infoModalTitle" class="info-modal-title"></h2>
+      <button id="infoModalClose" class="info-modal-close" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="infoModalBody" class="info-modal-body"></div>
+  </div>
+</div>
+<script src="/app.js?v=7.8" defer></script>
+<a id="tgFloatBtn" href="https://t.me/FiskaSport" target="_blank" rel="noopener" style="position:fixed;right:14px;bottom:14px;z-index:50;background:#0088cc;color:#fff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 14px;border-radius:999px;box-shadow:0 4px 12px rgba(0,136,204,0.4);">ኣብ ቴሌግራም ኣለና</a>
 </body>
 </html>
