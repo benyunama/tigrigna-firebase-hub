@@ -1940,15 +1940,28 @@
 
         const articleHref = '/n/' + encodeURIComponent(it.id);
         const timeParts = formatItemTimePartsEat(it.publishedAt, useEn);
+        const leaguePillText = (() => {
+          if (/\bPL\b|·PL\b/.test(rawTagUp) || /^PL_/.test(fmUp)) return 'PL';
+          if (/\b(?:PD|LIGA)\b|·(?:PD|LIGA)\b/.test(rawTagUp) || /^PD_/.test(fmUp)) return useEn ? 'La Liga' : 'ላ ሊጋ';
+          if (/\b(?:SA|SERA)\b|·(?:SA|SERA)\b/.test(rawTagUp) || /^SA_/.test(fmUp)) return useEn ? 'Serie A' : 'ሰሪ ኣ';
+          if (/\b(?:CL|UCL)\b|·(?:CL|UCL)\b/.test(rawTagUp) || /^UCL_/.test(fmUp)) return 'UCL';
+          return '';
+        })();
+        const metaRowHtml =
+          '<div class="card-meta">' +
+          (isTopStory ? '<span class="top-story-pill">★ ' + (useEn ? 'TOP STORY' : 'ቀዳማይ ዜና') + '</span>' : '') +
+          (typeTxt ? '<span class="st-bdg ' + typeCls + '">' + esc(typeTxt) + '</span>' : '') +
+          (leaguePillText ? '<span class="lg-pill">' + esc(leaguePillText) + '</span>' : '') +
+          (timeParts.lead ? '<span class="tm-inline">' + esc(timeParts.lead) + '</span>' : '') +
+          '</div>';
         const cardFooter =
           '<div class="card-ftr">' +
           '<span class="card-ftr-l">' +
           tagEl +
           relHtml +
-          (timeParts.tail ? ' <span class="tm-tail">' + esc(timeParts.tail) + '</span>' : '') +
+          '<a class="art-open" data-open-art="' + esc(it.id) + '" href="' + esc(articleHref) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a>' +
           '</span>' +
           '<span class="card-ftr-r">' +
-          '<a class="art-open" data-open-art="' + esc(it.id) + '" href="' + esc(articleHref) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a>' +
           '<button class="shr" type="button" data-shr="' + esc(it.id) + '" title="' + esc(shareLbl) + '" aria-label="' + esc(shareLbl) + '">' + esc(shareLbl) + '</button>' +
           (canToggle ? '<button class="tog" type="button" data-tog="' + esc(it.id) + '" title="Switch language">🌐 ' + nextLang + '</button>' : '') +
           adminCtrls +
@@ -1957,12 +1970,10 @@
 
         return (
           '<article class="item item-flow' + (isTopStory ? ' item-lead' : '') + '" data-aid="' + esc(it.id) + '" data-published-at="' + esc(it.publishedAt || '') + '">' +
-          (isTopStory ? '<div class="top-story-pill">★ ' + (useEn ? 'TOP STORY' : 'ቀዳማይ ዜና') + '</div>' : '') +
-          '<p class="body-flow">' +
-          (timeParts.lead ? '<span class="tm-inline">' + esc(timeParts.lead) + '</span> ' : '') +
-          storyBadgeHtml +
+          metaRowHtml +
+          '<div class="card-story"><p class="body-flow">' +
           formatBodyFirstSentenceBold(text, useEn) +
-          '</p>' +
+          '</p></div>' +
           (it.matchStats ? renderStatBar(it.matchStats, useEn) : '') +
           cardFooter +
           (adminOn && S.editId === it.id ? renderInlineEditor(it) : '') +
@@ -3852,12 +3863,13 @@
             const href = '/n/' + encodeURIComponent(art.id);
             return (
               '<article class="item item-flow" data-aid="' + esc(art.id) + '" data-published-at="' + esc(art.publishedAt || '') + '">' +
-              '<p class="body-flow">' +
-              (tp.lead ? '<span class="tm-inline">' + esc(tp.lead) + '</span> ' : '') +
+              (tp.lead ? '<div class="card-meta"><span class="tm-inline">' + esc(tp.lead) + '</span></div>' : '') +
+              '<div class="card-story"><p class="body-flow">' +
               formatBodyFirstSentenceBold(artBody, useEn) +
-              '</p>' +
-              '<div class="card-ftr"><span class="card-ftr-l"><span class="tg-dim">[' + esc(String(art.tag || 'NEWS').toUpperCase()) + ']</span></span>' +
-              '<span class="card-ftr-r"><a class="art-open" href="' + esc(href) + '" data-open-art="' + esc(art.id) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a></span></div>' +
+              '</p></div>' +
+              '<div class="card-ftr"><span class="card-ftr-l"><span class="tg-dim">[' + esc(String(art.tag || 'NEWS').toUpperCase()) + ']</span>' +
+              '<a class="art-open" href="' + esc(href) + '" data-open-art="' + esc(art.id) + '">' + (useEn ? 'Read ↗' : 'ዝርዝር ↗') + '</a></span>' +
+              '<span class="card-ftr-r"></span></div>' +
               '</article>'
             );
           })
@@ -4024,7 +4036,8 @@
       const k = btn.getAttribute('data-info-modal');
       if (labels[k]) btn.textContent = labels[k];
     });
-    if ($('tgFloatBtn')) $('tgFloatBtn').textContent = isEn ? 'Follow on Telegram' : 'ኣብ ቴሌግራም ኣለና';
+    if ($('tgFloatTxt')) $('tgFloatTxt').textContent = isEn ? 'Follow on Telegram' : 'ኣብ ቴሌግራም ኣለና';
+    else if ($('tgFloatBtn')) $('tgFloatBtn').textContent = isEn ? 'Follow on Telegram' : 'ኣብ ቴሌግራም ኣለና';
   }
 
   function openInfoModal(kind) {
