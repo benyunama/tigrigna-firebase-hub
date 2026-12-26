@@ -839,9 +839,14 @@ async function main() {
   assert.ok(robTxt.includes('Sitemap: https://fiskasport.com/sitemap.xml'));
   assert.ok(robTxt.includes('Sitemap: https://fiskasport.com/news-sitemap.xml'));
 
+  // 14. Modal GPU Cost Guard: Breaking Radar NEWS_COOLDOWN_MS = 45m, FAST_COOLDOWN_MS = 3m
+  const { NEWS_COOLDOWN_MS, FAST_COOLDOWN_MS } = await import('./src/breaking-radar.js');
+  assert.equal(NEWS_COOLDOWN_MS, 45 * 60 * 1000, 'Breaking Radar NEWS_COOLDOWN_MS must be 45 minutes to batch Modal wakes');
+  assert.equal(FAST_COOLDOWN_MS, 3 * 60 * 1000, 'Breaking Radar FAST_COOLDOWN_MS ($0 GPU) must remain 3 minutes');
+
   console.log('\n=== SAMPLE EDGE-INJECTED NewsArticle JSON-LD (/n/art_recent_1) ===');
   console.log(JSON.stringify(ldObj, null, 2));
-  console.log('\nALL Cloudflare Worker LEON AI gateway & Edge SEO unit tests PASSED (13/13).');
+  console.log('\nALL Cloudflare Worker LEON AI gateway, Edge SEO & Radar Cooldown unit tests PASSED (14/14).');
 }
 
 main().catch((err) => {

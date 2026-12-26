@@ -2,8 +2,10 @@ name: Sync LEON Football RSS + LLM Feed
 
 on:
   schedule:
-    # 24/7 every 30 minutes (skips Modal GPU wake completely whenever 0 net-new passing RSS items exist)
-    - cron: '*/15 * * * *'
+    # Batched every 2 hours during European active hours (07:17-23:17 UTC) + 1 overnight wake (03:17 UTC) = 10 scheduled wakes/day
+    # (Skips Modal GPU warmup completely whenever 0 net-new passing RSS items exist)
+    - cron: '17 7-23/2 * * *'
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       max_articles:

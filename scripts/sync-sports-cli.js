@@ -45,6 +45,9 @@ const {
   publishArticlesToTelegram,
   checkAndNotifyDeadManSwitch,
 } = require(path.join(FUNCTIONS_DIR, 'telegram-publisher'));
+const {
+  shouldRejectSource,
+} = require(path.join(FUNCTIONS_DIR, 'publishing-guards'));
 
 const COLD_START_WARMUP_TIMEOUT_MS = 150000;
 const DEFAULT_CLI_LLM_TIMEOUT_MS = '120000';
@@ -107,25 +110,44 @@ function parseArgs(argv) {
   };
 }
 
-async function countNetNewOrPendingRss(db, { TimestampClass = null, activeLeagues = DEFAULT_ACTIVE_LEAGUES, logger = console } = {}) {
-  const feeds = loadConfiguredFeeds(DEFAULT_OPML_PATH);
+async function countNetNewOrPendingRss(
+  db,
+  {
+    TimestampClass = null,
+    activeLeagues = DEFAULT_ACTIVE_LEAGUES,
+    feeds = null,
+    fetchRssImpl = fetchRssFeedItems,
+    fetchEspnImpl = fetchEspnSoccerNews,
+    logger = console,
+  } = {}
+) {
+  const activeFeeds = Array.isArray(feeds) ? feeds : loadConfiguredFeeds(DEFAULT_OPML_PATH);
   const fetched = [];
   await Promise.all([
-    ...feeds.map(async (f) => {
+    ...activeFeeds.map(async (f) => {
       try {
-        const items = await fetchRssFeedItems(f, { activeLeagues });
+        const items = await fetchRssImpl(f, { activeLeagues });
         fetched.push(...items);
       } catch (err) {
         if (logger?.warn) logger.warn('RSS preflight fetch warning', { feed: f.id, error: err?.message || String(err) });
       }
     }),
-    fetchEspnSoccerNews({ activeLeagues, logger }).then((espnItems) => {
+    fetchEspnImpl({ activeLeagues, logger }).then((espnItems) => {
       fetched.push(...espnItems);
     }),
   ]);
   const uniq = new Map();
   for (const it of fetched) {
-    if (it && it.articleId && !uniq.has(it.articleId)) uniq.set(it.articleId, it);
+    if (!it || !it.articleId || uniq.has(it.articleId)) continue;
+    // Apply cheap deterministic G2 rejection guards BEFORE counting a candidate so rejected junk never wakes Modal L4
+    const rej = shouldRejectSource({
+      title: it.enTitle || '',
+      snippet: it.enBody || it.enSummary || '',
+      url: it.url || '',
+      categories: it.categories || [],
+    });
+    if (rej?.reject) continue;
+    uniq.set(it.articleId, it);
   }
   const recentItems = await fetchRecentArticlesForDedup(db, { TimestampClass });
   const { kept } = dedupeNewsItemsWithinWindow([...uniq.values()], recentItems);
@@ -141,6 +163,72 @@ async function countNetNewOrPendingRss(db, { TimestampClass = null, activeLeague
     }
   }
   return { totalPassingRss: uniq.size, afterSixHourDedup: kept.length, netNewOrPending };
+}
+
+/**
+ * Zero-Empty-GPU-Wake pre-flight guard:
+ * Never pings Modal `/status` when `netNewOrPending === 0` (unless `--purge-existing` or `--eval`).
+ */
+async function prepareModalWarmupIfNeeded({
+  db,
+  env,
+  TimestampClass = null,
+  activeLeagues = DEFAULT_ACTIVE_LEAGUES,
+  purgeExisting = false,
+  evalMode = false,
+  countFn = countNetNewOrPendingRss,
+  warmupFn = warmupLlmEndpoint,
+  logger = console,
+} = {}) {
+  let skipRss = false;
+  let runEnv = env;
+
+  if (!env?.LLM_ENDPOINT_URL) {
+    return {
+      skipRss: true,
+      runEnv: { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' },
+      preflight: null,
+      warmup: null,
+    };
+  }
+
+  let preflight = null;
+  if (!purgeExisting && !evalMode) {
+    preflight = await countFn(db, { TimestampClass, activeLeagues, logger });
+    if (logger?.info) {
+      logger.info(
+        `[LEON Football Sync] RSS pre-flight: ${preflight.totalPassingRss} passing, ${preflight.afterSixHourDedup} after 6h entity dedup, ${preflight.netNewOrPending} net-new/pending.`
+      );
+    }
+    if (preflight.netNewOrPending === 0) {
+      if (logger?.info) {
+        logger.info('[LEON Football Sync] 0 net-new RSS items — skipping Modal GPU wake ($0 GPU) and syncing data snapshots only.');
+      }
+      return {
+        skipRss: true,
+        runEnv: { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' },
+        preflight,
+        warmup: null,
+      };
+    }
+  }
+
+  if (logger?.info) {
+    logger.info(`[LEON Football Sync] Warming up GPU endpoint via GET /status (timeout=${COLD_START_WARMUP_TIMEOUT_MS}ms)...`);
+  }
+  const warmup = await warmupFn(env.LLM_ENDPOINT_URL, COLD_START_WARMUP_TIMEOUT_MS);
+  if (!warmup.ok) {
+    if (logger?.info) {
+      logger.info(
+        `[LEON Football Sync] GPU endpoint unreachable during warmup (${warmup.reason}, ${warmup.elapsedMs}ms) — running $0 GPU wire & exiting 0 gracefully.`
+      );
+    }
+    skipRss = true;
+    runEnv = { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' };
+  } else if (logger?.info) {
+    logger.info(`[LEON Football Sync] GPU endpoint READY (HTTP ${warmup.status}, warmup=${warmup.elapsedMs}ms).`);
+  }
+  return { skipRss, runEnv, preflight, warmup };
 }
 
 async function purgeExistingArticles(db) {
@@ -384,37 +472,18 @@ async function main() {
     if (fastOnly) {
       // Strictly $0 GPU fast wire: never touches Modal endpoint or RSS LLM translation
       runEnv = { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' };
-    } else if (!env.LLM_ENDPOINT_URL) {
-      skipRss = true;
-      runEnv = { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' };
-      console.log('[LEON Football Sync] LLM_ENDPOINT_URL is unset — running $0 GPU snapshots & deterministic wire only.');
     } else {
-      // Pre-flight check: if 0 net-new passing RSS items exist (and not purging or evalMode), skip waking Modal GPU completely!
-      if (!purgeExisting && !evalMode) {
-        const pre = await countNetNewOrPendingRss(db, { TimestampClass, activeLeagues: activeCfg.codes, logger: log });
-        console.log(
-          `[LEON Football Sync] RSS pre-flight: ${pre.totalPassingRss} passing, ${pre.afterSixHourDedup} after 6h entity dedup, ${pre.netNewOrPending} net-new/pending.`
-        );
-        if (pre.netNewOrPending === 0) {
-          console.log('[LEON Football Sync] 0 net-new RSS items — skipping Modal GPU wake ($0 GPU) and syncing data snapshots only.');
-          skipRss = true;
-          runEnv = { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' };
-        }
-      }
-
-      if (!skipRss) {
-        console.log(`[LEON Football Sync] Warming up GPU endpoint via GET /status (timeout=${COLD_START_WARMUP_TIMEOUT_MS}ms)...`);
-        const warmup = await warmupLlmEndpoint(env.LLM_ENDPOINT_URL, COLD_START_WARMUP_TIMEOUT_MS);
-        if (!warmup.ok) {
-          console.log(
-            `[LEON Football Sync] GPU endpoint unreachable during warmup (${warmup.reason}, ${warmup.elapsedMs}ms) — running $0 GPU wire & exiting 0 gracefully.`
-          );
-          skipRss = true;
-          runEnv = { ...env, LLM_ENDPOINT_URL: '', LLM_API_KEY: '' };
-        } else {
-          console.log(`[LEON Football Sync] GPU endpoint READY (HTTP ${warmup.status}, warmup=${warmup.elapsedMs}ms).`);
-        }
-      }
+      const prep = await prepareModalWarmupIfNeeded({
+        db,
+        env,
+        TimestampClass,
+        activeLeagues: activeCfg.codes,
+        purgeExisting,
+        evalMode,
+        logger: log,
+      });
+      skipRss = prep.skipRss;
+      runEnv = prep.runEnv;
 
       if (purgeExisting && !skipRss && !evalMode) {
         const deletedCount = await purgeExistingArticles(db);
@@ -515,21 +584,31 @@ async function main() {
   }
 }
 
-main().catch(async (err) => {
-  console.error('[LEON Football Sync] Fatal error:', err && err.message ? err.message : err);
-  try {
-    const args = parseArgs(process.argv);
-    if (!args.dryRun && !args.plUclDryRun && !args.evalMode) {
-      await checkAndNotifyDeadManSwitch({
-        db: null,
-        env: loadLocalEnvFallback(process.env),
-        syncError: err,
-        mode: args.fastOnly ? 'fast-wire-fatal' : 'rss-sync-fatal',
-        logger: console,
-      });
+if (require.main === module) {
+  main().catch(async (err) => {
+    console.error('[LEON Football Sync] Fatal error:', err && err.message ? err.message : err);
+    try {
+      const args = parseArgs(process.argv);
+      if (!args.dryRun && !args.plUclDryRun && !args.evalMode) {
+        await checkAndNotifyDeadManSwitch({
+          db: null,
+          env: loadLocalEnvFallback(process.env),
+          syncError: err,
+          mode: args.fastOnly ? 'fast-wire-fatal' : 'rss-sync-fatal',
+          logger: console,
+        });
+      }
+    } catch {
+      // Best-effort fatal alert only
     }
-  } catch {
-    // Best-effort fatal alert only
-  }
-  process.exit(1);
-});
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  parseArgs,
+  buildStatusUrl,
+  countNetNewOrPendingRss,
+  warmupLlmEndpoint,
+  prepareModalWarmupIfNeeded,
+};

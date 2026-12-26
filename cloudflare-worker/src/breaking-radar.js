@@ -20,8 +20,8 @@ import {
 
 export const RADAR_STATE_DOC_PATH = 'apps/sports/scoreboard/radar_state';
 export const RADAR_TIMEOUT_MS = 4000;
-export const NEWS_COOLDOWN_MS = 8 * 60 * 1000;
-export const FAST_COOLDOWN_MS = 3 * 60 * 1000;
+export const NEWS_COOLDOWN_MS = 45 * 60 * 1000; // Batch breaking-news bursts into 1 Modal wake per 45 min
+export const FAST_COOLDOWN_MS = 3 * 60 * 1000; // $0 GPU fast wire stays at 3 min
 export const FT_RECENT_WINDOW_MS = 30 * 60 * 1000;
 export const FT_KICKOFF_MAX_AGE_MS = 165 * 60 * 1000; // ~115m match + 50m buffer
 export const MAX_SEEN_IDS = 150;

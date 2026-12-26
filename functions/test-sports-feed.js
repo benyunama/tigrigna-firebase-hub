@@ -4104,6 +4104,61 @@ async function main() {
   assert.equal(summaryQuarantine.g7Quarantined, 1);
   console.log('ALL Pre-Publish Fact-First + G7 Gate tests (pass, fail->retry->pass, fail->fail->quarantine) PASSED (30/30).');
 
+  // 31. Modal GPU Cost Guard: 0 net-new RSS candidates triggers 0 calls to Modal /status or /v1/chat/completions
+  {
+    const fsMod = require('node:fs');
+    const pathMod = require('node:path');
+    const { prepareModalWarmupIfNeeded, countNetNewOrPendingRss } = require('../scripts/sync-sports-cli');
+    let statusWarmupCalls = 0;
+    let completionCalls = 0;
+    const emptyDb = createMockDb();
+    const prepZero = await prepareModalWarmupIfNeeded({
+      db: emptyDb,
+      env: { LLM_ENDPOINT_URL: 'https://demo.modal.run', LLM_API_KEY: 'secret-tok' },
+      activeLeagues: ['PL', 'PD', 'SA', 'CL'],
+      countFn: async (d, opts) =>
+        countNetNewOrPendingRss(d, {
+          ...opts,
+          feeds: [{ id: 'bbc', tag: 'BBC', url: 'https://example.com/rss' }],
+          // Only a rejected WSL women's item -> must filter to 0 net-new candidates and NEVER wake Modal
+          fetchRssImpl: async () => [
+            { articleId: 'wsl_1', enTitle: 'Arsenal Women beat Chelsea Women 2-0 in WSL', enBody: 'WSL match report.', url: 'https://example.com/wsl' },
+          ],
+          fetchEspnImpl: async () => [],
+        }),
+      warmupFn: async () => {
+        statusWarmupCalls++;
+        return { ok: true, status: 200, elapsedMs: 10 };
+      },
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    assert.equal(prepZero.skipRss, true, '0 net-new passing candidates must set skipRss=true');
+    assert.equal(prepZero.runEnv.LLM_ENDPOINT_URL, '', '0 net-new passing candidates must blank LLM_ENDPOINT_URL');
+    assert.equal(statusWarmupCalls, 0, '0 net-new candidates must NEVER ping Modal /status');
+
+    // Confirm runSportsFeedSync with prepZero.skipRss + prepZero.runEnv triggers 0 /v1/chat/completions calls
+    await runSportsFeedSync({
+      db: emptyDb,
+      env: prepZero.runEnv,
+      feeds: [],
+      skipRss: prepZero.skipRss,
+      fetchImpl: async () => ({ ok: false, status: 404, text: async () => '', json: async () => ({}) }),
+      callUpstream: async () => {
+        completionCalls++;
+        return { reply: '', model: 'full100_sft_v5' };
+      },
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    assert.equal(completionCalls, 0, '0 net-new candidates must trigger 0 Modal /v1/chat/completions calls');
+
+    // Confirm sync-sports-feed.yml uses the 2-hour batched schedule (not */15)
+    const wfYml = fsMod.readFileSync(pathMod.resolve(__dirname, '..', '.github', 'workflows', 'sync-sports-feed.yml'), 'utf8');
+    assert.ok(wfYml.includes("cron: '17 7-23/2 * * *'"), 'sync-sports-feed.yml must use 2-hour active-hours cron');
+    assert.ok(wfYml.includes("cron: '17 3 * * *'"), 'sync-sports-feed.yml must include 1 overnight cron');
+    assert.ok(!wfYml.includes('*/15 * * * *'), 'sync-sports-feed.yml must no longer run every 15 minutes');
+    console.log('ALL Modal GPU Zero-Empty-Wake & 2-Hour Schedule Cost Guard tests PASSED (31/31).');
+  }
+
   if (process.env.PRINT_V6_HYBRID_SAMPLES === '1') {
     console.log('\n=== 4 DRY-RUN SAMPLE CARDS + HYBRID FALLBACK TRACE ===');
     console.log(`\n[1. MULTI-ANGLE BLEND (${multiAngleCard.primaryAngle} + ${multiAngleCard.secondaryAngle}) | ${multiAngleCard.format}]\n${multiAngleCard.tiBody}\nFACT_BRIEF: ${JSON.stringify(multiAngleCard.factBrief)}`);
